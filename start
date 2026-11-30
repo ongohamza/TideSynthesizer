@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+export RUSTUP_HOME="$(realpath -m ./work/toolchain)"
+export CARGO_HOME="$(realpath -m ./work/cargo)"
+export RUSTUP_TOOLCHAIN=stable
+export CARGO_TARGET_DIR="$(realpath -m ./work/target)"
+if ! rustc --version >/dev/null 2>&1; then
+  rustup toolchain install stable --profile minimal
+fi
+if ! rustup target list --installed | grep -qx x86_64-pc-windows-gnu; then
+  rustup target add x86_64-pc-windows-gnu
+fi
+if ! cargo fetch --offline --locked --target x86_64-pc-windows-gnu 2>/dev/null; then
+  cargo fetch --locked --target x86_64-pc-windows-gnu
+fi
+if [[ ! -x ./work/validator/bin/clap-validator.exe ]]; then
+  cargo install --locked --git https://github.com/free-audio/clap-validator \
+    --rev e11b52b57d44f6304108fd0bfa269ea4a804d7c2 \
+    --target x86_64-pc-windows-gnu --root ./work/validator clap-validator
+fi
+exec python3 -u night.py "$@"

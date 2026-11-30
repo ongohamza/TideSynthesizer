@@ -1,0 +1,9 @@
+/work/
+/runs/
+/inkling-build/
+/target/
+__pycache__/
+/latest
+/*.png
+/*.rgba
+/visual-checks.json

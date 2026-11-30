@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+env_args=()
+for var in DISPLAY WAYLAND_DISPLAY XAUTHORITY PATH; do
+  if [[ -n ${!var:-} ]]; then env_args+=("--setenv=$var=${!var}"); fi
+done
+exec systemd-run --user --collect --unit=tide-overnight --description="Tide synth improvement loop" \
+  --working-directory="$PWD" "${env_args[@]}" --property=Restart=on-failure --property=RestartSec=45s --property=TimeoutStopSec=12s '--property=RestartPreventExitStatus=2 75' \
+  /usr/bin/systemd-inhibit --what=idle:sleep --mode=block --who=Tide \
+  --why="Build and verify the Windows synth overnight" "$PWD/start" "$@"

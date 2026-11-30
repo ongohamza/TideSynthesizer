@@ -1,0 +1,33 @@
+[package]
+name = "tide"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+iced_graphics = { version = "0.14", optional = true }
+iced_runtime = { version = "0.14", optional = true }
+futures = { version = "0.3", optional = true }
+nice-plug = { version = "=0.4.2", default-features = false, features = ["editor"] }
+nice-plug-iced = { version = "=0.5.0", default-features = false, features = ["wgpu-bare", "thread-pool", "fira-sans", "canvas"] }
+wgpu = { version = "27", default-features = false, features = ["vulkan"] }
+
+[profile.release]
+opt-level = 2
+debug = false
+
+[features]
+preview = ["dep:iced_graphics", "dep:iced_runtime", "dep:futures"]
+standalone = ["nice-plug/standalone"]
+
+[[bin]]
+name = "tide"
+path = "src/main.rs"
+required-features = ["standalone"]
+
+[[bin]]
+name = "tide-preview"
+path = "src/preview.rs"
+required-features = ["preview"]
