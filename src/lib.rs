@@ -10,7 +10,14 @@ use nice_plug_iced::{
     IcedEditor, IcedEditorState, IcedNiceSettings, application, create_iced_editor,
     iced::PollSubNotifier,
 };
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, mpsc};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyboardNote {
+    On { key: u8 },
+    Off { key: u8 },
+}
 
 #[derive(Params)]
 struct Controls {
@@ -75,6 +82,9 @@ pub struct Tide {
     steal: usize,
     rate: f32,
     filtered: f32,
+    note_tx: mpsc::Sender<KeyboardNote>,
+    note_rx: mpsc::Receiver<KeyboardNote>,
+    active_keys: Arc<Mutex<HashSet<(u8, u8)>>>,
 }
 impl Default for Tide {
     fn default() -> Self {
@@ -85,6 +95,7 @@ impl Default for Tide {
                 table[i] = bank::sample(index, angle);
             }
         }
+        let (note_tx, note_rx) = mpsc::channel();
         Self {
             controls: Arc::default(),
             editor: IcedEditorState::from_size(
@@ -97,10 +108,54 @@ impl Default for Tide {
             steal: 0,
             rate: 48000.,
             filtered: 0.,
+            note_tx,
+            note_rx,
+            active_keys: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 }
 impl Tide {
+    fn start_note(&mut self, key: u8, channel: u8, id: Option<i32>, velocity: f32) {
+        let i = self
+            .voices
+            .iter()
+            .position(|v| !v.active)
+            .unwrap_or(self.steal);
+        self.steal = (i + 1) % self.voices.len();
+        self.voices[i] = Voice {
+            active: true,
+            held: true,
+            key,
+            channel,
+            id,
+            velocity,
+            increment: 440. * 2f32.powf((key as f32 - 69.) / 12.) / self.rate,
+            ..Voice::default()
+        };
+        self.active_keys.lock().unwrap().insert((key, channel));
+    }
+    fn stop_note(
+        &mut self,
+        key: Option<u8>,
+        channel: Option<u8>,
+        id: Option<i32>,
+        choke: bool,
+    ) {
+        for v in &mut self.voices {
+            if key.is_none_or(|k| k == v.key)
+                && channel.is_none_or(|c| c == v.channel)
+                && id.is_none_or(|id| Some(id) == v.id)
+            {
+                v.held = false;
+                if choke {
+                    v.active = false;
+                }
+            }
+        }
+        if let (Some(key), Some(channel)) = (key, channel) {
+            self.active_keys.lock().unwrap().remove(&(key, channel));
+        }
+    }
     fn event(&mut self, event: NoteEvent<()>) {
         match event {
             NoteEvent::NoteOn {
@@ -111,46 +166,23 @@ impl Tide {
                 ..
             } => {
                 let Some(key) = key.number() else { return };
-                let i = self
-                    .voices
-                    .iter()
-                    .position(|v| !v.active)
-                    .unwrap_or(self.steal);
-                self.steal = (i + 1) % self.voices.len();
-                self.voices[i] = Voice {
-                    active: true,
-                    held: true,
-                    key,
-                    channel: channel.number().unwrap_or(0),
-                    id: voice_id.id(),
-                    velocity,
-                    increment: 440. * 2f32.powf((key as f32 - 69.) / 12.) / self.rate,
-                    ..Voice::default()
-                };
+                self.start_note(key, channel.number().unwrap_or(0), voice_id.id(), velocity);
             }
             NoteEvent::NoteOff {
                 key,
                 channel,
                 voice_id,
                 ..
+            } => {
+                self.stop_note(key.number(), channel.number(), voice_id.id(), false);
             }
-            | NoteEvent::Choke {
+            NoteEvent::Choke {
                 key,
                 channel,
                 voice_id,
                 ..
             } => {
-                for v in &mut self.voices {
-                    if key.number().is_none_or(|k| k == v.key)
-                        && channel.number().is_none_or(|c| c == v.channel)
-                        && voice_id.id().is_none_or(|id| Some(id) == v.id)
-                    {
-                        v.held = false;
-                        if matches!(event, NoteEvent::Choke { .. }) {
-                            v.active = false;
-                        }
-                    }
-                }
+                self.stop_note(key.number(), channel.number(), voice_id.id(), true);
             }
             _ => {}
         }
@@ -175,16 +207,22 @@ impl Plugin for Tide {
         self.controls.clone()
     }
     fn editor(&mut self, _: AsyncExecutor<Self>) -> Option<Self::Editor> {
+        let note_tx = self.note_tx.clone();
+        let active_keys = self.active_keys.clone();
         create_iced_editor(
             self.editor.clone(),
             self.controls.clone(),
             self.notifier.clone(),
             IcedNiceSettings::new(),
-            |s, c| {
+            move |s, c| {
+                let note_tx = note_tx.clone();
+                let active_keys = active_keys.clone();
                 Ok(application(
                     s,
                     c,
-                    editor::Panel::new,
+                    move |s, c| {
+                        editor::Panel::new(s, c, note_tx.clone(), active_keys.clone())
+                    },
                     editor::Panel::update,
                     editor::Panel::view,
                 )
@@ -209,6 +247,7 @@ impl Plugin for Tide {
     fn reset(&mut self) {
         self.voices.fill(Voice::default());
         self.filtered = 0.;
+        self.active_keys.lock().unwrap().clear();
     }
     fn process(
         &mut self,
@@ -216,6 +255,12 @@ impl Plugin for Tide {
         _: &mut AuxiliaryBuffers,
         ctx: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
+        while let Ok(note) = self.note_rx.try_recv() {
+            match note {
+                KeyboardNote::On { key } => self.start_note(key, 0, None, 1.0),
+                KeyboardNote::Off { key } => self.stop_note(Some(key), Some(0), None, false),
+            }
+        }
         let mut event = ctx.next_event();
         for (i, channels) in buffer.iter_samples().enumerate() {
             while event.as_ref().is_some_and(|e| e.timing() <= i as u32) {

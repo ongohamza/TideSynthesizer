@@ -1,18 +1,19 @@
 mod design;
 use self::design::*;
-use super::{Controls, bank, dsp, presets::PRESETS};
+use super::{Controls, KeyboardNote, bank, dsp, presets::PRESETS};
 use nice_plug::prelude::*;
 use nice_plug_iced::{
     IcedNiceContext, PersistentState,
     iced::{
-        self, Border, Color, Element, Fill, Font, Point, Rectangle, Subscription, Theme,
+        self, Border, Color, Element, Fill, Font, Point, Rectangle, Size, Subscription, Theme,
         widget::{Column, Space, canvas, column, container, row, slider, text},
     },
 };
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, mpsc};
 
 pub const WIDTH: u32 = 712;
-pub const HEIGHT: u32 = 496;
+pub const HEIGHT: u32 = 580;
 pub const BODY: Font = Font::with_name("Barlow");
 pub const FONTS: [&[u8]; 3] = [
     include_bytes!("editor/fonts/Barlow-Regular.ttf"),
@@ -110,9 +111,158 @@ impl canvas::Program<Message> for Waves {
         vec![f.into_geometry()]
     }
 }
+
+const WHITE_KEY: u32 = 0x3a4a54;
+const BLACK_KEY: u32 = 0x10171d;
+const WHITE_KEYS: [u8; 14] = [48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71];
+const BLACK_KEYS: [(usize, u8); 10] = [
+    (0, 49),
+    (1, 51),
+    (3, 54),
+    (4, 56),
+    (5, 58),
+    (7, 61),
+    (8, 63),
+    (10, 66),
+    (11, 68),
+    (12, 70),
+];
+
+struct Keyboard {
+    note_tx: mpsc::Sender<KeyboardNote>,
+    active_keys: Arc<Mutex<HashSet<(u8, u8)>>> ,
+}
+
+impl Keyboard {
+    fn key_at(&self, position: Point, bounds: Rectangle) -> Option<u8> {
+        let white_width = bounds.width / 14.0;
+        for &(white_index, key) in BLACK_KEYS.iter() {
+            let rect = Rectangle::new(
+                Point::new((white_index as f32 + 0.7) * white_width, 0.),
+                Size::new(0.6 * white_width, 0.6 * bounds.height),
+            );
+            if rect.contains(position) {
+                return Some(key);
+            }
+        }
+        for (i, &key) in WHITE_KEYS.iter().enumerate() {
+            let rect = Rectangle::new(
+                Point::new(i as f32 * white_width, 0.),
+                Size::new(white_width, bounds.height),
+            );
+            if rect.contains(position) {
+                return Some(key);
+            }
+        }
+        None
+    }
+}
+
+impl canvas::Program<Message> for Keyboard {
+    type State = Option<u8>;
+
+    fn update(
+        &self,
+        state: &mut Option<u8>,
+        event: &iced::event::Event,
+        bounds: Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Option<canvas::Action<Message>> {
+        let iced::event::Event::Mouse(event) = event else {
+            return None;
+        };
+        let position = cursor.position_in(bounds);
+        let mut action = None;
+        match event {
+            iced::mouse::Event::ButtonPressed(button) => {
+                if *button == iced::mouse::Button::Left {
+                    if let Some(key) = position.and_then(|p| self.key_at(p, bounds)) {
+                        *state = Some(key);
+                        self.note_tx.send(KeyboardNote::On { key }).ok();
+                        action = Some(canvas::Action::request_redraw());
+                    }
+                }
+            }
+            iced::mouse::Event::ButtonReleased(button) => {
+                if *button == iced::mouse::Button::Left {
+                    if let Some(key) = *state {
+                        *state = None;
+                        self.note_tx.send(KeyboardNote::Off { key }).ok();
+                        action = Some(canvas::Action::request_redraw());
+                    }
+                }
+            }
+            iced::mouse::Event::CursorMoved { .. } => {
+                if let Some(held) = *state {
+                    if let Some(pos) = position {
+                        match self.key_at(pos, bounds) {
+                            Some(new_key) if new_key != held => {
+                                self.note_tx.send(KeyboardNote::Off { key: held }).ok();
+                                *state = Some(new_key);
+                                self.note_tx.send(KeyboardNote::On { key: new_key }).ok();
+                                action = Some(canvas::Action::request_redraw());
+                            }
+                            Some(_) => {}
+                            None => {
+                                *state = None;
+                                self.note_tx.send(KeyboardNote::Off { key: held }).ok();
+                                action = Some(canvas::Action::request_redraw());
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        action.map(|a| a.and_capture())
+    }
+
+    fn draw(
+        &self,
+        state: &Option<u8>,
+        renderer: &iced::Renderer,
+        _theme: &Theme,
+        rect: Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let mut f = canvas::Frame::new(renderer, rect.size());
+        let w = rect.width;
+        let h = rect.height;
+        let white_width = w / 14.0;
+        let keys = self.active_keys.lock().unwrap();
+        let active = |key: u8| keys.iter().any(|(k, _)| *k == key) || *state == Some(key);
+        for (i, &key) in WHITE_KEYS.iter().enumerate() {
+            f.fill_rectangle(
+                Point::new(i as f32 * white_width, 0.),
+                Size::new(white_width, h),
+                color(if active(key) { ACCENT } else { WHITE_KEY }),
+            );
+        }
+        for &(white_index, key) in BLACK_KEYS.iter() {
+            f.fill_rectangle(
+                Point::new((white_index as f32 + 0.7) * white_width, 0.),
+                Size::new(0.6 * white_width, 0.6 * h),
+                color(if active(key) { ACCENT } else { BLACK_KEY }),
+            );
+        }
+        vec![f.into_geometry()]
+    }
+
+    fn mouse_interaction(
+        &self,
+        _state: &Option<u8>,
+        _bounds: Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> iced::mouse::Interaction {
+        iced::mouse::Interaction::Pointer
+    }
+}
+
 pub struct Panel {
     state: PersistentState<Arc<Controls>>,
     ctx: IcedNiceContext,
+    note_tx: mpsc::Sender<KeyboardNote>,
+    active_keys: Arc<Mutex<HashSet<(u8, u8)>>> ,
 }
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -121,8 +271,18 @@ pub enum Message {
     Poll,
 }
 impl Panel {
-    pub fn new(state: PersistentState<Arc<Controls>>, ctx: IcedNiceContext) -> Self {
-        Self { state, ctx }
+    pub fn new(
+        state: PersistentState<Arc<Controls>>,
+        ctx: IcedNiceContext,
+        note_tx: mpsc::Sender<KeyboardNote>,
+        active_keys: Arc<Mutex<HashSet<(u8, u8)>>> ,
+    ) -> Self {
+        Self {
+            state,
+            ctx,
+            note_tx,
+            active_keys,
+        }
     }
     pub fn subscription(&self) -> Subscription<Message> {
         iced::poll_events().map(|_| Message::Poll)
@@ -150,10 +310,17 @@ impl Panel {
         surface(
             params.map(|p| p.modulated_normalized_value()),
             params.map(|p| p.value()),
+            self.note_tx.clone(),
+            self.active_keys.clone(),
         )
     }
 }
-fn surface(pos: [f32; 5], values: [f32; 5]) -> Element<'static, Message> {
+fn surface(
+    pos: [f32; 5],
+    values: [f32; 5],
+    note_tx: mpsc::Sender<KeyboardNote>,
+    active_keys: Arc<Mutex<HashSet<(u8, u8)>>> ,
+) -> Element<'static, Message> {
     let names = ["Position", "Attack", "Release", "Cutoff", "Level"];
     let readouts = [
         format!("{:.0}%", values[0] * 100.),
@@ -250,7 +417,8 @@ fn surface(pos: [f32; 5], values: [f32; 5]) -> Element<'static, Message> {
                 )
             ]
             .spacing(u32::from(GAP))
-            .height(Fill)
+            .height(Fill),
+            canvas(Keyboard { note_tx, active_keys }).width(Fill).height(70),
         ]
         .spacing(u32::from(GAP)),
     )
@@ -283,8 +451,10 @@ pub fn render_preview() {
         let mut plain = params.ordered().map(|p| p.value());
         norm[0] = position;
         plain[0] = position;
+        let (note_tx, _note_rx) = mpsc::channel();
+        let active_keys = Arc::new(Mutex::new(HashSet::new()));
         let mut ui = UserInterface::build(
-            surface(norm, plain),
+            surface(norm, plain, note_tx, active_keys),
             iced::Size::new(WIDTH as f32, HEIGHT as f32),
             Cache::new(),
             &mut renderer,

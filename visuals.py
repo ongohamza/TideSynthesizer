@@ -62,7 +62,7 @@ def apply(project, design):
     (project/"design.json").write_text(json.dumps(design,indent=2)+"\n")
 
 def check(project, design):
-    size=(712,496)
+    size=(712,580)
     images=[]
     for stem in ("editor","endpoint"):
         raw=project/(stem+".rgba")
