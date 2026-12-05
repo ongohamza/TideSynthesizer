@@ -93,11 +93,21 @@ iced 0.14 family, wgpu 27. No new dependencies added in prompt 01.
 
 ### Screenshots
 
-- `gui-review/shots/preview/{play,synth,fx,mod,arp,settings}.png` (1280×800 headless).
+- `gui-review/shots/preview/{play,synth,fx,mod,arp,settings}.png` (1280×800 headless)
+  and `*-960x600.png` (small minimum bounds). The preview renders every page at both
+  sizes so text-overflow/clipping regressions are caught at small bounds.
 - `gui-review/shots/native-new-window.png` (native standalone window, 1280×800,
   private Xvfb, dummy backend) — opens on PLAY.
 - Baseline: `gui-review/baseline-preview/editor.png`,
   `gui-review/shots/baseline-native-window.png`.
+
+### Post-gate fix (user-reported)
+
+Settings AUDIO/ENGINE long lines painted over the rows beneath them because iced
+`Text` does not wrap. Added `widgets::note()` (mono + `width(Fill)` + line height)
+and used it for every long explanatory line; added a gap after the PRESET BROWSER
+label. Committed as `e0dff17`. All twelve captures (six pages × two sizes) inspected
+clean; `cargo test --lib` 7/7; four builds EXIT=0.
 
 ### Observed platform / hardware
 
