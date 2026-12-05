@@ -7,6 +7,7 @@
 
 /// The original five GUI controls (plus MASTER) that the seed editor exposed as
 /// sliders. They keep their host parameters but are now inert.
+#[allow(dead_code)]
 pub const ORIGINAL_FIVE: [ControlId; 5] = [
     ControlId::OscAPosition,
     ControlId::EnvAttack,
@@ -119,6 +120,7 @@ pub enum ControlId {
 
 impl ControlId {
     /// Every render-only control in the shell.
+    #[allow(dead_code)]
     pub const ALL: &'static [ControlId] = &[
         ControlId::OscAPosition,
         ControlId::EnvAttack,
@@ -300,6 +302,7 @@ impl ControlId {
     }
 
     /// Unit suffix for the readout, if any.
+    #[allow(dead_code)]
     pub fn unit(self) -> &'static str {
         use ControlId::*;
         match self {
@@ -382,6 +385,7 @@ impl ControlId {
     }
 
     /// Every musical control is inert in this version.
+    #[allow(dead_code)]
     pub fn inert(self) -> bool {
         true
     }

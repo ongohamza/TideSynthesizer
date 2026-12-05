@@ -1,0 +1,48 @@
+/* Tide v1 native theme: Violet Performance. The scene selects a compiled iced layout. */
+:root {
+  --tide-theme-version: 1;
+  --tide-theme-id: violet-performance;
+  --tide-theme-name: "Violet Performance";
+  --tide-scene: violet-performance;
+  --tide-background: #171027;
+  --tide-panel: #2B1B40;
+  --tide-raised: #3C2855;
+  --tide-display: #0F0C1B;
+  --tide-border: #72558B;
+  --tide-text: #F4EEFF;
+  --tide-muted: #BEADD1;
+  --tide-accent: #B599FF;
+  --tide-mod-accent: #FF82C7;
+  --tide-selection: #65417C;
+  --tide-selection-text: #FFF4FF;
+  --tide-knob-face: #4C3564;
+  --tide-key-white: #EDE6F6;
+  --tide-key-black: #20152D;
+  --tide-meter-low: #BCA1FF;
+  --tide-meter-hot: #FFAFDB;
+  --tide-danger: #FF657E;
+  --tide-disabled: #78678D;
+  --tide-font-size: 13px;
+  --tide-font-small: 11px;
+  --tide-font-title: 23px;
+  --tide-panel-padding: 12px;
+  --tide-panel-gap: 10px;
+  --tide-panel-radius: 12px;
+  --tide-control-radius: 7px;
+  --tide-border-width: 1px;
+  --tide-knob-diameter: 44px;
+  --tide-macro-diameter: 76px;
+  --tide-keyboard-height: 112px;
+  --tide-sidebar-width: 218px;
+  --tide-header-height: 58px;
+  --tide-control-height: 30px;
+  --tide-glow-strength: 0.4;
+  --tide-shadow-strength: 0.34;
+  --tide-waveform-opacity: 1;
+  --tide-material: matte;
+  --tide-knob-style: beveled;
+  --tide-waveform-style: wireframe;
+  --tide-meter-style: segments;
+  --tide-font-family: "Barlow";
+  --tide-numeric-font-family: "IBM Plex Mono";
+}

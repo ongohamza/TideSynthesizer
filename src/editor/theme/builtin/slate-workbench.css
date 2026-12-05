@@ -1,0 +1,48 @@
+/* Tide v1 native theme: Slate Workbench. The scene selects a compiled iced layout. */
+:root {
+  --tide-theme-version: 1;
+  --tide-theme-id: slate-workbench;
+  --tide-theme-name: "Slate Workbench";
+  --tide-scene: slate-workbench;
+  --tide-background: #26343D;
+  --tide-panel: #344650;
+  --tide-raised: #435A65;
+  --tide-display: #17262E;
+  --tide-border: #71838C;
+  --tide-text: #EFF3F2;
+  --tide-muted: #B9C5CA;
+  --tide-accent: #E6D457;
+  --tide-mod-accent: #50CFCD;
+  --tide-selection: #696A40;
+  --tide-selection-text: #FFFDE6;
+  --tide-knob-face: #4B6069;
+  --tide-key-white: #ECECE6;
+  --tide-key-black: #1B282F;
+  --tide-meter-low: #E6D65A;
+  --tide-meter-hot: #F1B855;
+  --tide-danger: #F07864;
+  --tide-disabled: #74838A;
+  --tide-font-size: 13px;
+  --tide-font-small: 11px;
+  --tide-font-title: 23px;
+  --tide-panel-padding: 12px;
+  --tide-panel-gap: 10px;
+  --tide-panel-radius: 7px;
+  --tide-control-radius: 5px;
+  --tide-border-width: 1px;
+  --tide-knob-diameter: 48px;
+  --tide-macro-diameter: 64px;
+  --tide-keyboard-height: 112px;
+  --tide-sidebar-width: 250px;
+  --tide-header-height: 58px;
+  --tide-control-height: 30px;
+  --tide-glow-strength: 0.1;
+  --tide-shadow-strength: 0.22;
+  --tide-waveform-opacity: 1;
+  --tide-material: brushed;
+  --tide-knob-style: beveled;
+  --tide-waveform-style: wireframe;
+  --tide-meter-style: segments;
+  --tide-font-family: "Barlow";
+  --tide-numeric-font-family: "IBM Plex Mono";
+}

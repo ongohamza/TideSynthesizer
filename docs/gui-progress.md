@@ -124,3 +124,97 @@ MESA (DRI3 info only under Xvfb), Wine 11.20-staging for the Windows probe.
 ### Next prompt
 
 02 — CSS themes and ten scenes (only when the user advances).
+
+## Prompt 02 — CSS themes and ten native scenes
+
+**Status: DONE** (acceptance gate met; work left uncommitted per the prompt-02 no-commit rule).
+
+### What was added
+
+- `src/editor/theme/` — the typed theme system:
+  - `tokens.rs` — single-source metadata for the 45 tokens (4 metadata, 18 hex
+    colors, 14 px lengths, 3 unit intervals, 4 enum identifiers, 2 quoted font
+    enums) with schema bounds; `builtin/theme-schema.json` copied from the pack.
+  - `compile.rs` — strict Lightning CSS (`=1.0.0-alpha.72`, default-features
+    off) compiler: bounded 64 KiB UTF-8 read, recovery off, exactly one
+    top-level `:root` rule verified through the library's own serialization,
+    custom-property-only declarations, no duplicates/`!important`/functions/
+    URLs/unknown tokens, 128-declaration cap, finite in-bounds numbers, scene
+    enum. Optional tokens resolve from the declared scene's built-in, never a
+    previous theme. Owned immutable `CompiledTheme`.
+  - `export.rs` — canonical 45-line `:root` CSS with library string escaping;
+    round-trips to identical tokens under the same strict rules.
+  - `store.rs` — `AppearancePrefs` (serde) at `$XDG_CONFIG_HOME/tide/appearance.json`,
+    atomic temp+rename writes, bounded theme reads, user-theme scan.
+  - `palette.rs` — `Palette` (Copy) derived from a `CompiledTheme`; every widget
+    reads colors/sizes from it instead of constants.
+  - `builtin/*.css` — the ten starter files, byte-identical (sha256 verified).
+- `src/editor/layout.rs` — `SceneLayout` per scene: browser placement (top strip /
+  left sidebar / right sidebar) + SYNTH arrangement; ten distinct layouts
+  matching the reference images, with a distinctness test.
+- `src/editor/model.rs` — `Quality`, `ThemeOrigin`, `ThemeDraft` (live
+  text-editor buffer + preview + diagnostics + revision), extended
+  `AppearanceAction` (9 theme actions), `ThemeIo` worker results tagged with
+  generation + revision; `UiState` now carries palette, committed theme,
+  committed source/origin, draft, user-theme cache, generation, pointer-held key.
+- `src/editor/shell.rs` — Settings theme workspace: scene pills (wrapped 5+5),
+  built-in + user theme pills, visualizer style, quality, reduced motion,
+  animation pause, editable CSS (`iced` `TextEditor`), readable diagnostics,
+  Apply / Revert / Reset Built-in / Import / Save / Save As / Export. Browser
+  renders as top strip or side sidebar per scene. Header scene numbers follow
+  the manifest (01..10).
+- `src/editor/editor.rs` — `update` returns `Task`; 150 ms draft debounce on a
+  worker thread; rfd `AsyncFileDialog` through `Task::perform`; theme file IO and
+  preference writes on worker threads; late results ignored by generation/
+  revision; committed / draft / last-valid-preview distinct with `preview_source`;
+  scene switch releases a pointer-owned key only; `load_appearance` at boot;
+  `TIDE_CAPTURE_SCENE`/`TIDE_CAPTURE_PAGE` capture hooks (standalone).
+- Widgets/keyboard/scope/fixture now take `&Palette`; `design.rs` trimmed to
+  non-token anchors.
+
+### Dependencies
+
+Added: `lightningcss =1.0.0-alpha.72` (default-features=false), `rfd =0.17.2`
+(default-features=false, xdg-portal), `serde 1.0.229` (derive), `serde_json
+1.0.154`. nice-plug / iced / wgpu / cpal versions unchanged; lock resolved once.
+
+### Working / inert
+
+- Working: scene switch (ten scenes, distinct layouts + palettes), theme import /
+  edit / live preview / Apply / Revert / Reset Built-in / Save / Save As /
+  Export, appearance persistence (scene, visualizer, quality, motion, pause,
+  committed theme), visualizer/quality/motion preferences, browser sidebar vs
+  strip, keyboard on/off/glides, navigation, Settings.
+- Inert: every musical knob/field/toggle/wheel, preset arrows/favorite/rows,
+  browser categories/search, MASTER, MOD rows, ARP settings (unchanged from
+  prompt 01; spy-boundary tests prove appearance ops emit no gestures).
+
+### Commands / results
+
+- `cargo test --lib --locked` → 24/24 PASS (7 prompt-01 + 9 theme + 6 new:
+  appearance/theme message drive leaves boundary untouched and params unchanged,
+  stale revision/generation ignored, broken draft atomic, apply/revert,
+  scene-switch key release, cancelled dialog no-op).
+- `cargo build --release --locked` linux lib + standalone bin → EXIT 0.
+- `cargo build --release --locked` windows-gnu lib + standalone bin → EXIT 0.
+- `cargo build --release --locked --features preview --bin tide-preview` → EXIT 0.
+- Headless preview: 120 captures (10 scenes × 6 pages × 1280×800 + 960×600) in
+  `gui-review/shots/scenes/`, all inspected: no clipping/overlap, keyboard and
+  settings reachable at both sizes, scene pills wrapped at small bounds.
+- Native: `gui-review/native-scene-shots.py` (private Xvfb via `quiet_display.py`,
+  ImageMagick `import -window root`) → `gui-review/shots/native-scenes/*.png`,
+  ten 1280×800 native window screenshots, one per scene.
+
+### Honest runtime limitations
+
+- rfd dialogs need a portal/X11 session; the headless preview cannot exercise
+  them, so dialog paths are covered by unit tests (cancelled dialog changes
+  nothing) and the explicit path-entry loader, not a portal test.
+- Theme save/export write through the same atomic path as preferences; a failed
+  write retains the previous file and UI state (tested).
+- Visualizer styles/quality/reduced-motion/animation-pause persist now and render
+  fully in prompt 03; the Play fixture stays explicitly unconnected.
+
+### Next prompt
+
+03 — audio-reactive visualizer + keyboard lifecycle hardening (only when the user advances).

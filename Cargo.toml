@@ -13,6 +13,10 @@ futures = { version = "0.3", optional = true }
 nice-plug = { version = "=0.4.2", default-features = false, features = ["editor"] }
 nice-plug-iced = { version = "=0.5.0", default-features = false, features = ["wgpu-bare", "thread-pool", "fira-sans", "canvas", "x11"] }
 wgpu = { version = "27", default-features = false, features = ["vulkan"] }
+lightningcss = { version = "=1.0.0-alpha.72", default-features = false }
+rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 
 [profile.release]
 opt-level = 2

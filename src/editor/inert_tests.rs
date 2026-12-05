@@ -7,13 +7,18 @@
 //! keyboard still delivers notes and releases through the established transport.
 
 use super::boundary::ParamBoundary;
+#[allow(unused_imports)]
 use super::catalog::{ControlId, ORIGINAL_FIVE};
+#[allow(unused_imports)]
 use super::keyboard::Keyboard;
+#[allow(unused_imports)]
 use nice_plug_iced::iced::widget::canvas::Program as _;
+#[allow(unused_imports)]
 use super::model::{
-    AppearanceAction, AudioSettingsAction, KeyboardAction, NavigationAction, Page, SceneId,
-    VisualizerStyle,
+    AppearanceAction, AudioSettingsAction, DialogOp, KeyboardAction, NavigationAction, Page,
+    Quality, SceneId, ThemeIo, ThemeOrigin, VisualizerStyle,
 };
+#[allow(unused_imports)]
 use super::{Message, Panel};
 use crate::Controls;
 use crate::KeyboardNote;
@@ -23,14 +28,17 @@ use std::sync::{Arc, Mutex, mpsc};
 
 /// Recording spy for the GUI mutation boundary.
 #[derive(Default)]
+#[allow(dead_code)]
 struct Spy {
     calls: Arc<Mutex<Vec<String>>>,
 }
 
 impl Spy {
+    #[allow(dead_code)]
     fn handle(&self) -> Arc<Mutex<Vec<String>>> {
         self.calls.clone()
     }
+    #[allow(dead_code)]
     fn len(&self) -> usize {
         self.calls.lock().unwrap().len()
     }
@@ -48,6 +56,7 @@ impl ParamBoundary for Spy {
     }
 }
 
+#[allow(dead_code)]
 fn make_panel(spy: Spy) -> (Panel, Arc<Mutex<Vec<String>>>, mpsc::Receiver<KeyboardNote>) {
     let controls: Arc<Controls> = Arc::default();
     let (note_tx, note_rx) = mpsc::channel();
@@ -57,7 +66,9 @@ fn make_panel(spy: Spy) -> (Panel, Arc<Mutex<Vec<String>>>, mpsc::Receiver<Keybo
     (panel, handle, note_rx)
 }
 
+#[allow(dead_code)]
 fn snapshot(controls: &Controls) -> Vec<f32> {
+    #[allow(unused_imports)]
     use nice_plug::prelude::Param;
     controls
         .param_map()
@@ -100,7 +111,7 @@ fn every_message_variant_leaves_boundary_untouched() {
     messages.push(Message::Keyboard(KeyboardAction::On { key: 60 }));
     messages.push(Message::Keyboard(KeyboardAction::Off { key: 60 }));
     for message in messages {
-        panel.update(message);
+        let _ = panel.update(message);
     }
     assert_eq!(
         calls.lock().unwrap().len(),
@@ -161,9 +172,9 @@ fn params_unchanged_after_full_message_drive() {
     let before = snapshot(&controls);
     let (mut panel, _calls, _rx) = make_panel(Spy::default());
     for id in ControlId::ALL {
-        panel.update(Message::Poke(*id));
+        let _ = panel.update(Message::Poke(*id));
     }
-    panel.update(Message::Poll);
+    let _ = panel.update(Message::Poll);
     let after = snapshot(&controls);
     assert_eq!(before, after, "parameter values changed through the GUI");
 }
@@ -175,7 +186,7 @@ fn keyboard_delivers_on_off_and_releases_outside() {
         Point, Rectangle, Size, event, mouse,
     };
     let active_keys = Arc::new(Mutex::new(HashSet::new()));
-    let keyboard = Keyboard::new(active_keys);
+    let keyboard = Keyboard::new(active_keys, &super::theme::Palette::midnight());
     let bounds = Rectangle::new(Point::ORIGIN, Size::new(700.0, 100.0));
     let mut state = None;
     // Press on the white key for MIDI 60 (white index 7 spans x in [350, 400)).
@@ -204,12 +215,12 @@ fn keyboard_delivers_on_off_and_releases_outside() {
 #[test]
 fn keyboard_messages_reach_transport() {
     let (mut panel, _calls, note_rx) = make_panel(Spy::default());
-    panel.update(Message::Keyboard(KeyboardAction::On { key: 60 }));
+    let _ = panel.update(Message::Keyboard(KeyboardAction::On { key: 60 }));
     match note_rx.try_recv() {
         Ok(KeyboardNote::On { key }) => assert_eq!(key, 60),
         other => panic!("expected note-on, got {other:?}"),
     }
-    panel.update(Message::Keyboard(KeyboardAction::Off { key: 60 }));
+    let _ = panel.update(Message::Keyboard(KeyboardAction::Off { key: 60 }));
     match note_rx.try_recv() {
         Ok(KeyboardNote::Off { key }) => assert_eq!(key, 60),
         other => panic!("expected note-off, got {other:?}"),
@@ -256,4 +267,214 @@ fn catalog_covers_original_five_and_placeholders() {
         );
         assert!(id.inert(), "placeholder {id:?} must be inert");
     }
+}
+// ------------------------------------------------------------------ prompt 02
+
+use super::theme::compile::builtin_source;
+#[allow(unused_imports)]
+use nice_plug_iced::iced::widget::text_editor;
+
+#[allow(dead_code)]
+fn midnight() -> super::CompiledTheme {
+    super::theme::compile(builtin_source(SceneId::MidnightMatrix)).unwrap()
+}
+
+/// Appearance and theme messages (including worker/dialog results) never touch
+/// the mutation boundary or a host parameter.
+#[test]
+fn appearance_and_theme_messages_leave_boundary_untouched() {
+    let controls: Arc<Controls> = Arc::default();
+    let before = snapshot(&controls);
+    let (mut panel, calls, _rx) = make_panel(Spy::default());
+    let mut messages: Vec<Message> = vec![];
+    for quality in Quality::ALL {
+        messages.push(Message::Appearance(AppearanceAction::Quality(quality)));
+    }
+    messages.push(Message::Appearance(AppearanceAction::AnimationPause(true)));
+    messages.push(Message::Appearance(AppearanceAction::AnimationPause(false)));
+    messages.push(Message::Appearance(AppearanceAction::ThemeEditor(
+        text_editor::Action::Edit(text_editor::Edit::Insert('x')),
+    )));
+    messages.push(Message::Appearance(AppearanceAction::ThemePreviewNow));
+    messages.push(Message::Appearance(AppearanceAction::ThemeApply));
+    messages.push(Message::Appearance(AppearanceAction::ThemeRevert));
+    messages.push(Message::Appearance(AppearanceAction::ThemeResetBuiltin));
+    messages.push(Message::Appearance(AppearanceAction::ThemePickUser(
+        "no-such-theme".to_string(),
+    )));
+    messages.push(Message::Appearance(AppearanceAction::ThemeImport));
+    messages.push(Message::Appearance(AppearanceAction::ThemeSave));
+    messages.push(Message::Appearance(AppearanceAction::ThemeSaveAs));
+    messages.push(Message::Appearance(AppearanceAction::ThemeExport));
+    let gen_tag = panel.ui.generation;
+    let rev = panel.ui.draft.revision;
+    messages.push(Message::ThemeIo(ThemeIo::Compiled {
+        generation: gen_tag,
+        revision: rev,
+        source: builtin_source(SceneId::MidnightMatrix).to_string(),
+        result: Ok(midnight()),
+    }));
+    messages.push(Message::ThemeIo(ThemeIo::Compiled {
+        generation: gen_tag,
+        revision: rev,
+        source: builtin_source(SceneId::MidnightMatrix).to_string(),
+        result: Err("broken".to_string()),
+    }));
+    messages.push(Message::ThemeIo(ThemeIo::Loaded {
+        generation: gen_tag,
+        revision: rev,
+        source: builtin_source(SceneId::MidnightMatrix).to_string(),
+        origin: ThemeOrigin::User(std::path::PathBuf::from("/tmp/tide-none.css")),
+        result: Ok(midnight()),
+    }));
+    messages.push(Message::ThemeIo(ThemeIo::Dialog {
+        generation: gen_tag,
+        op: DialogOp::Import,
+        path: None,
+    }));
+    messages.push(Message::ThemeIo(ThemeIo::Written {
+        generation: gen_tag,
+        op: DialogOp::Save,
+        path: None,
+        error: Some("disk full".to_string()),
+    }));
+    messages.push(Message::ThemeIo(ThemeIo::PrefsSaved {
+        ok: false,
+        message: "nope".to_string(),
+    }));
+    for message in messages {
+        let _ = panel.update(message);
+    }
+    assert_eq!(
+        calls.lock().unwrap().len(),
+        0,
+        "appearance ops emitted parameter gestures: {:?}",
+        calls.lock().unwrap()
+    );
+    let after = snapshot(&controls);
+    assert_eq!(before, after, "appearance ops changed parameters");
+}
+
+/// A late compile result cannot revert a newer draft or mutate a closed editor.
+#[test]
+fn stale_revision_and_generation_are_ignored() {
+    let (mut panel, _calls, _rx) = make_panel(Spy::default());
+    let gen_tag = panel.ui.generation;
+    panel.ui.draft.revision = 7;
+    // Stale revision: ignored.
+    let _ = panel.update(Message::ThemeIo(ThemeIo::Compiled {
+        generation: gen_tag,
+        revision: 6,
+        source: builtin_source(SceneId::MidnightMatrix).to_string(),
+        result: Ok(midnight()),
+    }));
+    assert!(panel.ui.draft.preview.is_none());
+    // Current revision: applied as live preview.
+    let _ = panel.update(Message::ThemeIo(ThemeIo::Compiled {
+        generation: gen_tag,
+        revision: 7,
+        source: builtin_source(SceneId::MidnightMatrix).to_string(),
+        result: Ok(midnight()),
+    }));
+    assert!(panel.ui.draft.preview.is_some());
+    // Editor closed (generation bumped): late result ignored.
+    let _ = panel.update(Message::Navigate(NavigationAction::SettingsClose));
+    let _ = panel.update(Message::ThemeIo(ThemeIo::Compiled {
+        generation: gen_tag,
+        revision: 7,
+        source: builtin_source(SceneId::MidnightMatrix).to_string(),
+        result: Err("late".to_string()),
+    }));
+    assert!(panel.ui.draft.diagnostics.is_empty());
+    assert!(panel.ui.draft.preview.is_some());
+}
+
+/// A broken draft is rejected atomically: the last valid preview palette stays.
+#[test]
+fn broken_draft_keeps_last_valid_preview() {
+    let (mut panel, _calls, _rx) = make_panel(Spy::default());
+    let gen_tag = panel.ui.generation;
+    let good = midnight();
+    panel.ui.draft.revision = 1;
+    let _ = panel.update(Message::ThemeIo(ThemeIo::Compiled {
+        generation: gen_tag,
+        revision: 1,
+        source: builtin_source(SceneId::MidnightMatrix).to_string(),
+        result: Ok(good.clone()),
+    }));
+    let palette_after_good = panel.ui.palette;
+    assert_eq!(palette_after_good, super::theme::Palette::from_theme(&good));
+    // Now a broken draft at the same revision.
+    panel.ui.draft.revision = 2;
+    let _ = panel.update(Message::ThemeIo(ThemeIo::Compiled {
+        generation: gen_tag,
+        revision: 2,
+        source: builtin_source(SceneId::MidnightMatrix).to_string(),
+        result: Err("syntax error".to_string()),
+    }));
+    assert_eq!(panel.ui.palette, palette_after_good, "broken theme half-applied");
+    assert_eq!(panel.ui.draft.diagnostics, "syntax error");
+    assert_eq!(panel.ui.committed, good, "committed theme changed");
+}
+
+/// Apply commits the preview; Revert restores the committed source and palette.
+#[test]
+fn apply_commits_and_revert_restores() {
+    let (mut panel, _calls, _rx) = make_panel(Spy::default());
+    let gen_tag = panel.ui.generation;
+    let ivory = super::theme::compile(builtin_source(SceneId::IvoryConsole)).unwrap();
+    let ivory_source = builtin_source(SceneId::IvoryConsole).to_string();
+    panel.ui.draft.revision = 1;
+    let _ = panel.update(Message::ThemeIo(ThemeIo::Compiled {
+        generation: gen_tag,
+        revision: 1,
+        source: ivory_source.clone(),
+        result: Ok(ivory.clone()),
+    }));
+    let _ = panel.update(Message::Appearance(AppearanceAction::ThemeApply));
+    assert_eq!(panel.ui.committed, ivory);
+    assert_eq!(panel.ui.committed_source, ivory_source);
+    assert_eq!(panel.ui.palette, super::theme::Palette::from_theme(&ivory));
+    // Revert goes back to the committed source and palette.
+    let _ = panel.update(Message::Appearance(AppearanceAction::ThemeRevert));
+    assert_eq!(panel.ui.draft.source(), ivory_source);
+    assert_eq!(
+        panel.ui.palette,
+        super::theme::Palette::from_theme(&panel.ui.committed)
+    );
+}
+
+/// A scene switch releases only a pointer-owned key, through the transport.
+#[test]
+fn scene_switch_releases_pointer_owned_key() {
+    let (mut panel, _calls, note_rx) = make_panel(Spy::default());
+    let _ = panel.update(Message::Keyboard(KeyboardAction::On { key: 60 }));
+    match note_rx.try_recv() {
+        Ok(KeyboardNote::On { key }) => assert_eq!(key, 60),
+        other => panic!("expected note-on, got {other:?}"),
+    }
+    assert_eq!(panel.ui.pointer_held_key, Some(60));
+    let _ = panel.update(Message::Appearance(AppearanceAction::Scene(SceneId::IvoryConsole)));
+    match note_rx.try_recv() {
+        Ok(KeyboardNote::Off { key }) => assert_eq!(key, 60),
+        other => panic!("expected pointer-key release, got {other:?}"),
+    }
+    assert_eq!(panel.ui.pointer_held_key, None);
+    assert_eq!(panel.ui.scene, SceneId::IvoryConsole);
+}
+
+/// A cancelled dialog (`None`) changes nothing at all.
+#[test]
+fn cancelled_dialog_changes_nothing() {
+    let (mut panel, _calls, _rx) = make_panel(Spy::default());
+    let before = panel.ui.draft.clone();
+    let gen_tag = panel.ui.generation;
+    let _ = panel.update(Message::ThemeIo(ThemeIo::Dialog {
+        generation: gen_tag,
+        op: DialogOp::SaveAs,
+        path: None,
+    }));
+    assert_eq!(panel.ui.draft.source(), before.source());
+    assert!(panel.ui.draft.diagnostics.is_empty());
+    assert!(panel.ui.draft.preview.is_none());
 }

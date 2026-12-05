@@ -1,0 +1,48 @@
+/* Tide v1 native theme: Deep Current. The scene selects a compiled iced layout. */
+:root {
+  --tide-theme-version: 1;
+  --tide-theme-id: deep-current;
+  --tide-theme-name: "Deep Current";
+  --tide-scene: deep-current;
+  --tide-background: #062126;
+  --tide-panel: #0A333B;
+  --tide-raised: #124752;
+  --tide-display: #041A21;
+  --tide-border: #28606C;
+  --tide-text: #E6F5F6;
+  --tide-muted: #A1C5CD;
+  --tide-accent: #32D8D9;
+  --tide-mod-accent: #F3C752;
+  --tide-selection: #3F5949;
+  --tide-selection-text: #FFF5D8;
+  --tide-knob-face: #24525B;
+  --tide-key-white: #E6F0EA;
+  --tide-key-black: #072128;
+  --tide-meter-low: #34D8CA;
+  --tide-meter-hot: #F4CE59;
+  --tide-danger: #FF7960;
+  --tide-disabled: #52757C;
+  --tide-font-size: 13px;
+  --tide-font-small: 11px;
+  --tide-font-title: 23px;
+  --tide-panel-padding: 12px;
+  --tide-panel-gap: 10px;
+  --tide-panel-radius: 13px;
+  --tide-control-radius: 8px;
+  --tide-border-width: 1px;
+  --tide-knob-diameter: 46px;
+  --tide-macro-diameter: 68px;
+  --tide-keyboard-height: 112px;
+  --tide-sidebar-width: 218px;
+  --tide-header-height: 58px;
+  --tide-control-height: 30px;
+  --tide-glow-strength: 0.42;
+  --tide-shadow-strength: 0.35;
+  --tide-waveform-opacity: 1;
+  --tide-material: anodized;
+  --tide-knob-style: metal;
+  --tide-waveform-style: wireframe;
+  --tide-meter-style: segments;
+  --tide-font-family: "Barlow";
+  --tide-numeric-font-family: "IBM Plex Mono";
+}

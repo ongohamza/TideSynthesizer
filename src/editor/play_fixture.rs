@@ -3,16 +3,22 @@
 //! Prompt 01 renders an explicitly unconnected layout fixture (deterministic
 //! ribbons) with a "Waiting for audio visualization" status. The real
 //! audio-reactive visualizer arrives in prompt 03; nothing here reads audio.
+//! Colors come from the active palette.
 
 use super::Message;
-use super::design::{ACCENT, DISPLAY, MOD_ACCENT, TRACE};
+use super::theme::Palette;
+use super::widgets::color;
 use nice_plug_iced::iced::{self, Point, Rectangle, widget::canvas};
 
-fn color(c: u32) -> iced::Color {
-    iced::Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8)
+pub struct PlayFixture {
+    p: Palette,
 }
 
-pub struct PlayFixture;
+impl PlayFixture {
+    pub fn new(p: &Palette) -> Self {
+        Self { p: *p }
+    }
+}
 
 impl canvas::Program<Message> for PlayFixture {
     type State = ();
@@ -24,15 +30,17 @@ impl canvas::Program<Message> for PlayFixture {
         rect: Rectangle,
         _: iced::mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
+        let p = &self.p;
         let mut f = canvas::Frame::new(renderer, rect.size());
         let w = rect.width;
         let h = rect.height;
         // Faint vertical grid.
+        let grid = color(p.border).scale_alpha(0.3);
         for i in 0..=16 {
             let x = w * i as f32 / 16.;
             f.stroke(
                 &canvas::Path::line(Point::new(x, 0.), Point::new(x, h)),
-                canvas::Stroke::default().with_color(color(DISPLAY)).with_width(0.6),
+                canvas::Stroke::default().with_color(grid).with_width(0.6),
             );
         }
         // Deterministic flowing ribbons spanning the full width (fixture, not
@@ -54,7 +62,7 @@ impl canvas::Program<Message> for PlayFixture {
                     }
                 }
             });
-            let col = if band % 2 == 0 { TRACE } else { MOD_ACCENT };
+            let col = if band % 2 == 0 { p.accent } else { p.mod_accent };
             f.stroke(
                 &path,
                 canvas::Stroke::default()
@@ -62,7 +70,6 @@ impl canvas::Program<Message> for PlayFixture {
                     .with_color(color(col).scale_alpha(0.3 + 0.12 * band as f32)),
             );
         }
-        let _ = ACCENT;
         vec![f.into_geometry()]
     }
 }

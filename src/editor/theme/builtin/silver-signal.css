@@ -1,0 +1,48 @@
+/* Tide v1 native theme: Silver Signal. The scene selects a compiled iced layout. */
+:root {
+  --tide-theme-version: 1;
+  --tide-theme-id: silver-signal;
+  --tide-theme-name: "Silver Signal";
+  --tide-scene: silver-signal;
+  --tide-background: #CBD3DA;
+  --tide-panel: #E3E9EE;
+  --tide-raised: #F5F8FA;
+  --tide-display: #1A2C38;
+  --tide-border: #91A2AF;
+  --tide-text: #263945;
+  --tide-muted: #617583;
+  --tide-accent: #378FBF;
+  --tide-mod-accent: #C58A32;
+  --tide-selection: #B9D8E8;
+  --tide-selection-text: #1A4056;
+  --tide-knob-face: #A8BAC6;
+  --tide-key-white: #FEFEFB;
+  --tide-key-black: #263B48;
+  --tide-meter-low: #48BED6;
+  --tide-meter-hot: #E6B65C;
+  --tide-danger: #CB4C49;
+  --tide-disabled: #92A3AF;
+  --tide-font-size: 13px;
+  --tide-font-small: 11px;
+  --tide-font-title: 24px;
+  --tide-panel-padding: 12px;
+  --tide-panel-gap: 10px;
+  --tide-panel-radius: 5px;
+  --tide-control-radius: 4px;
+  --tide-border-width: 1px;
+  --tide-knob-diameter: 46px;
+  --tide-macro-diameter: 64px;
+  --tide-keyboard-height: 112px;
+  --tide-sidebar-width: 218px;
+  --tide-header-height: 58px;
+  --tide-control-height: 30px;
+  --tide-glow-strength: 0.08;
+  --tide-shadow-strength: 0.24;
+  --tide-waveform-opacity: 1;
+  --tide-material: brushed;
+  --tide-knob-style: metal;
+  --tide-waveform-style: wireframe;
+  --tide-meter-style: segments;
+  --tide-font-family: "Barlow";
+  --tide-numeric-font-family: "IBM Plex Mono";
+}

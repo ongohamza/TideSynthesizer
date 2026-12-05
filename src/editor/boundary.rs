@@ -9,10 +9,11 @@
 use super::param_key::ParamKey;
 use crate::Controls;
 use nice_plug::context::gui::GuiContext;
-use nice_plug::prelude::{Param, ParamSetter};
+use nice_plug::prelude::ParamSetter;
 use std::sync::Arc;
 
 /// The seam between the editor GUI and host parameter automation.
+#[allow(dead_code)]
 pub trait ParamBoundary: Send + Sync {
     /// Begin an automation gesture for `id`.
     fn begin(&self, id: &str);
@@ -24,6 +25,7 @@ pub trait ParamBoundary: Send + Sync {
 
 /// Production boundary backed by the host `GuiContext`. Only the original five
 /// parameters are resolvable; everything else is a no-op (they are inert).
+#[allow(dead_code)]
 pub struct HostBoundary {
     context: GuiContext,
     controls: Arc<Controls>,

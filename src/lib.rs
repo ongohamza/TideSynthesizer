@@ -334,7 +334,18 @@ impl Plugin for Tide {
                             c.nice_context.clone(),
                             controls.clone(),
                         ));
-                        editor::Panel::new(controls, boundary, note_tx.clone(), active_keys.clone())
+                        let mut panel = editor::Panel::new(
+                            controls,
+                            boundary,
+                            note_tx.clone(),
+                            active_keys.clone(),
+                        );
+                        // Appearance preferences live outside the host sound
+                        // state; load them at boot, never from audio state.
+                        panel.load_appearance();
+                        #[cfg(feature = "standalone")]
+                        panel.apply_capture_env();
+                        panel
                     },
                     editor::Panel::update,
                     editor::Panel::view,

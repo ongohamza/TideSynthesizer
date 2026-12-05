@@ -4,18 +4,27 @@
 //! a `ControlId` for identity/tooltip but no press/drag/wheel handler, so a
 //! pointer gesture cannot change a value or emit a gesture. Navigation tabs and
 //! appearance pills are the only interactive widgets besides the keyboard.
+//!
+//! Every renderer takes a `&Palette` (derived from the committed or previewed
+//! theme) so scene/theme changes restyle the shell without touching audio state.
 
 use super::catalog::ControlId;
-use super::design::*;
 use super::model::{NavigationAction, Page};
+use super::theme::Palette;
 use super::Message;
 use nice_plug_iced::iced::{
-    self, Border, Color, Element, Fill, Font, Point, Rectangle, Size,
+    self, Border, Color, Element, Fill, Point, Rectangle, Size,
     widget::{button, canvas, column, container, row, text, tooltip},
 };
 
+/// 0xRRGGBBAA to iced color, honoring the alpha byte (e.g. translucent raised).
 pub fn color(c: u32) -> Color {
-    Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8)
+    Color::from_rgba8(
+        (c >> 24) as u8,
+        (c >> 16) as u8,
+        (c >> 8) as u8,
+        (c & 0xff) as f32 / 255.0,
+    )
 }
 
 pub fn box_style(fill: u32, edge: u32, radius: f32) -> container::Style {
@@ -30,7 +39,7 @@ pub fn box_style(fill: u32, edge: u32, radius: f32) -> container::Style {
 pub fn mono<'a>(s: impl Into<String>, size: u32, c: u32) -> iced::widget::Text<'a> {
     text(s.into())
         .size(size)
-        .font(Font::with_name("IBM Plex Mono"))
+        .font(nice_plug_iced::iced::Font::with_name("IBM Plex Mono"))
         .color(color(c))
 }
 
@@ -57,6 +66,7 @@ fn knob_fraction(id: ControlId) -> f32 {
 
 struct KnobFace {
     fraction: f32,
+    p: Palette,
 }
 
 impl canvas::Program<Message> for KnobFace {
@@ -69,6 +79,7 @@ impl canvas::Program<Message> for KnobFace {
         rect: Rectangle,
         _: iced::mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
+        let p = &self.p;
         let mut f = canvas::Frame::new(renderer, rect.size());
         let w = rect.width;
         let h = rect.height;
@@ -77,11 +88,11 @@ impl canvas::Program<Message> for KnobFace {
         let cy = h / 2.0;
         let center = Point::new(cx, cy);
         // Face.
-        f.fill(&canvas::Path::circle(center, r), color(KNOB_FACE));
+        f.fill(&canvas::Path::circle(center, r), color(p.knob_face));
         // Track ring.
         f.stroke(
             &canvas::Path::circle(center, r - 2.0),
-            canvas::Stroke::default().with_color(color(LINE)).with_width(2.5),
+            canvas::Stroke::default().with_color(color(p.border)).with_width(2.5),
         );
         // Active arc approximated by a pointer + accent tip dot.
         let start = -2.356; // -135deg
@@ -91,41 +102,43 @@ impl canvas::Program<Message> for KnobFace {
         let py = cy + (r - 5.0) * angle.sin();
         f.stroke(
             &canvas::Path::line(center, Point::new(px, py)),
-            canvas::Stroke::default().with_color(color(TEXT)).with_width(2.0),
+            canvas::Stroke::default().with_color(color(p.text)).with_width(2.0),
         );
         f.fill(
             &canvas::Path::circle(Point::new(px, py), 2.5),
-            color(ACCENT),
+            color(p.accent),
         );
         vec![f.into_geometry()]
     }
 }
 
 /// An inert rotary knob: face + ring + pointer, tooltip only.
-pub fn knob(id: ControlId, diameter: f32) -> Element<'static, Message> {
-    knob_observed(id, id.readout(), diameter)
+pub fn knob(p: &Palette, id: ControlId) -> Element<'static, Message> {
+    knob_observed(p, id, id.readout(), p.knob_diameter)
 }
 
 /// An inert rotary knob with an explicit (possibly observed) readout.
 pub fn knob_observed(
+    p: &Palette,
     id: ControlId,
     readout: String,
     diameter: f32,
 ) -> Element<'static, Message> {
     let face = canvas(KnobFace {
         fraction: knob_fraction(id),
+        p: *p,
     })
     .width(diameter)
     .height(diameter);
     let col = column![
         face,
-        mono(id.label(), u32::from(LABEL), MUTED),
-        mono(readout, u32::from(LABEL), ACCENT),
+        mono(id.label(), p.font_small as u32, p.muted),
+        mono(readout, p.font_small as u32, p.accent),
     ]
     .spacing(2);
     tooltip(
         col,
-        mono(format!("{} — sound control inactive", id.label()), 11, MUTED),
+        mono(format!("{} — sound control inactive", id.label()), 11, p.muted),
         tooltip::Position::Top,
     )
     .into()
@@ -133,6 +146,7 @@ pub fn knob_observed(
 
 struct InertDot {
     on: bool,
+    p: Palette,
 }
 
 impl canvas::Program<Message> for InertDot {
@@ -149,73 +163,75 @@ impl canvas::Program<Message> for InertDot {
         let r = rect.width.min(rect.height) / 2.0;
         f.fill(
             &canvas::Path::circle(Point::new(r, r), r - 1.0),
-            color(if self.on { ACCENT } else { DISABLED }),
+            color(if self.on { self.p.accent } else { self.p.disabled }),
         );
         vec![f.into_geometry()]
     }
 }
 
 /// An inert toggle (power/enable): dot + label, tooltip only.
-pub fn toggle(id: ControlId, on: bool) -> Element<'static, Message> {
-    let dot = canvas(InertDot { on }).width(14).height(14);
+pub fn toggle(p: &Palette, id: ControlId, on: bool) -> Element<'static, Message> {
+    let dot = canvas(InertDot { on, p: *p }).width(14).height(14);
     let col = column![
-        row![dot, mono(id.label(), u32::from(LABEL), MUTED)].spacing(6),
+        row![dot, mono(id.label(), p.font_small as u32, p.muted)].spacing(6),
         mono(
             if on { "ON" } else { "OFF" },
-            u32::from(LABEL),
-            if on { ACCENT } else { DISABLED }
+            p.font_small as u32,
+            if on { p.accent } else { p.disabled }
         ),
     ]
     .spacing(2);
     tooltip(
         col,
-        mono(format!("{} — sound control inactive", id.label()), 11, MUTED),
+        mono(format!("{} — sound control inactive", id.label()), 11, p.muted),
         tooltip::Position::Top,
     )
     .into()
 }
 
 /// An inert label/value field.
-pub fn field(id: ControlId, value: &str) -> Element<'static, Message> {
-    field_observed(id, value.to_string())
+pub fn field(p: &Palette, id: ControlId, value: &str) -> Element<'static, Message> {
+    field_observed(p, id, value.to_string())
 }
 
 /// An inert label/value field with an explicit readout.
-pub fn field_observed(id: ControlId, value: String) -> Element<'static, Message> {
+pub fn field_observed(p: &Palette, id: ControlId, value: String) -> Element<'static, Message> {
+    let p = *p;
     let col = column![
-        mono(id.label(), u32::from(LABEL), MUTED),
-        container(mono(value, u32::from(LABEL), TEXT))
+        mono(id.label(), p.font_small as u32, p.muted),
+        container(mono(value, p.font_small as u32, p.text))
             .padding([3, 8])
-            .style(|_| box_style(DISPLAY, LINE, 4.0)),
+            .style(move |_| box_style(p.display, p.border, p.control_radius)),
     ]
     .spacing(2);
     tooltip(
         col,
-        mono(format!("{} — sound control inactive", id.label()), 11, MUTED),
+        mono(format!("{} — sound control inactive", id.label()), 11, p.muted),
         tooltip::Position::Top,
     )
     .into()
 }
 
 /// A navigation tab. Active-page styling is exclusive.
-pub fn tab(page: Page, active: bool) -> Element<'static, Message> {
-    let label = body(page.nav_label(), 14, if active { TEXT } else { MUTED });
+pub fn tab(p: &Palette, page: Page, active: bool) -> Element<'static, Message> {
+    let p = *p;
+    let label = body(page.nav_label(), 14, if active { p.text } else { p.muted });
     button(label)
         .padding([6, 18])
         .style(move |_, status| {
             let mut s = button::Style::default();
             let hovered = matches!(status, button::Status::Hovered);
             s.background = Some(if active {
-                color(SURFACE)
+                color(p.panel)
             } else if hovered {
-                color(RAISED)
+                color(p.raised)
             } else {
                 Color::TRANSPARENT
             }
             .into());
-            s.text_color = if active { color(TEXT) } else { color(MUTED) };
+            s.text_color = if active { color(p.text) } else { color(p.muted) };
             s.border = Border {
-                color: color(if active { ACCENT } else { LINE }),
+                color: color(if active { p.accent } else { p.border }),
                 width: if active { 2.0 } else { 0.0 },
                 radius: 4.0.into(),
             };
@@ -225,23 +241,25 @@ pub fn tab(page: Page, active: bool) -> Element<'static, Message> {
         .into()
 }
 
-/// An appearance-only pill (visualizer style / scene), wired to a preference.
-pub fn pill(label: &str, active: bool, on_press: Message) -> Element<'static, Message> {
-    button(body(label, 12, if active { SELECTION_TEXT } else { MUTED }))
+/// An appearance-only pill (visualizer style / scene / quality), wired to a
+/// preference.
+pub fn pill(p: &Palette, label: &str, active: bool, on_press: Message) -> Element<'static, Message> {
+    let p = *p;
+    button(body(label, 12, if active { p.selection_text } else { p.muted }))
         .padding([4, 12])
         .style(move |_, status| {
             let mut s = button::Style::default();
             let hovered = matches!(status, button::Status::Hovered);
             s.background = Some(if active {
-                color(SELECTION)
+                color(p.selection)
             } else if hovered {
-                color(RAISED)
+                color(p.raised)
             } else {
-                color(SURFACE)
+                color(p.panel)
             }
             .into());
             s.border = Border {
-                color: color(if active { ACCENT } else { LINE }),
+                color: color(if active { p.accent } else { p.border }),
                 width: 1.0,
                 radius: 999.0.into(),
             };
@@ -251,19 +269,41 @@ pub fn pill(label: &str, active: bool, on_press: Message) -> Element<'static, Me
         .into()
 }
 
+/// A small action button (Apply / Revert / Import / ...).
+pub fn action(p: &Palette, label: &str, on_press: Message) -> Element<'static, Message> {
+    let p = *p;
+    button(body(label, 12, p.text))
+        .padding([4, 12])
+        .style(move |_, status| {
+            let mut s = button::Style::default();
+            let hovered = matches!(status, button::Status::Hovered);
+            s.background = Some(if hovered { color(p.raised) } else { color(p.panel) }.into());
+            s.border = Border {
+                color: color(p.border),
+                width: 1.0,
+                radius: (p.control_radius).into(),
+            };
+            s
+        })
+        .on_press(on_press)
+        .into()
+}
+
 /// A titled panel container.
-pub fn panel<'a>(title: &str, body_el: Element<'a, Message>) -> Element<'a, Message> {
+pub fn panel<'a>(p: &Palette, title: &str, body_el: Element<'a, Message>) -> Element<'a, Message> {
+    let p = *p;
     container(
-        column![mono(title, u32::from(LABEL) + 1, MUTED), body_el].spacing(6),
+        column![mono(title, p.font_title as u32, p.muted), body_el].spacing(6),
     )
-    .padding(PAD)
+    .padding(p.panel_padding as u16)
     .width(Fill)
-    .style(|_| box_style(SURFACE, LINE, 8.0))
+    .style(move |_| box_style(p.panel, p.border, p.panel_radius))
     .into()
 }
 
 struct MeterSeg {
     hot: bool,
+    p: Palette,
 }
 
 impl canvas::Program<Message> for MeterSeg {
@@ -280,29 +320,35 @@ impl canvas::Program<Message> for MeterSeg {
         f.fill_rectangle(
             Point::ORIGIN,
             rect.size(),
-            color(if self.hot { METER_LOW } else { DISPLAY }),
+            color(if self.hot { self.p.meter_low } else { self.p.display }),
         );
         vec![f.into_geometry()]
     }
 }
 
 /// Idle L/R meter region: honest "no signal", not a fake live meter.
-pub fn meter_idle() -> Element<'static, Message> {
-    let seg_row = || -> Vec<Element<'static, Message>> {
+pub fn meter_idle(p: &Palette) -> Element<'static, Message> {
+    let p = *p;
+    let seg_row = move || -> Vec<Element<'static, Message>> {
         (0..8)
-            .map(|i| canvas(MeterSeg { hot: i < 3 }).width(9).height(7).into())
+            .map(move |i| canvas(MeterSeg { hot: i < 3, p }).width(9).height(7).into())
             .collect()
     };
     let column = column![
-        row![mono("L", 9, MUTED), row(seg_row()).spacing(2)].spacing(4),
-        row![mono("R", 9, MUTED), row(seg_row()).spacing(2)].spacing(4),
-        mono("NO SIGNAL", 8, DISABLED),
+        row![mono("L", 9, p.muted), row(seg_row()).spacing(2)].spacing(4),
+        row![mono("R", 9, p.muted), row(seg_row()).spacing(2)].spacing(4),
+        mono("NO SIGNAL", 8, p.disabled),
     ]
     .spacing(2);
-    container(column).padding([4, 6]).style(|_| box_style(DISPLAY, LINE, 4.0)).into()
+    container(column)
+        .padding([4, 6])
+        .style(move |_| box_style(p.display, p.border, 4.0))
+        .into()
 }
 
-struct WheelBar;
+struct WheelBar {
+    p: Palette,
+}
 
 impl canvas::Program<Message> for WheelBar {
     type State = ();
@@ -315,32 +361,33 @@ impl canvas::Program<Message> for WheelBar {
         _: iced::mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut f = canvas::Frame::new(renderer, rect.size());
-        f.fill_rectangle(Point::ORIGIN, rect.size(), color(DISPLAY));
+        f.fill_rectangle(Point::ORIGIN, rect.size(), color(self.p.display));
         f.fill_rectangle(
             Point::new(0., rect.height * 0.4),
             Size::new(rect.width, 6.),
-            color(MUTED),
+            color(self.p.muted),
         );
         vec![f.into_geometry()]
     }
 }
 
 /// An inert pitch/mod wheel.
-pub fn wheel(id: ControlId) -> Element<'static, Message> {
-    let bar = canvas(WheelBar).width(16).height(70);
-    let col = column![bar, mono(id.label(), 9, MUTED)].spacing(2);
+pub fn wheel(p: &Palette, id: ControlId) -> Element<'static, Message> {
+    let bar = canvas(WheelBar { p: *p }).width(16).height(70);
+    let col = column![bar, mono(id.label(), 9, p.muted)].spacing(2);
     tooltip(
         col,
-        mono(format!("{} wheel — inactive", id.label()), 11, MUTED),
+        mono(format!("{} wheel — inactive", id.label()), 11, p.muted),
         tooltip::Position::Top,
     )
     .into()
 }
 
 /// The single restrained "Sound controls inactive" notice.
-pub fn inactive_notice() -> Element<'static, Message> {
-    container(mono("SOUND CONTROLS INACTIVE", 10, MOD_ACCENT))
+pub fn inactive_notice(p: &Palette) -> Element<'static, Message> {
+    let p = *p;
+    container(mono("SOUND CONTROLS INACTIVE", 10, p.mod_accent))
         .padding([2, 8])
-        .style(|_| box_style(SURFACE, MOD_ACCENT, 999.0))
+        .style(move |_| box_style(p.panel, p.mod_accent, 999.0))
         .into()
 }

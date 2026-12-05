@@ -1,0 +1,48 @@
+/* Tide v1 native theme: Copper Rack. The scene selects a compiled iced layout. */
+:root {
+  --tide-theme-version: 1;
+  --tide-theme-id: copper-rack;
+  --tide-theme-name: "Copper Rack";
+  --tide-scene: copper-rack;
+  --tide-background: #211D1A;
+  --tide-panel: #322A24;
+  --tide-raised: #48392E;
+  --tide-display: #17191A;
+  --tide-border: #806049;
+  --tide-text: #F3E9D8;
+  --tide-muted: #BEB09A;
+  --tide-accent: #E29A61;
+  --tide-mod-accent: #73C5B7;
+  --tide-selection: #6E4932;
+  --tide-selection-text: #FFF1DE;
+  --tide-knob-face: #79533C;
+  --tide-key-white: #EADFCB;
+  --tide-key-black: #221B17;
+  --tide-meter-low: #DE9B62;
+  --tide-meter-hot: #F3C77D;
+  --tide-danger: #E66D56;
+  --tide-disabled: #766658;
+  --tide-font-size: 13px;
+  --tide-font-small: 11px;
+  --tide-font-title: 23px;
+  --tide-panel-padding: 12px;
+  --tide-panel-gap: 10px;
+  --tide-panel-radius: 6px;
+  --tide-control-radius: 4px;
+  --tide-border-width: 1px;
+  --tide-knob-diameter: 46px;
+  --tide-macro-diameter: 64px;
+  --tide-keyboard-height: 112px;
+  --tide-sidebar-width: 218px;
+  --tide-header-height: 60px;
+  --tide-control-height: 30px;
+  --tide-glow-strength: 0.18;
+  --tide-shadow-strength: 0.42;
+  --tide-waveform-opacity: 1;
+  --tide-material: brushed;
+  --tide-knob-style: metal;
+  --tide-waveform-style: wireframe;
+  --tide-meter-style: segments;
+  --tide-font-family: "Barlow";
+  --tide-numeric-font-family: "IBM Plex Mono";
+}

@@ -1,0 +1,48 @@
+/* Tide v1 native theme: Amber Instrument. The scene selects a compiled iced layout. */
+:root {
+  --tide-theme-version: 1;
+  --tide-theme-id: amber-instrument;
+  --tide-theme-name: "Amber Instrument";
+  --tide-scene: amber-instrument;
+  --tide-background: #21160E;
+  --tide-panel: #352516;
+  --tide-raised: #49331F;
+  --tide-display: #170F09;
+  --tide-border: #785331;
+  --tide-text: #F6E2B9;
+  --tide-muted: #BEA880;
+  --tide-accent: #F9BA40;
+  --tide-mod-accent: #FFD17C;
+  --tide-selection: #805025;
+  --tide-selection-text: #FFF0CE;
+  --tide-knob-face: #684C2D;
+  --tide-key-white: #F0DFC0;
+  --tide-key-black: #24180F;
+  --tide-meter-low: #FFC34F;
+  --tide-meter-hot: #F57B2D;
+  --tide-danger: #E35B43;
+  --tide-disabled: #71614D;
+  --tide-font-size: 13px;
+  --tide-font-small: 11px;
+  --tide-font-title: 25px;
+  --tide-panel-padding: 12px;
+  --tide-panel-gap: 10px;
+  --tide-panel-radius: 7px;
+  --tide-control-radius: 5px;
+  --tide-border-width: 1px;
+  --tide-knob-diameter: 46px;
+  --tide-macro-diameter: 64px;
+  --tide-keyboard-height: 112px;
+  --tide-sidebar-width: 230px;
+  --tide-header-height: 58px;
+  --tide-control-height: 30px;
+  --tide-glow-strength: 0.34;
+  --tide-shadow-strength: 0.48;
+  --tide-waveform-opacity: 1;
+  --tide-material: wood;
+  --tide-knob-style: metal;
+  --tide-waveform-style: wireframe;
+  --tide-meter-style: segments;
+  --tide-font-family: "Barlow";
+  --tide-numeric-font-family: "IBM Plex Mono";
+}

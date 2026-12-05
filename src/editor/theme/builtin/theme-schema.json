@@ -1,0 +1,401 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tide:theme-tokens:1",
+  "title": "Tide v1 typed CSS-token map",
+  "description": "Schema for the semantic map AFTER LightningCSS AST validation, not a CSS tokenizer or CSS parser. Length values are logical-pixel numbers after reading px dimensions; quoted strings are decoded strings; colors are canonical hex strings. Optional values resolve from the chosen compiled scene defaults before runtime use.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "--tide-theme-version",
+    "--tide-theme-id",
+    "--tide-theme-name",
+    "--tide-scene"
+  ],
+  "properties": {
+    "--tide-theme-version": {
+      "type": "integer",
+      "const": 1,
+      "x-css-kind": "integer",
+      "description": "Required dialect/schema version; only 1 is accepted."
+    },
+    "--tide-theme-id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "maxLength": 64,
+      "x-css-kind": "identifier",
+      "description": "Stable theme identity. Built-ins match their SceneId. Save As must generate or accept a distinct valid ID for a user copy."
+    },
+    "--tide-theme-name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96,
+      "pattern": "^[^\\u0000-\\u001F\\u007F]+$",
+      "x-css-kind": "quoted-string",
+      "description": "Human-readable name; write as one quoted CSS string."
+    },
+    "--tide-scene": {
+      "type": "string",
+      "enum": [
+        "graphite-studio",
+        "ivory-console",
+        "midnight-matrix",
+        "amber-instrument",
+        "polar-precision",
+        "deep-current",
+        "copper-rack",
+        "violet-performance",
+        "slate-workbench",
+        "silver-signal"
+      ],
+      "x-css-kind": "enum-identifier",
+      "description": "Selects one of ten compiled native SceneLayout implementations; never defines arbitrary layout code."
+    },
+    "--tide-background": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Outer editor background.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-panel": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Primary panel surface.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-raised": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Raised controls and header surfaces.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-display": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Waveform, envelope and response display background.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-border": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Panel and control outlines.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-text": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Primary labels and values.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-muted": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Secondary text; never use this to conceal required controls.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-accent": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Active synthesis controls and primary waveform traces.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-mod-accent": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Modulation curves and modulation indicators.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-selection": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Selected preset or selected navigation background.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-selection-text": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Text drawn over the selection background.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-knob-face": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Base knob-face color before native material shading.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-key-white": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Unpressed white keyboard key fill.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-key-black": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Unpressed black keyboard key fill.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-meter-low": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Normal signal-meter segments.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-meter-hot": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "High-level meter segments.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-danger": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Clip and error indicators.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-disabled": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$",
+      "x-css-kind": "hex-color",
+      "description": "Unavailable-control fill; unavailable controls retain readable labels.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-font-size": {
+      "type": "number",
+      "minimum": 11,
+      "maximum": 18,
+      "x-css-kind": "px-length",
+      "description": "Main UI font size in logical pixels.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-font-small": {
+      "type": "number",
+      "minimum": 10,
+      "maximum": 16,
+      "x-css-kind": "px-length",
+      "description": "Secondary labels in logical pixels.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-font-title": {
+      "type": "number",
+      "minimum": 18,
+      "maximum": 32,
+      "x-css-kind": "px-length",
+      "description": "Product title size; scene titles may use the regular size.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-panel-padding": {
+      "type": "number",
+      "minimum": 8,
+      "maximum": 24,
+      "x-css-kind": "px-length",
+      "description": "Interior padding for native panel containers.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-panel-gap": {
+      "type": "number",
+      "minimum": 4,
+      "maximum": 20,
+      "x-css-kind": "px-length",
+      "description": "Gap between neighboring layout panels.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-panel-radius": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 20,
+      "x-css-kind": "px-length",
+      "description": "Native panel corner radius.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-control-radius": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 12,
+      "x-css-kind": "px-length",
+      "description": "Buttons and numeric-field corner radius.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-border-width": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2,
+      "x-css-kind": "px-length",
+      "description": "Panel/control border stroke width.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-knob-diameter": {
+      "type": "number",
+      "minimum": 32,
+      "maximum": 64,
+      "x-css-kind": "px-length",
+      "description": "Standard knob visual diameter; hit-target policy remains enforced.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-macro-diameter": {
+      "type": "number",
+      "minimum": 44,
+      "maximum": 88,
+      "x-css-kind": "px-length",
+      "description": "Performance-macro knob visual diameter.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-keyboard-height": {
+      "type": "number",
+      "minimum": 72,
+      "maximum": 160,
+      "x-css-kind": "px-length",
+      "description": "Native 24-key keyboard region height; this does not change note count.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-sidebar-width": {
+      "type": "number",
+      "minimum": 176,
+      "maximum": 320,
+      "x-css-kind": "px-length",
+      "description": "Browser width in scenes that use a vertical browser.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-header-height": {
+      "type": "number",
+      "minimum": 44,
+      "maximum": 80,
+      "x-css-kind": "px-length",
+      "description": "Primary header region height.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-control-height": {
+      "type": "number",
+      "minimum": 24,
+      "maximum": 44,
+      "x-css-kind": "px-length",
+      "description": "Numeric-field and button visual height.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-glow-strength": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "x-css-kind": "unit-interval",
+      "description": "Intensity of native accent glow, without changing signal data.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-shadow-strength": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "x-css-kind": "unit-interval",
+      "description": "Intensity of native depth/shadow shading.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-waveform-opacity": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "x-css-kind": "unit-interval",
+      "description": "Opacity of the active waveform trace; native rendering still enforces visibility.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-material": {
+      "type": "string",
+      "enum": [
+        "flat",
+        "matte",
+        "brushed",
+        "anodized",
+        "wood"
+      ],
+      "x-css-kind": "enum-identifier",
+      "description": "Native paint recipe only; no external assets are loaded.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-knob-style": {
+      "type": "string",
+      "enum": [
+        "flat",
+        "beveled",
+        "metal"
+      ],
+      "x-css-kind": "enum-identifier",
+      "description": "Native knob paint recipe; interaction behavior is identical.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-waveform-style": {
+      "type": "string",
+      "enum": [
+        "line",
+        "wireframe",
+        "filled"
+      ],
+      "x-css-kind": "enum-identifier",
+      "description": "Native visualization style using the same real waveform data.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-meter-style": {
+      "type": "string",
+      "enum": [
+        "segments",
+        "continuous"
+      ],
+      "x-css-kind": "enum-identifier",
+      "description": "Native meter paint style using the same measured values.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-font-family": {
+      "type": "string",
+      "enum": [
+        "Barlow",
+        "IBM Plex Mono"
+      ],
+      "x-css-kind": "quoted-string",
+      "description": "Bundled regular/bold UI font family. No font files or URLs are loaded from CSS.",
+      "x-default": "selected scene built-in"
+    },
+    "--tide-numeric-font-family": {
+      "type": "string",
+      "enum": [
+        "Barlow",
+        "IBM Plex Mono"
+      ],
+      "x-css-kind": "quoted-string",
+      "description": "Bundled numerical readout font family. No font files or URLs are loaded from CSS.",
+      "x-default": "selected scene built-in"
+    }
+  },
+  "x-css-source-contract": {
+    "parser": "LightningCSS native Rust StyleSheet::parse; pin the selected version in Cargo.toml/Cargo.lock",
+    "reviewed-version-candidate": "1.0.0-alpha.72",
+    "rule": "Exactly one top-level :root style rule; optional CSS comments and whitespace; custom-property declarations only.",
+    "maxUtf8Bytes": 65536,
+    "maxDeclarations": 128,
+    "duplicateDeclarations": "reject",
+    "forbidden": [
+      "at-rules",
+      "nested rules",
+      "other or grouped selectors",
+      "!important",
+      "functions including var/calc/url",
+      "URLs",
+      "inheritance keywords",
+      "ordinary CSS properties",
+      "unknown custom properties"
+    ],
+    "strictness": "Reject the entire candidate on syntax errors, unsupported syntax, missing required metadata or invalid typed values. Keep the active theme unchanged."
+  }
+}

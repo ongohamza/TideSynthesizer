@@ -1,0 +1,48 @@
+/* Tide v1 native theme: Ivory Console. The scene selects a compiled iced layout. */
+:root {
+  --tide-theme-version: 1;
+  --tide-theme-id: ivory-console;
+  --tide-theme-name: "Ivory Console";
+  --tide-scene: ivory-console;
+  --tide-background: #E9E6DD;
+  --tide-panel: #F4F1E9;
+  --tide-raised: #FFFFFF;
+  --tide-display: #DDE6E2;
+  --tide-border: #B5BAB1;
+  --tide-text: #24312F;
+  --tide-muted: #62706B;
+  --tide-accent: #117E7A;
+  --tide-mod-accent: #A86A25;
+  --tide-selection: #CBE3DA;
+  --tide-selection-text: #183C33;
+  --tide-knob-face: #D4D9D1;
+  --tide-key-white: #FFFDF5;
+  --tide-key-black: #2B3433;
+  --tide-meter-low: #178F83;
+  --tide-meter-hot: #B27124;
+  --tide-danger: #BD3E32;
+  --tide-disabled: #A7B0A8;
+  --tide-font-size: 13px;
+  --tide-font-small: 11px;
+  --tide-font-title: 23px;
+  --tide-panel-padding: 12px;
+  --tide-panel-gap: 12px;
+  --tide-panel-radius: 10px;
+  --tide-control-radius: 6px;
+  --tide-border-width: 1px;
+  --tide-knob-diameter: 44px;
+  --tide-macro-diameter: 64px;
+  --tide-keyboard-height: 112px;
+  --tide-sidebar-width: 218px;
+  --tide-header-height: 58px;
+  --tide-control-height: 30px;
+  --tide-glow-strength: 0.05;
+  --tide-shadow-strength: 0.16;
+  --tide-waveform-opacity: 1;
+  --tide-material: matte;
+  --tide-knob-style: flat;
+  --tide-waveform-style: wireframe;
+  --tide-meter-style: segments;
+  --tide-font-family: "Barlow";
+  --tide-numeric-font-family: "IBM Plex Mono";
+}

@@ -1,0 +1,48 @@
+/* Tide v1 native theme: Polar Precision. The scene selects a compiled iced layout. */
+:root {
+  --tide-theme-version: 1;
+  --tide-theme-id: polar-precision;
+  --tide-theme-name: "Polar Precision";
+  --tide-scene: polar-precision;
+  --tide-background: #101112;
+  --tide-panel: #181A1C;
+  --tide-raised: #242729;
+  --tide-display: #080B0D;
+  --tide-border: #5D6468;
+  --tide-text: #F4F5F5;
+  --tide-muted: #B2B9BD;
+  --tide-accent: #FF4E32;
+  --tide-mod-accent: #FF8A55;
+  --tide-selection: #DA3B25;
+  --tide-selection-text: #FFFFFF;
+  --tide-knob-face: #303539;
+  --tide-key-white: #EFEFEA;
+  --tide-key-black: #101416;
+  --tide-meter-low: #FF6544;
+  --tide-meter-hot: #FFB451;
+  --tide-danger: #FF304F;
+  --tide-disabled: #63696E;
+  --tide-font-size: 13px;
+  --tide-font-small: 11px;
+  --tide-font-title: 23px;
+  --tide-panel-padding: 12px;
+  --tide-panel-gap: 8px;
+  --tide-panel-radius: 4px;
+  --tide-control-radius: 3px;
+  --tide-border-width: 1px;
+  --tide-knob-diameter: 46px;
+  --tide-macro-diameter: 68px;
+  --tide-keyboard-height: 112px;
+  --tide-sidebar-width: 218px;
+  --tide-header-height: 58px;
+  --tide-control-height: 30px;
+  --tide-glow-strength: 0;
+  --tide-shadow-strength: 0;
+  --tide-waveform-opacity: 1;
+  --tide-material: flat;
+  --tide-knob-style: flat;
+  --tide-waveform-style: wireframe;
+  --tide-meter-style: segments;
+  --tide-font-family: "Barlow";
+  --tide-numeric-font-family: "IBM Plex Mono";
+}

@@ -6,10 +6,11 @@
 //! stays on the audio thread.
 
 use super::Message;
-use super::design::{ACCENT, BLACK_KEY, WHITE_KEY};
 use super::model::KeyboardAction;
+use super::theme::Palette;
+use super::widgets::color;
 use nice_plug_iced::iced::{
-    self, Point, Rectangle, Size,
+    self, Point, Rectangle,
     widget::canvas,
 };
 use std::collections::HashSet;
@@ -29,17 +30,17 @@ pub const BLACK_KEYS: [(usize, u8); 10] = [
     (12, 70),
 ];
 
-fn color(c: u32) -> iced::Color {
-    iced::Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8)
-}
-
 pub struct Keyboard {
     active_keys: Arc<Mutex<HashSet<(u8, u8)>>>,
+    p: Palette,
 }
 
 impl Keyboard {
-    pub fn new(active_keys: Arc<Mutex<HashSet<(u8, u8)>>>) -> Self {
-        Self { active_keys }
+    pub fn new(active_keys: Arc<Mutex<HashSet<(u8, u8)>>>, p: &Palette) -> Self {
+        Self {
+            active_keys,
+            p: *p,
+        }
     }
 
     fn key_at(&self, position: Point, bounds: Rectangle) -> Option<u8> {
@@ -154,14 +155,14 @@ impl canvas::Program<Message> for Keyboard {
             f.fill_rectangle(
                 Point::new(i as f32 * white_width, 0.),
                 iced::Size::new(white_width, h),
-                color(if active(key) { ACCENT } else { WHITE_KEY }),
+                color(if active(key) { self.p.accent } else { self.p.key_white }),
             );
         }
         for &(white_index, key) in BLACK_KEYS.iter() {
             f.fill_rectangle(
                 Point::new((white_index as f32 + 0.7) * white_width, 0.),
                 iced::Size::new(0.6 * white_width, 0.6 * h),
-                color(if active(key) { ACCENT } else { BLACK_KEY }),
+                color(if active(key) { self.p.accent } else { self.p.key_black }),
             );
         }
         vec![f.into_geometry()]
