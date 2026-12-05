@@ -1,0 +1,336 @@
+<style>
+  :root{
+    --bg:#10171d; --surface:#18232c; --raise:#1e2c37; --line:#35464e;
+    --ink:#f0f2e8; --muted:#a6b7bc; --accent:#ffd166; --trace:#76c7c1;
+    --bad:#ef6461; --ok:#5fc9a2; --warn:#f0a848;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    padding:clamp(16px,4vw,48px) 20px 96px}
+  .wrap{max-width:1080px;margin:0 auto}
+  h1{font-size:clamp(1.9rem,5vw,2.8rem);margin:0 0 4px;letter-spacing:-.02em}
+  h2{font-size:1.3rem;margin:44px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--line);
+    letter-spacing:.01em}
+  h3{font-size:1rem;margin:22px 0 8px;color:var(--ink)}
+  .sub{color:var(--muted);margin:0 0 28px}
+  .tag{display:inline-block;font:600 11px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;
+    letter-spacing:.08em;text-transform:uppercase;padding:2px 9px;border-radius:999px;vertical-align:2px}
+  .t-bad{background:rgba(239,100,97,.16);color:#ff9b98;border:1px solid rgba(239,100,97,.42)}
+  .t-ok{background:rgba(95,201,162,.14);color:#7fdcb9;border:1px solid rgba(95,201,162,.4)}
+  .t-warn{background:rgba(240,168,72,.14);color:#f6c078;border:1px solid rgba(240,168,72,.4)}
+  .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(238px,1fr))}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+  .card .k{font:600 11px/1.5 ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+  .card .v{font-size:1.5rem;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums}
+  .card .n{font-size:.82rem;color:var(--muted);margin-top:2px}
+  code{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--raise);
+    padding:1px 6px;border-radius:4px;border:1px solid var(--line);word-break:break-word}
+  .path{display:block;background:#0b1116;border:1px solid var(--line);border-left:3px solid var(--accent);
+    border-radius:6px;padding:10px 12px;margin:8px 0;font:13px/1.5 ui-monospace,monospace;
+    overflow-x:auto;white-space:nowrap;color:var(--accent)}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:.9rem;
+    display:block;overflow-x:auto}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font:600 11px/1.5 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);
+    white-space:nowrap;position:sticky;top:0}
+  td.num{font-variant-numeric:tabular-nums;font-family:ui-monospace,monospace;white-space:nowrap}
+  .scroll{overflow-x:auto}
+  ol,ul{padding-left:22px}
+  li{margin:7px 0}
+  .item{background:var(--surface);border:1px solid var(--line);border-radius:10px;
+    padding:16px 18px;margin:14px 0}
+  .item.bad{border-left:3px solid var(--bad)}
+  .item.warn{border-left:3px solid var(--warn)}
+  .item.ok{border-left:3px solid var(--ok)}
+  .item h3{margin:0 0 8px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+  .item p{margin:8px 0}
+  .ev{background:#0b1116;border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin:10px 0 0;
+    font:12.5px/1.6 ui-monospace,monospace;overflow-x:auto;white-space:pre;color:var(--muted)}
+  .ev b{color:var(--ink);font-weight:600}
+  .bars{margin:10px 0}
+  .bar{display:flex;align-items:center;gap:10px;margin:5px 0;font-size:.84rem}
+  .bar .lbl{width:132px;color:var(--muted);flex:none;font-family:ui-monospace,monospace;font-size:12px}
+  .bar .trk{flex:1;background:#0b1116;border-radius:3px;height:20px;position:relative;overflow:hidden}
+  .bar .fil{height:100%;border-radius:3px}
+  .bar .val{width:88px;flex:none;text-align:right;font-family:ui-monospace,monospace;
+    font-variant-numeric:tabular-nums;font-size:12px}
+  .lead{font-size:1.05rem}
+  .foot{margin-top:52px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);font-size:.85rem}
+  a{color:var(--trace)}
+  .kbd{font:12px ui-monospace,monospace;background:var(--raise);border:1px solid var(--line);
+    border-bottom-width:2px;border-radius:4px;padding:1px 6px}
+  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style>
+<div class="wrap">
+
+<h1>Tide — Overnight Audit</h1>
+<p class="sub">Verification of the Inkling 2 mini overnight run · Windows + Linux · CLAP + standalone<br>
+Generated 2026-12-04 against working tree at <code>220f4d0</code> + uncommitted Nov-30 changes</p>
+
+<div class="grid">
+  <div class="card"><div class="k">Build status</div><div class="v" style="color:var(--ok)">Both targets</div><div class="n">win-gnu + linux-gnu, 8 dead-code warnings</div></div>
+  <div class="card"><div class="k">CLAP validation</div><div class="v" style="color:var(--ok)">0 failures</div><div class="n">Win 35✓/9 skip · Linux 36✓/8 skip</div></div>
+  <div class="card"><div class="k">Params exposed</div><div class="v">30</div><div class="n">was 5 — <b style="color:var(--bad)">14 are inert</b></div></div>
+  <div class="card"><div class="k">Project release gate</div><div class="v" style="color:var(--bad)">FAILING</div><div class="n">checks/playback.c line 278</div></div>
+</div>
+
+<h2>Executable paths</h2>
+<p>All four artifacts are staged under <code>/home/zephyradmin/Desktop/Tide/dist/</code>. Rebuild with
+<span class="kbd">source /tmp env</span> equivalents of <code>start</code>, then the four commands in the build appendix.</p>
+
+<table>
+<thead><tr><th>Artifact</th><th>Absolute path</th><th class="num">Size</th><th>Format</th></tr></thead>
+<tbody>
+<tr><td>Windows standalone</td><td><span class="path">/home/zephyradmin/Desktop/Tide/dist/windows/Tide.exe</span></td><td class="num">26,773,853</td><td>PE32+ console, x86-64</td></tr>
+<tr><td>Windows CLAP</td><td><span class="path">/home/zephyradmin/Desktop/Tide/dist/windows/Tide.clap</span></td><td class="num">23,867,844</td><td>PE32+ DLL, x86-64</td></tr>
+<tr><td>Linux standalone</td><td><span class="path">/home/zephyradmin/Desktop/Tide/dist/linux/tide</span></td><td class="num">18,269,432</td><td>ELF PIE, x86-64</td></tr>
+<tr><td>Linux CLAP</td><td><span class="path">/home/zephyradmin/Desktop/Tide/dist/linux/tide.clap.so</span></td><td class="num">14,584,720</td><td>ELF shared object</td></tr>
+</tbody>
+</table>
+
+<p><b>sha256</b></p>
+<div class="ev">703663d019f137401af352f9d4408d68a84bbd39af33c0a3187d9b1d77776334  dist/windows/Tide.clap
+9ca69fff2e8104f1bf07b60f8ad1faee25281a8dc2e74b9136d2550b66490a0f  dist/windows/Tide.exe
+49c9dd176cbea5e0245c6c157ca83ea6cffebaa934683af0c381aa2b1376bf81  dist/linux/tide
+7c8c83821c916ae8eed468aedddc4f3808419b3dbe2ae5efea53645c94bc150b  dist/linux/tide.clap.so</div>
+
+<h2>TL;DR — what the loop actually did</h2>
+<p class="lead">The overnight run wrote a real synthesizer architecture and then failed to wire most of it up.
+Every new module is <i>individually</i> correct-looking, but three of them are dead: the oscillator section is never
+called, the editor never shows the new parameters, and — the one that breaks the release gate — parameter
+automation was moved out of the per-sample loop, so every knob now takes <b>seconds instead of ~100&nbsp;ms</b> to respond.
+On top of that, the work the loop <i>had</i> already verified and accepted on Nov&nbsp;29 (the tuned wavetable frames and the
+12-patch factory bank) was never committed, so the tree silently regressed back to the seed data.</p>
+
+<div class="card" style="margin-top:8px">
+  <div class="k">Run record</div>
+  <p style="margin:8px 0 0"><code>runs/progress.json</code> → <b>"trial limit reached"</b> at turn 224, last three proposals
+  rejected ("did not improve"). The Nov-30 working tree was <b>never verified or published</b> — <code>latest/</code>
+  still points at the Nov-29 checkpoint <code>build-00050</code>. Everything broken below is un-gated work.</p>
+</div>
+
+<h2>Broken</h2>
+
+<div class="item bad">
+<h3>1 · Automation is ~25× too slow — the wavetable morph is effectively dead <span class="tag t-bad">release blocker</span></h3>
+<p>In <code>src/lib.rs</code> <code>process()</code>, thirteen <code>.smoothed.next()</code> calls were hoisted
+<b>out of</b> the per-sample loop into a single block-level extraction ("extract smoothed values before the loop so the
+immutable borrow ends"). That reduces the smoother's advance rate from once per sample to once per <b>block</b> —
+a factor of the host's block size (240× in these tests, and therefore <b>block-size dependent</b>).</p>
+<div class="ev"><b>$ wine playback.exe Tide.clap        # project's own gate, 200 ms settle</b>
+Playback check failed at line 278: partial[2] / sum &lt; .01   # frame 0 must be a pure sine
+
+<b>$ # same probe, new build, settle raised:</b>
+settle 0.100 s → FRAME 0  0.974653 ... 0.017074 ...      <b>FAIL</b>   (morph still stuck near default 0.5)
+settle 2.500 s → FRAME 0  0.999999 0.000000 0.000000 0.000000 0.000000   PASS
+
+<b>$ # reference build (latest/src, same probe):</b>
+settle 0.100 s → FRAME 0  0.999999 0.000000 0.000000 0.000000 0.000000   PASS</div>
+<p><b>Fix:</b> move the <code>.next()</code> calls back inside <code>for (i, channels) in buffer.iter_samples()</code>.
+The borrow problem it was solving is real but has better answers — clone the smoothed values into a small stack array
+per sample, or restructure so the controls borrow and the event call don't overlap. Do not leave this at block rate.</p>
+</div>
+
+<div class="item bad">
+<h3>2 · Fourteen CLAP parameters do nothing at all <span class="tag t-bad">correctness</span></h3>
+<p><code>src/oscillator.rs</code> is <b>100% dead code</b> — rustc reports every function ("never used", "never constructed").
+No <code>a_*</code> or <code>b_*</code> identifier appears anywhere in <code>process()</code>. Hosts will show 14 knobs that are
+wired to nothing. Runtime audit confirms it:</p>
+<div class="bars">
+  <div class="bar"><span class="lbl">Wavetable pos</span><span class="trk"><span class="fil" style="width:81%;background:var(--ok)"></span></span><span class="val">ACTIVE</span></div>
+  <div class="bar"><span class="lbl">Master level</span><span class="trk"><span class="fil" style="width:100%;background:var(--ok)"></span></span><span class="val">ACTIVE</span></div>
+  <div class="bar"><span class="lbl">Sustain</span><span class="trk"><span class="fil" style="width:78%;background:var(--ok)"></span></span><span class="val">ACTIVE</span></div>
+  <div class="bar"><span class="lbl">Filter mode</span><span class="trk"><span class="fil" style="width:71%;background:var(--ok)"></span></span><span class="val">ACTIVE</span></div>
+  <div class="bar"><span class="lbl">Filter drive</span><span class="trk"><span class="fil" style="width:44%;background:var(--ok)"></span></span><span class="val">ACTIVE</span></div>
+  <div class="bar"><span class="lbl">Low-pass cutoff</span><span class="trk"><span class="fil" style="width:8%;background:var(--warn)"></span></span><span class="val">ACTIVE</span></div>
+  <div class="bar"><span class="lbl">LFO on</span><span class="trk"><span class="fil" style="width:2%;background:var(--bad)"></span></span><span class="val">~INERT</span></div>
+  <div class="bar"><span class="lbl">LFO shape/rate/…</span><span class="trk"><span class="fil" style="width:1%;background:var(--bad)"></span></span><span class="val">INERT</span></div>
+  <div class="bar"><span class="lbl">Osc A ×7</span><span class="trk"><span class="fil" style="width:1%;background:var(--bad)"></span></span><span class="val">INERT</span></div>
+  <div class="bar"><span class="lbl">Osc B ×7</span><span class="trk"><span class="fil" style="width:1%;background:var(--bad)"></span></span><span class="val">INERT</span></div>
+</div>
+<p style="color:var(--muted);font-size:.85rem">Bar = Δ RMS between parameter extremes. Measured with
+<code>checks/param_probe.c</code> (added by this audit). Attack/Release/Decay read "inert" here as a <i>metric
+limitation</i> — they only act at stage boundaries — not as proof of no effect; static reading confirms they are wired.</p>
+<p><b>Fix:</b> either wire <code>oscillator::frequency()</code>, <code>warp_phase()</code> and
+<code>unison_subvoice()</code> into the voice loop, or delete the 14 params and the module. Shipping them as decoration
+is the worst option — a host user will reasonably assume a knob controls sound.</p>
+</div>
+
+<div class="item bad">
+<h3>3 · Accepted Nov-29 results were lost — presets and wavetable frames regressed <span class="tag t-bad">data loss</span></h3>
+<p>The verified checkpoint holds material the working tree no longer has. This is not the loop adding a feature;
+it is the tree falling back to the seed.</p>
+<table><thead><tr><th>File</th><th>Working tree (Nov 30)</th><th>latest/ (Nov 29, verified)</th></tr></thead><tbody>
+<tr><td><code>src/presets.rs</code></td><td class="num">1 patch ("Init")</td><td class="num" style="color:var(--ok)">13 patches, scored spread 0.238</td></tr>
+<tr><td><code>src/frames.rs</code></td><td>seed linear ramp <code>[.93667,0,.04,0,.02]</code></td><td style="color:var(--ok)">tuned harmonic frames <code>[.7878,.1608,.0305,…]</code></td></tr>
+<tr><td><code>presets.json</code></td><td class="num">36 B</td><td class="num">847 B</td></tr>
+</tbody></table>
+<div class="ev"><b>$ git show HEAD:src/presets.rs</b>   → still only "Init"
+<b>$ git ls-tree -r HEAD</b>            → no envelope.rs / filter.rs / modulation.rs / oscillator.rs / vendor/</div>
+<p><b>Why:</b> <code>night.py:clone_sources()</code> copies <code>frames.rs</code> and <code>presets.rs</code>
+<i>forward from the previous verified build</i> into the throwaway session directory — the accepted data only ever lived
+in <code>runs/verified/…</code>, never back into the repo. <code>latest/</code> is git-ignored.</p>
+<p><b>Fix:</b> restore <code>latest/src/frames.rs</code> and <code>latest/presets.rs</code> + <code>presets.json</code>
+into the tree and commit them <i>before</i> further DSP work, or that 50-generation result is one bad merge from gone.</p>
+</div>
+
+<div class="item bad">
+<h3>4 <code>vendor/nice-plug</code> is required to build but is untracked <span class="tag t-bad">reproducibility</span></h3>
+<p><code>Cargo.toml</code> adds <code>[patch.crates-io] nice-plug = { path = "vendor/nice-plug" }</code>, and
+<code>vendor/</code> appears in <code>git status</code> as untracked. A fresh clone cannot build at all.</p>
+<p>The patch is small and genuinely good: it adds a PipeWire backend to the standalone launcher
+(<code>config.rs</code> gains <code>BackendType::PipeWire</code>; <code>standalone.rs</code> inserts a PipeWire attempt
+between JACK and ALSA). <b>Fix:</b> commit <code>vendor/</code> (or upstream it and drop the patch).</p>
+</div>
+
+<div class="item bad">
+<h3>5 · <code>filter_mix</code> turns the legacy lowpass into a feedback network <span class="tag t-bad">DSP bug</span></h3>
+<p>In <code>src/lib.rs</code>, <code>self.filtered</code> is doing two jobs on the legacy path — it is <i>both</i>
+the one-pole's state and the output node:</p>
+<div class="ev">let processed = dsp::lowpass(self.filtered, driven, alpha);  // reads state
+self.filtered  = filter::mix(sum, processed, filter_mix);      // overwrites state with output
+// → with filter_mix &lt; 1, dry signal is injected back into the filter's own memory</div>
+<p>At the default <code>mix = 1.0</code> it is invisible; anywhere below that it becomes a resonant feedback path that
+nobody asked for. The new biquad path is immune because its history lives in <code>self.filter</code>.
+<b>Fix:</b> keep the one-pole history in <code>self.filter.legacy</code> (already present and unused) and make
+<code>self.filtered</code> a pure output.</p>
+</div>
+
+<div class="item bad">
+<h3>6 · LP24 is not a 4th-order lowpass <span class="tag t-bad">DSP bug</span></h3>
+<p><code>src/filter.rs:123-128</code> passes the first stage's output back through <b>the same</b>
+<code>BiquadState</code>:</p>
+<div class="ev">let mut l = self.left.process(&amp;coeff, input);
+if self.mode == FilterMode::LP24 { l = self.left.process(&amp;coeff, l); }   // shared x1/y1!</div>
+<p>The second call overwrites <code>x1/x2/y1/y2</code>, so on the next sample the first stage reads back
+<i>stage two's</i> history. That is an unintended coupled recursion, not two cascaded sections.
+<b>Fix:</b> give LP24 a second <code>BiquadState</code> per channel (add <code>left2</code>/<code>right2</code>).</p>
+</div>
+
+<div class="item bad">
+<h3>7 · The editor shows none of the 25 new parameters <span class="tag t-bad">incomplete UI</span></h3>
+<p><code>src/editor/param_key.rs</code> defines exactly 5 keys (Shape, Attack, Release, Cutoff, Master), and
+<code>Controls::ordered()</code> is still <code>[&amp;FloatParam; 5]</code>. Grepping the whole editor for the new
+parameter names returns zero hits. The UI is still the 5-slider panel from the seed — so the ADSR, filter-mode,
+drive and LFO work is <b>reachable only by host automation</b>, invisible to anyone using the plugin standalone.</p>
+<p>Note the good news: the <code>ParamKey</code> refactor itself is the right call — it replaces fragile
+<code>Adjust(usize, f32)</code> visual-index bindings with typed keys that resolve to the real parameter. It just
+stopped after 5 of 30.</p>
+</div>
+
+<h2>Fixed / verified working</h2>
+
+<div class="item ok">
+<h3>Both platforms compile and both CLAP binaries validate <span class="tag t-ok">verified</span></h3>
+<div class="ev">Windows (x86_64-pc-windows-gnu)  build OK → Tide.exe + Tide.clap
+  clap-validator 44 tests run, 35 passed, 0 failed, 0 warnings, 9 skipped
+Linux   (x86_64-unknown-linux-gnu)  build OK → tide + tide.clap.so
+  clap-validator 44 tests run, 36 passed, 0 failed, 0 warnings, 8 skipped</div>
+<p>No NaN/Inf, no crashes under transport fuzz, param fuzz, varying block sizes, reset/reactivate.
+State save/reproducibility (empty, random, buffered) all pass — nice-plug's state impl survives the 30-param expansion.</p>
+</div>
+
+<div class="item ok">
+<h3>The Linux port genuinely works <span class="tag t-ok">verified</span></h3>
+<p>This is the loop's most valuable un-credited win. It added <code>"x11"</code> to the <code>nice-plug-iced</code>
+features and vendored the PipeWire backend. Confirmed live:</p>
+<div class="ev">$ ./dist/linux/tide --help            → usage, exit 0
+$ ./dist/linux/tide --backend pipe-wire   → accepted, runs clean 15 s, exit 0, empty stderr
+$ ./dist/linux/tide.clap.so               → loads in a native Linux CLAP host, validates 36/0</div>
+<p>The README only ever promised Windows. Linux is now a real second target.</p>
+</div>
+
+<div class="item ok">
+<h3>Bit-identical DSP across Windows and Linux <span class="tag t-ok">verified</span></h3>
+<p>Both platforms produce exactly the same measured spectra at the same settle time
+(e.g. frame 0 @2.0 s → <code>0.974653 / 0.017074 / 0.008219</code> on both; frame 6 →
+<code>0.650325 / 0.235981 / 0.113672</code>). No FMA/vectorisation drift, so a fix on one platform is a fix on both.</p>
+</div>
+
+<div class="item ok">
+<h3>Filter modes and ADSR sustain are real, measurable improvements <span class="tag t-ok">partial win</span></h3>
+<div class="ev">MODE 0 legacy LP6   p=[0.8988 0.0373 0.0639] rms 0.0724
+MODE 1 LP12         p=[0.8186 0.1212 0.0602] rms 0.0435
+MODE 2 LP24         p=[0.8287 0.1172 0.0540] rms 0.0432   ← see bug #6
+MODE 3 HP12         p=[0.2381 0.3185 0.4434] rms 0.0005
+MODE 4 BP12         p=[0.5509 0.2452 0.2039] rms 0.0035</div>
+<p>All five modes are distinct and behave as expected (HP12 correctly guts the 440 Hz fundamental).
+<code>Filter resonance</code> measures ACTIVE under LP12/LP24. <code>Sustain</code> is ACTIVE (Δrms 0.0434).</p>
+</div>
+
+<div class="item ok">
+<h3>Native DSP unit tests pass <span class="tag t-ok">verified</span></h3>
+<div class="ev">running 5 tests — bright, blend, attack, release, lowpass
+test result: ok. 5 passed; 0 failed</div>
+</div>
+
+<h2>Partially implemented</h2>
+<table><thead><tr><th>Section</th><th>Done</th><th>Missing</th></tr></thead><tbody>
+<tr><td><b>Envelope (ADSR)</b></td><td>Full 5-stage state machine; sustain measured working; legacy path preserved for compatibility</td><td>Only engages when <code>decay&gt;0 or sustain&lt;1</code> — a silent dual-engine switch; <code>is_done()</code> dead; no UI; no per-voice filter env</td></tr>
+<tr><td><b>Filter</b></td><td>4 new modes, drive, mix, resonance; RBJ coefficients are correct</td><td>LP24 shares state (bug 6); mix corrupts legacy history (bug 5); resonance unreachable in default mode; no keytrack; no UI</td></tr>
+<tr><td><b>LFO 1</b></td><td>Correct oscillator: 5 shapes, phase offset, smoothing, 5 ms enable fade</td><td>Exactly one destination (cutoff ±0.5 oct) and off by default → Δrms 0.00005; <code>synced_frequency()</code> dead, no tempo-sync param; no routing matrix; no UI</td></tr>
+<tr><td><b>Oscillator A/B</b></td><td>Complete, sensible module: pitch, fine, warp, 8-way unison with pan law</td><td><b>Never called.</b> Zero integration into <code>process()</code>; voice struct still has one phase/increment</td></tr>
+<tr><td><b>Editor</b></td><td>Typed <code>ParamKey</code> bindings (a real robustness win); playable visual keyboard works</td><td>5 of 30 params surfaced; no sections for ENV/FILTER/LFO/OSC; presets still limited to 5 values via <code>ordered()</code></td></tr>
+<tr><td><b>Factory bank</b></td><td>Pipeline exists and produced 13 measured patches on Nov 29</td><td>Reverted to 1 in the tree (bug 3); cannot address the 25 new params even when restored</td></tr>
+</tbody></table>
+
+<h2>Test-coverage gaps that let this through</h2>
+<ul>
+<li><b>No unit tests for any new module.</b> <code>checks/audio.rs</code> still tests only the 5 legacy <code>dsp.rs</code> helpers —
+envelope, filter, modulation and oscillator have zero coverage. The biquad and LP24 bugs would have been caught immediately.</li>
+<li><b><code>checks/playback.c</code> only automates the original 5 parameters</b> by name, so 25 params are unexercised by the release gate.</li>
+<li><b>No Linux CI path at all.</b> <code>loop.py</code> hard-codes <code>WIN = "x86_64-pc-windows-gnu"</code>; the loop could
+not have noticed it broke anything on Linux. Add a native verify branch (validator now built at <code>work/validator-linux/</code>).</li>
+<li><b>Nothing asserts a parameter has an audible effect.</b> The new <code>checks/param_probe.c</code> does exactly that and
+would have flagged all 14 inert oscillator params on the first run.</li>
+<li><b>The gate never ran on the Nov-30 tree</b> — it halted on "trial limit reached" before publishing.</li>
+</ul>
+
+<div class="item warn">
+<h3>Build-invocation trap worth documenting <span class="tag t-warn">gotcha</span></h3>
+<p>Running <code>cargo build --features standalone --lib</code> leaks the <code>standalone</code> feature (and with it
+cpal + WMME) into the <b>CLAP DLL</b>, which then crashes Wine's <code>mmdevapi</code> during validation:</p>
+<div class="ev">Assertion failed: !status, file ../wine/dlls/mmdevapi/mmdevapi_private.h, line 118</div>
+<p><code>loop.py:verify()</code> correctly builds <code>--lib</code> and <code>--bin tide</code> in <b>separate</b>
+invocations. Keep it that way — a plugin must never link the standalone audio stack. Symptom is cryptic enough to
+mislead a model into "fixing" the wrong thing.</p>
+</div>
+
+<h2>Recommended order of work</h2>
+<ol>
+<li><b>Put <code>.smoothed.next()</code> back inside the sample loop</b> (<code>src/lib.rs</code>) — unblocks the release gate.
+Re-run <code>checks/playback.c</code> as the acceptance test.</li>
+<li><b>Restore and commit</b> <code>latest/src/frames.rs</code>, <code>latest/src/presets.rs</code>, <code>latest/presets.json</code>,
+plus all of <code>vendor/</code>. Stop shipping the accepted result only inside a git-ignored symlink.</li>
+<li><b>Delete or wire the Osc A/B params.</b> 14 dead knobs is worse than none.</li>
+<li><b>Fix LP24 state sharing and the <code>filter_mix</code> / legacy-history conflict</b>, and add biquad unit tests against
+a known-good reference response.</li>
+<li><b>Extend <code>ParamKey</code> to all 30 params</b> and lay out ENV / FILTER / LFO / OSC sections, then widen
+<code>Controls::ordered()</code> so presets can address them.</li>
+<li><b>Extend the gate:</b> per-param effect check (<code>checks/param_probe.c</code>), native Linux build + validate,
+and a unit-test file per DSP module.</li>
+</ol>
+
+<h2>Appendix — exact build commands</h2>
+<div class="ev">export RUSTUP_HOME="$PWD/work/toolchain" CARGO_HOME="$PWD/work/cargo"
+export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR="$PWD/work/target"
+
+cargo build --release --locked --target x86_64-pc-windows-gnu --lib
+cp work/target/x86_64-pc-windows-gnu/release/tide.dll          dist/windows/Tide.clap
+cargo build --release --locked --target x86_64-pc-windows-gnu --features standalone --bin tide
+cp work/target/x86_64-pc-windows-gnu/release/tide.exe          dist/windows/Tide.exe
+cargo build --release --locked --target x86_64-unknown-linux-gnu --lib
+cp work/target/x86_64-unknown-linux-gnu/release/libtide.so     dist/linux/tide.clap.so
+cargo build --release --locked --target x86_64-unknown-linux-gnu --features standalone --bin tide
+cp work/target/x86_64-unknown-linux-gnu/release/tide           dist/linux/tide
+
+# validate
+work/validator/bin/clap-validator.exe validate --in-process &lt;Tide.clap&gt;     # via Wine + private Xvfb
+work/validator-linux/bin/clap-validator validate --in-process dist/linux/tide.clap.so</div>
+
+<p class="foot">Files added by this audit: <code>checks/param_probe.c</code> (portable CLAP host: param inventory, frame/mode
+sweeps, per-param effect audit — builds for both targets), <code>work/validator-linux/</code> (native clap-validator at the
+same pinned rev <code>e11b52b</code>). Scratch helpers were removed. Pre-existing uncommitted changes were left intact.</p>
+
+</div>

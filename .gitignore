@@ -7,3 +7,5 @@ __pycache__/
 /*.png
 /*.rgba
 /visual-checks.json
+/dist/
+/.qwen/

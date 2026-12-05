@@ -11,7 +11,7 @@ iced_graphics = { version = "0.14", optional = true }
 iced_runtime = { version = "0.14", optional = true }
 futures = { version = "0.3", optional = true }
 nice-plug = { version = "=0.4.2", default-features = false, features = ["editor"] }
-nice-plug-iced = { version = "=0.5.0", default-features = false, features = ["wgpu-bare", "thread-pool", "fira-sans", "canvas"] }
+nice-plug-iced = { version = "=0.5.0", default-features = false, features = ["wgpu-bare", "thread-pool", "fira-sans", "canvas", "x11"] }
 wgpu = { version = "27", default-features = false, features = ["vulkan"] }
 
 [profile.release]
@@ -31,3 +31,6 @@ required-features = ["standalone"]
 name = "tide-preview"
 path = "src/preview.rs"
 required-features = ["preview"]
+
+[patch.crates-io]
+nice-plug = { path = "vendor/nice-plug" }

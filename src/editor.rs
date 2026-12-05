@@ -1,5 +1,7 @@
 mod design;
+mod param_key;
 use self::design::*;
+use self::param_key::{ParamKey, UI_ORDER};
 use super::{Controls, KeyboardNote, bank, dsp, presets::PRESETS};
 use nice_plug::prelude::*;
 use nice_plug_iced::{
@@ -266,7 +268,7 @@ pub struct Panel {
 }
 #[derive(Debug, Clone)]
 pub enum Message {
-    Adjust(usize, f32),
+    Adjust(ParamKey, f32),
     Preset(&'static str),
     Poll,
 }
@@ -297,8 +299,8 @@ impl Panel {
                     setter.end_set_parameter(param);
                 }
             }
-        } else if let Message::Adjust(i, v) = m {
-            let p = self.state.ordered()[i];
+        } else if let Message::Adjust(key, v) = m {
+            let p = key.resolve(&self.state);
             let setter = self.ctx.nice_context.param_setter();
             setter.begin_set_parameter(p);
             setter.set_parameter_normalized(p, v);
@@ -306,38 +308,38 @@ impl Panel {
         }
     }
     pub fn view(&self) -> Element<'_, Message> {
-        let params = self.state.ordered();
-        surface(
-            params.map(|p| p.modulated_normalized_value()),
-            params.map(|p| p.value()),
-            self.note_tx.clone(),
-            self.active_keys.clone(),
-        )
+        let entries: Vec<(ParamKey, f32, f32)> = UI_ORDER
+            .iter()
+            .map(|&key| {
+                let p = key.resolve(&self.state);
+                (key, p.modulated_normalized_value(), p.value())
+            })
+            .collect();
+        surface(&entries, self.note_tx.clone(), self.active_keys.clone())
     }
 }
 fn surface(
-    pos: [f32; 5],
-    values: [f32; 5],
+    entries: &[(ParamKey, f32, f32)],
     note_tx: mpsc::Sender<KeyboardNote>,
     active_keys: Arc<Mutex<HashSet<(u8, u8)>>> ,
 ) -> Element<'static, Message> {
-    let names = ["Position", "Attack", "Release", "Cutoff", "Level"];
-    let readouts = [
-        format!("{:.0}%", values[0] * 100.),
-        format!("{:.0} ms", values[1]),
-        format!("{:.0} ms", values[2]),
-        format!("{:.2} kHz", values[3] / 1000.),
-        format!("{:.0}%", values[4] * 100.),
-    ];
-    let control = |i: usize| {
+    let find = |key: ParamKey| -> (f32, f32) {
+        entries.iter()
+            .find(|(k, _, _)| *k == key)
+            .map(|(_, pos, val)| (*pos, *val))
+            .unwrap_or((0.0, 0.0))
+    };
+    let control = |key: ParamKey| {
+        let (pos, val) = find(key);
+        let meta = key.meta();
         column![
             row![
-                text(names[i]).size(u32::from(LABEL)).color(color(WHITE)),
+                text(meta.label).size(u32::from(LABEL)).color(color(WHITE)),
                 Space::new().width(Fill),
-                mono(readouts[i].clone(), u32::from(LABEL), ACCENT)
+                mono((meta.format)(val), u32::from(LABEL), ACCENT)
             ]
             .align_y(iced::Center),
-            slider(0.0..=1.0, pos[i], move |v| Message::Adjust(i, v))
+            slider(0.0..=1.0, pos, move |v| Message::Adjust(key, v))
                 .step(0.001f32)
                 .height(17)
                 .style(|_, status| {
@@ -380,7 +382,7 @@ fn surface(
         Space::new().width(Fill),
         iced::widget::pick_list(
             PRESETS.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
-            PRESETS.iter().find(|(_, patch)| patch.iter().zip(values).all(
+            PRESETS.iter().find(|(_, patch)| patch.iter().zip(entries.iter().map(|(_, _, v)| v)).all(
                 |(a, b)| (*a - b).abs() <= 1e-5 * a.abs().max(1.)
             )).map(|(name, _)| *name),
             Message::Preset
@@ -394,8 +396,8 @@ fn surface(
                 Space::new().width(Fill),
                 mono("SINE  /  HARMONICS", 12, TRACE)
             ],
-            canvas(Waves(pos[0])).width(Fill).height(126),
-            control(0)
+            canvas(Waves(find(ParamKey::Shape).0)).width(Fill).height(126),
+            control(ParamKey::Shape)
         ]
         .spacing(8),
     )
@@ -409,11 +411,19 @@ fn surface(
             row![
                 group(
                     "AMPLITUDE ENVELOPE",
-                    column![control(1), control(2)].spacing(u32::from(GAP))
+                    column![
+                        control(ParamKey::Attack),
+                        control(ParamKey::Release)
+                    ]
+                    .spacing(u32::from(GAP))
                 ),
                 group(
                     "FILTER  /  OUTPUT",
-                    column![control(3), control(4)].spacing(u32::from(GAP))
+                    column![
+                        control(ParamKey::Cutoff),
+                        control(ParamKey::Master)
+                    ]
+                    .spacing(u32::from(GAP))
                 )
             ]
             .spacing(u32::from(GAP))
@@ -447,14 +457,23 @@ pub fn render_preview() {
     .expect("Vulkan adapter");
     for (name, position) in [("editor", 0.5), ("endpoint", 1.0)] {
         let params = Controls::default();
-        let mut norm = params.ordered().map(|p| p.modulated_normalized_value());
-        let mut plain = params.ordered().map(|p| p.value());
-        norm[0] = position;
-        plain[0] = position;
+        let entries: Vec<(ParamKey, f32, f32)> = UI_ORDER
+            .iter()
+            .map(|&key| {
+                let p = key.resolve(&params);
+                let mut pos = p.modulated_normalized_value();
+                let mut val = p.value();
+                if key == ParamKey::Shape {
+                    pos = position;
+                    val = position;
+                }
+                (key, pos, val)
+            })
+            .collect();
         let (note_tx, _note_rx) = mpsc::channel();
         let active_keys = Arc::new(Mutex::new(HashSet::new()));
         let mut ui = UserInterface::build(
-            surface(norm, plain, note_tx, active_keys),
+            surface(&entries, note_tx, active_keys),
             iced::Size::new(WIDTH as f32, HEIGHT as f32),
             Cache::new(),
             &mut renderer,

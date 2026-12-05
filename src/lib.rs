@@ -3,6 +3,10 @@ mod bank;
 mod frames;
 mod presets;
 mod editor;
+mod envelope;
+mod filter;
+mod modulation;
+mod oscillator;
 #[cfg(feature = "preview")]
 pub use editor::render_preview;
 use nice_plug::{editor::dpi::LogicalSize, prelude::*};
@@ -19,6 +23,9 @@ pub enum KeyboardNote {
     Off { key: u8 },
 }
 
+use filter::FilterMode;
+use modulation::LfoShape;
+
 #[derive(Params)]
 struct Controls {
     #[id = "shape"]
@@ -31,6 +38,61 @@ struct Controls {
     tone: FloatParam,
     #[id = "level"]
     level: FloatParam,
+    // Envelope (ENV 1)
+    #[id = "env_decay"]
+    env_decay: FloatParam,
+    #[id = "env_sustain"]
+    env_sustain: FloatParam,
+    // Filter (FILTER 1)
+    #[id = "filter_mode"]
+    filter_mode: EnumParam<FilterMode>,
+    #[id = "filter_resonance"]
+    filter_resonance: FloatParam,
+    #[id = "filter_drive"]
+    filter_drive: FloatParam,
+    #[id = "filter_mix"]
+    filter_mix: FloatParam,
+    // LFO 1
+    #[id = "lfo_on"]
+    lfo_on: BoolParam,
+    #[id = "lfo_shape"]
+    lfo_shape: EnumParam<LfoShape>,
+    #[id = "lfo_hz"]
+    lfo_hz: FloatParam,
+    #[id = "lfo_phase"]
+    lfo_phase: FloatParam,
+    #[id = "lfo_smooth"]
+    lfo_smooth: FloatParam,
+    // Oscillator A
+    #[id = "a_on"]
+    a_on: BoolParam,
+    #[id = "a_oct"]
+    a_oct: IntParam,
+    #[id = "a_semi"]
+    a_semi: IntParam,
+    #[id = "a_fine"]
+    a_fine: FloatParam,
+    #[id = "a_warp"]
+    a_warp: FloatParam,
+    #[id = "a_uni"]
+    a_uni: IntParam,
+    #[id = "a_gain"]
+    a_gain: FloatParam,
+    // Oscillator B
+    #[id = "b_on"]
+    b_on: BoolParam,
+    #[id = "b_oct"]
+    b_oct: IntParam,
+    #[id = "b_semi"]
+    b_semi: IntParam,
+    #[id = "b_fine"]
+    b_fine: FloatParam,
+    #[id = "b_warp"]
+    b_warp: FloatParam,
+    #[id = "b_uni"]
+    b_uni: IntParam,
+    #[id = "b_gain"]
+    b_gain: FloatParam,
 }
 impl Controls {
     fn ordered(&self) -> [&FloatParam; 5] {
@@ -56,6 +118,36 @@ impl Default for Controls {
             release: param("Release", 180., 5., 1500., " ms"),
             tone: param("Low-pass cutoff", 6000., 80., 18000., " Hz"),
             level: param("Master level", 0.6, 0., 1., ""),
+            // Envelope (ENV 1)
+            env_decay: param("Decay", 0., 0., 2000., " ms"),
+            env_sustain: param("Sustain", 1., 0., 1., ""),
+            // Filter (FILTER 1)
+            filter_mode: EnumParam::new("Filter mode", FilterMode::LegacyLP6),
+            filter_resonance: param("Filter resonance", 0., 0., 1., ""),
+            filter_drive: param("Filter drive", 0., 0., 24., " dB"),
+            filter_mix: param("Filter mix", 1., 0., 1., ""),
+            // LFO 1
+            lfo_on: BoolParam::new("LFO on", false),
+            lfo_shape: EnumParam::new("LFO shape", LfoShape::Sine),
+            lfo_hz: param("LFO rate", 1., 0.01, 20., " Hz"),
+            lfo_phase: param("LFO phase", 0., 0., 360., " deg"),
+            lfo_smooth: param("LFO smooth", 0., 0., 1., ""),
+            // Oscillator A
+            a_on: BoolParam::new("Osc A on", true),
+            a_oct: IntParam::new("Osc A octave", 0, IntRange::Linear { min: -2, max: 2 }),
+            a_semi: IntParam::new("Osc A semitone", 0, IntRange::Linear { min: -12, max: 12 }),
+            a_fine: param("Osc A fine", 0., -100., 100., " cents"),
+            a_warp: param("Osc A warp", 0., 0., 1., ""),
+            a_uni: IntParam::new("Osc A unison", 1, IntRange::Linear { min: 1, max: 8 }),
+            a_gain: param("Osc A gain", 1., 0., 1., ""),
+            // Oscillator B
+            b_on: BoolParam::new("Osc B on", false),
+            b_oct: IntParam::new("Osc B octave", 0, IntRange::Linear { min: -2, max: 2 }),
+            b_semi: IntParam::new("Osc B semitone", 0, IntRange::Linear { min: -12, max: 12 }),
+            b_fine: param("Osc B fine", 0., -100., 100., " cents"),
+            b_warp: param("Osc B warp", 0., 0., 1., ""),
+            b_uni: IntParam::new("Osc B unison", 1, IntRange::Linear { min: 1, max: 8 }),
+            b_gain: param("Osc B gain", 1., 0., 1., ""),
         }
     }
 }
@@ -71,6 +163,7 @@ struct Voice {
     phase: f32,
     increment: f32,
     level: f32,
+    envelope: envelope::Envelope,
 }
 const N: usize = 2048;
 pub struct Tide {
@@ -82,6 +175,8 @@ pub struct Tide {
     steal: usize,
     rate: f32,
     filtered: f32,
+    lfo: modulation::Lfo,
+    filter: filter::Filter,
     note_tx: mpsc::Sender<KeyboardNote>,
     note_rx: mpsc::Receiver<KeyboardNote>,
     active_keys: Arc<Mutex<HashSet<(u8, u8)>>>,
@@ -108,6 +203,8 @@ impl Default for Tide {
             steal: 0,
             rate: 48000.,
             filtered: 0.,
+            lfo: modulation::Lfo::default(),
+            filter: filter::Filter::default(),
             note_tx,
             note_rx,
             active_keys: Arc::new(Mutex::new(HashSet::new())),
@@ -122,7 +219,7 @@ impl Tide {
             .position(|v| !v.active)
             .unwrap_or(self.steal);
         self.steal = (i + 1) % self.voices.len();
-        self.voices[i] = Voice {
+        let mut voice = Voice {
             active: true,
             held: true,
             key,
@@ -132,6 +229,12 @@ impl Tide {
             increment: 440. * 2f32.powf((key as f32 - 69.) / 12.) / self.rate,
             ..Voice::default()
         };
+        // Trigger the expanded envelope (neutral path uses the legacy helper).
+        let attack_ms = self.controls.attack.value();
+        let attack_samples = (self.rate * attack_ms / 1000.0).max(1.0) as u32;
+        let sustain = self.controls.env_sustain.value();
+        voice.envelope.trigger(attack_samples, sustain);
+        self.voices[i] = voice;
         self.active_keys.lock().unwrap().insert((key, channel));
     }
     fn stop_note(
@@ -147,6 +250,9 @@ impl Tide {
                 && id.is_none_or(|id| Some(id) == v.id)
             {
                 v.held = false;
+                let release_ms = self.controls.release.value();
+                let release_samples = (self.rate * release_ms / 1000.0).max(1.0) as u32;
+                v.envelope.note_off(release_samples);
                 if choke {
                     v.active = false;
                 }
@@ -262,27 +368,70 @@ impl Plugin for Tide {
             }
         }
         let mut event = ctx.next_event();
+        // Extract smoothed/modulated values before the loop so the immutable
+        // borrow of self.controls ends before self.event() needs &mut self.
+        let (shape, attack_ms, release_ms, decay_ms, sustain, level, base_cutoff, filter_resonance, filter_drive, filter_mix, lfo_hz, lfo_phase, lfo_smooth) = {
+            let p = &self.controls;
+            (
+                p.shape.smoothed.next(),
+                p.attack.smoothed.next(),
+                p.release.smoothed.next(),
+                p.env_decay.smoothed.next(),
+                p.env_sustain.smoothed.next(),
+                p.level.smoothed.next(),
+                p.tone.smoothed.next(),
+                p.filter_resonance.smoothed.next(),
+                p.filter_drive.smoothed.next(),
+                p.filter_mix.smoothed.next(),
+                p.lfo_hz.smoothed.next(),
+                p.lfo_phase.smoothed.next(),
+                p.lfo_smooth.smoothed.next(),
+            )
+        };
+        let (lfo_on, lfo_shape, filter_mode) = {
+            let p = &self.controls;
+            (p.lfo_on.value(), p.lfo_shape.value(), p.filter_mode.value())
+        };
+        let attack = 1000. / (self.rate * attack_ms);
+        let release = 1000. / (self.rate * release_ms);
+        let attack_samples = (self.rate * attack_ms / 1000.0).max(1.0) as u32;
+        let decay_samples = (self.rate * decay_ms / 1000.0).max(0.0) as u32;
+        let legacy_envelope = decay_ms <= 0.0 && sustain >= 0.999;
+
+        // LFO 1 — global modulation oscillator.
+        let mut lfo_state = self.lfo;
+        let lfo_output = lfo_state.tick(lfo_hz, lfo_smooth, self.rate, lfo_phase, lfo_shape, lfo_on);
+        self.lfo = lfo_state;
+
+        // Cutoff with LFO modulation (±0.5 octaves).
+        let cutoff = base_cutoff * 2.0_f32.powf(lfo_output * 0.5);
+
+        let legacy_filter = matches!(filter_mode, FilterMode::LegacyLP6);
+
+        let alpha = 1. - (-std::f32::consts::TAU * cutoff / self.rate).exp();
+        let (left, right, fraction) = bank::position(shape);
+
         for (i, channels) in buffer.iter_samples().enumerate() {
             while event.as_ref().is_some_and(|e| e.timing() <= i as u32) {
                 self.event(event.take().unwrap());
                 event = ctx.next_event();
             }
-            let p = &self.controls;
-            let shape = p.shape.smoothed.next();
-            let attack = 1000. / (self.rate * p.attack.smoothed.next());
-            let release = 1000. / (self.rate * p.release.smoothed.next());
-            let alpha = 1. - (-std::f32::consts::TAU * p.tone.smoothed.next() / self.rate).exp();
-            let (left, right, fraction) = bank::position(shape);
             let mut sum = 0.;
             for v in &mut self.voices {
                 if !v.active {
                     continue;
                 }
-                v.level = if v.held {
-                    dsp::attack(v.level, attack)
+                if legacy_envelope {
+                    // Original attack/release helper path — unchanged.
+                    v.level = if v.held {
+                        dsp::attack(v.level, attack)
+                    } else {
+                        dsp::release(v.level, release)
+                    };
                 } else {
-                    dsp::release(v.level, release)
-                };
+                    // Expanded ADSR path.
+                    v.level = v.envelope.tick(attack_samples, decay_samples);
+                }
                 if !v.held && v.level <= 0. {
                     v.active = false;
                     continue;
@@ -299,12 +448,22 @@ impl Plugin for Tide {
                 sum += wave * v.level * v.velocity;
                 v.phase = (v.phase + v.increment).fract();
             }
-            self.filtered = dsp::lowpass(self.filtered, sum, alpha);
+            let driven = filter::drive(sum, filter_drive);
+            let processed = if legacy_filter {
+                // Original one-pole helper path — unchanged.
+                dsp::lowpass(self.filtered, driven, alpha)
+            } else {
+                // New biquad filter path.
+                self.filter.mode = filter_mode;
+                self.filter.process(driven, cutoff, filter_resonance, self.rate)
+            };
+            // Mix dry and processed.
+            self.filtered = filter::mix(sum, processed, filter_mix);
             // Stop inaudible filter tails before they enter the subnormal range.
             if self.filtered.abs() < 1.0e-20 {
                 self.filtered = 0.0;
             }
-            let output = self.filtered * p.level.smoothed.next() * 0.125;
+            let output = self.filtered * level * 0.125;
             for s in channels {
                 *s = output
             }
