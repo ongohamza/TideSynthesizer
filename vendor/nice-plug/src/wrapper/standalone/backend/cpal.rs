@@ -20,7 +20,9 @@ use std::ptr::NonNull;
 use std::thread::ScopedJoinHandle;
 
 use super::super::config::WrapperConfig;
+use super::super::controller::ObservedCounters;
 use super::Backend;
+use std::sync::Arc;
 use crate::midi::MidiResult;
 use crate::wrapper::util::buffer_management::{BufferManager, ChannelPointers};
 
@@ -34,6 +36,17 @@ pub struct CpalMidir {
 
     midi_input: Mutex<Option<MidirInputDevice>>,
     midi_output: Mutex<Option<MidirOutputDevice>>,
+
+    /// Bounded numeric observation path; the output callback records actual
+    /// callback frame counts here (atomics only, no locks/logging).
+    observed: Arc<ObservedCounters>,
+}
+
+impl CpalMidir {
+    /// Share the observation counters with the backend (called before `run`).
+    pub fn set_observed(&mut self, observed: Arc<ObservedCounters>) {
+        self.observed = observed;
+    }
 }
 
 /// All data needed for a CPAL input or output stream.
@@ -514,7 +527,13 @@ impl CpalMidir {
         };
 
         let requested_sample_rate = config.sample_rate as u32;
-        let requested_buffer_size = cpal::BufferSize::Fixed(config.period_size);
+        // `period_size == 0` means Automatic: let the backend negotiate.
+        let requested_buffer_size = if config.period_size == 0 {
+            cpal::BufferSize::Default
+        } else {
+            cpal::BufferSize::Fixed(config.period_size)
+        };
+        let automatic_buffer = config.period_size == 0;
         let num_input_channels = audio_io_layout
             .main_input_channels
             .map(NonZeroU32::get)
@@ -529,7 +548,7 @@ impl CpalMidir {
                             c.channels() as usize == num_input_channels
                                 && (c.min_sample_rate()..=c.max_sample_rate())
                                     .contains(&requested_sample_rate)
-                                && (min..=max).contains(&&config.period_size)
+                                && (automatic_buffer || (min..=max).contains(&&config.period_size))
                         }
                         cpal::SupportedBufferSize::Unknown => false,
                     })
@@ -575,7 +594,7 @@ impl CpalMidir {
                 .filter(|c| match c.buffer_size() {
                     cpal::SupportedBufferSize::Range { min, max } => {
                         (c.min_sample_rate()..=c.max_sample_rate()).contains(&requested_sample_rate)
-                            && (min..=max).contains(&&config.period_size)
+                            && (automatic_buffer || (min..=max).contains(&&config.period_size))
                     }
                     cpal::SupportedBufferSize::Unknown => false,
                 })
@@ -591,10 +610,18 @@ impl CpalMidir {
                     (1u8, num_output_channels - channels)
                 }
             };
+            let wanted_channels = config.output_channels.unwrap_or(0) as u32;
             let output_config_range = output_configs
                 .iter()
+                .filter(|c| wanted_channels == 0 || c.channels() as u32 == wanted_channels)
                 .filter(|c| c.sample_format() == SampleFormat::F32)
                 .min_by_key(|c| channel_distance(c))
+                .or_else(|| {
+                    output_configs
+                        .iter()
+                        .filter(|c| wanted_channels == 0 || c.channels() as u32 == wanted_channels)
+                        .min_by_key(|c| channel_distance(c))
+                })
                 .or_else(|| output_configs.iter().min_by_key(|c| channel_distance(c)))
                 .cloned()
                 .with_context(|| {
@@ -729,6 +756,8 @@ impl CpalMidir {
 
             midi_input: Mutex::new(midi_input),
             midi_output: Mutex::new(midi_output),
+
+            observed: ObservedCounters::new(),
         })
     }
 
@@ -865,6 +894,7 @@ impl CpalMidir {
 
         // Can't borrow from `self` in the callback
         let config = self.config.clone();
+        let self_observed = Arc::clone(&self.observed);
         let mut num_processed_samples = 0usize;
         let mut finished = false;
         move |data, _info| {
@@ -1058,6 +1088,9 @@ impl CpalMidir {
                     }
 
                     num_processed_samples += buffer_size;
+                    // Bounded numeric observation path: record the actual
+                    // callback frame count. Atomics only; no locks/logging.
+                    self_observed.record(out_frames as u64);
                 }
             }
 

@@ -32,6 +32,9 @@ debug = false
 [features]
 preview = ["dep:iced_graphics", "dep:iced_runtime", "dep:futures"]
 standalone = ["nice-plug/standalone"]
+# Optional ASIO standalone binary (Windows GNU only). Forwarded to the vendor's
+# existing `standalone-asio` feature; never used for CLAP `--lib` builds.
+standalone-asio = ["standalone", "nice-plug/standalone-asio"]
 
 [[bin]]
 name = "tide"

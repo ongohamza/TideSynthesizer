@@ -71,6 +71,10 @@ pub struct WrapperConfig {
     /// Specifying an empty string or other invalid value will list all available output devices.
     #[clap(value_parser, long)]
     pub output_device: Option<String>,
+    /// The preferred output channel count (device pair). Set by the standalone
+    /// audio controller from the editor draft; not a CLI option.
+    #[clap(skip)]
+    pub output_channels: Option<u16>,
     /// The input MIDI device for the ALSA, ASIO, CoreAudio, and WASAPI backends.
     ///
     /// Specifying an empty string or other invalid value will list all available MIDI inputs.

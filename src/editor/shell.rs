@@ -10,11 +10,22 @@ use super::model::{
 };
 use super::theme::Palette;
 use super::widgets::{
-    self, action, body, field, inactive_notice, knob_observed, meter_idle, mono, note, panel, pill,
-    tab, toggle,
+    self, action, body, inactive_notice, knob_observed, meter_idle, mono, note, panel, pill, tab,
 };
 use super::Message;
 use crate::Controls;
+#[cfg(feature = "standalone")]
+use crate::audio_settings::AudioSettingsUi;
+/// Audio settings UI handle: real controller state under standalone, `()`
+/// under CLAP (host-managed audio, no controller).
+#[cfg(feature = "standalone")]
+pub type AudioUiRef<'a> = Option<&'a AudioSettingsUi>;
+#[cfg(not(feature = "standalone"))]
+pub type AudioUiRef<'a> = Option<&'a ()>;
+#[cfg(feature = "standalone")]
+use nice_plug::wrapper::standalone::controller::{
+    AudioPhase, BackendId, BufferRequest, StreamState,
+};
 use nice_plug_iced::iced::{
     Element, Fill,
     widget::{button, column, container, row, scrollable, space::Space, text_editor},
@@ -422,26 +433,15 @@ fn theme_workspace<'a>(p: &Palette, ui: &'a UiState) -> Element<'a, Message> {
     )
 }
 
-pub fn settings<'a>(p: &Palette, ui: &'a UiState, _controls: &Controls) -> Element<'a, Message> {
+pub fn settings<'a>(
+    p: &Palette,
+    ui: &'a UiState,
+    _controls: &Controls,
+    audio: AudioUiRef<'a>,
+    observed_rate: u32,
+) -> Element<'a, Message> {
     let appearance = theme_workspace(p, ui);
-    let audio = panel(
-        p,
-        "AUDIO",
-        column![
-            note("Backend / device / rate / buffer are host-managed in CLAP and configurable in standalone from prompt 04.",
-                11,
-                p.muted
-            ),
-            row![
-                toggle(p, ControlId::LfoOn, false),
-                field(p, ControlId::LfoRate, "—"),
-            ]
-            .spacing(8),
-            note("Apply / Revert arrive with the standalone device controller.", 11, p.disabled),
-        ]
-        .spacing(6)
-        .into(),
-    );
+    let audio = audio_panel(p, audio, observed_rate);
     let engine = panel(
         p,
         "ENGINE (FUTURE)",
@@ -453,10 +453,272 @@ pub fn settings<'a>(p: &Palette, ui: &'a UiState, _controls: &Controls) -> Eleme
         .on_press(Message::Navigate(NavigationAction::SettingsClose))
         .style(|_, _| button::Style::default())
         .into();
-    scrollable(
-        column![back, appearance, audio, engine]
-            .spacing(p.panel_gap)
-            .padding(p.panel_padding as u16),
-    )
-    .into()
+    // Capture aid: TIDE_CAPTURE_AUDIO_FIRST reorders the settings column so the
+    // AUDIO panel is visible at the top for native captures (the APPEARANCE
+    // workspace is tall and pushes AUDIO off-screen at 1280x800).
+    let capture_audio_first = std::env::var("TIDE_CAPTURE_AUDIO_FIRST").is_ok();
+    let items: Vec<Element<'_, Message>> = if capture_audio_first {
+        vec![back, audio, appearance, engine]
+    } else {
+        vec![back, appearance, audio, engine]
+    };
+    let mut col = column![].spacing(p.panel_gap).padding(p.panel_padding as u16);
+    for item in items {
+        col = col.push(item);
+    }
+    scrollable(col).into()
+}
+
+/// The AUDIO settings panel. Standalone builds get the real controller-backed
+/// draft/status UI; CLAP builds get the host-managed message plus safely
+/// observed values only (no device enumeration, no CPAL stream).
+fn audio_panel<'a>(
+    p: &Palette,
+    audio: AudioUiRef<'a>,
+    observed_rate: u32,
+) -> Element<'a, Message> {
+    #[cfg(not(feature = "standalone"))]
+    {
+        let _ = observed_rate;
+        let body = column![
+            note(
+                "Audio device, sample rate and buffer size are controlled by the host.",
+                12,
+                p.text
+            ),
+            mono(
+                format!("OBSERVED SAMPLE RATE: {observed_rate} Hz"),
+                11,
+                p.muted
+            ),
+            note(
+                "Safely observed values only; the plugin editor never enumerates or opens devices.",
+                11,
+                p.disabled
+            ),
+        ]
+        .spacing(6);
+        return panel(p, "AUDIO", body.into());
+    }
+    #[cfg(feature = "standalone")]
+    {
+        let Some(audio) = audio else {
+            let body = column![
+                note(
+                    "Audio device, sample rate and buffer size are controlled by the host.",
+                    12,
+                    p.text
+                ),
+                mono(
+                    format!("OBSERVED SAMPLE RATE: {observed_rate} Hz"),
+                    11,
+                    p.muted
+                ),
+                note(
+                    "No standalone controller installed; the editor never opens devices itself.",
+                    11,
+                    p.disabled
+                ),
+            ]
+            .spacing(6);
+            return panel(p, "AUDIO", body.into());
+        };
+
+        let status = &audio.status;
+        let draft = &audio.draft;
+
+        // Backend pills: real availability with the real reason when missing.
+        let mut backend_row = row![mono("BACKEND", 11, p.muted)].spacing(6);
+        let mut reasons: Vec<String> = Vec::new();
+        for info in &status.capabilities.backends {
+            if info.available {
+                backend_row = backend_row.push(pill(
+                    p,
+                    info.label,
+                    draft.backend == info.id,
+                    Message::AudioSettings(super::model::AudioSettingsAction::Backend(
+                        info.id.id().to_string(),
+                    )),
+                ));
+            } else {
+                backend_row = backend_row.push(pill(
+                    p,
+                    info.label,
+                    draft.backend == info.id,
+                    Message::AudioSettings(super::model::AudioSettingsAction::Backend(
+                        info.id.id().to_string(),
+                    )),
+                ));
+                if let Some(reason) = &info.reason {
+                    reasons.push(format!("{}: {reason}", info.label));
+                }
+            }
+        }
+
+        // Device pills for the selected backend. Under Auto (which negotiates
+        // the backend at launch) show every enumerated output device so the
+        // user can still pick one explicitly.
+        let mut device_row = row![mono("DEVICE", 11, p.muted)].spacing(6);
+        let mut seen_devices: Vec<String> = Vec::new();
+        for dev in status
+            .capabilities
+            .devices
+            .iter()
+            .filter(|d| {
+                draft.backend == BackendId::Auto || d.backend == draft.backend
+            })
+        {
+            // Skip unnamed/unknown devices and duplicates across hosts.
+            if dev.name.trim().is_empty() || dev.name == "unknown" {
+                continue;
+            }
+            if seen_devices.contains(&dev.name) {
+                continue;
+            }
+            seen_devices.push(dev.name.clone());
+            let active = match &draft.device {
+                Some(name) => name == &dev.name,
+                None => dev.is_default,
+            };
+            device_row = device_row.push(pill(
+                p,
+                &dev.name,
+                active,
+                Message::AudioSettings(super::model::AudioSettingsAction::Device(
+                    dev.name.clone(),
+                )),
+            ));
+        }
+
+        // Channels / rates / buffers.
+        let mut channel_row = row![mono("CHANNELS", 11, p.muted)].spacing(6);
+        for ch in &status.capabilities.channels {
+            channel_row = channel_row.push(pill(
+                p,
+                &format!("{ch}"),
+                draft.channels == *ch,
+                Message::AudioSettings(super::model::AudioSettingsAction::Channels(*ch)),
+            ));
+        }
+        let mut rate_row = row![mono("RATE", 11, p.muted)].spacing(6);
+        for rate in &status.capabilities.rates {
+            rate_row = rate_row.push(pill(
+                p,
+                &format!("{rate}"),
+                draft.sample_rate == *rate,
+                Message::AudioSettings(super::model::AudioSettingsAction::Rate(*rate)),
+            ));
+        }
+        let mut buffer_row = row![mono("BUFFER", 11, p.muted)].spacing(6);
+        buffer_row = buffer_row.push(pill(
+            p,
+            "Automatic",
+            draft.buffer == BufferRequest::Automatic,
+            Message::AudioSettings(super::model::AudioSettingsAction::Buffer(0)),
+        ));
+        for opt in &status.capabilities.buffers {
+            if let Some(frames) = opt.frames {
+                let label = if opt.verified {
+                    format!("{frames}")
+                } else {
+                    format!("{frames}?")
+                };
+                buffer_row = buffer_row.push(pill(
+                    p,
+                    &label,
+                    draft.buffer == BufferRequest::Fixed(frames),
+                    Message::AudioSettings(super::model::AudioSettingsAction::Buffer(frames)),
+                ));
+            }
+        }
+
+        let apply_btn = button(
+            widgets::body("APPLY", 12, p.selection_text),
+        )
+        .on_press(Message::AudioSettings(super::model::AudioSettingsAction::Apply))
+        .padding([4, 12]);
+        let revert_btn = button(widgets::body("REVERT DRAFT", 12, p.muted))
+            .on_press(Message::AudioSettings(super::model::AudioSettingsAction::Revert))
+            .padding([4, 12]);
+        let refresh_btn = button(widgets::body("REFRESH", 12, p.muted))
+            .on_press(Message::AudioSettings(super::model::AudioSettingsAction::Refresh))
+            .padding([4, 12]);
+
+        let phase = match status.phase {
+            AudioPhase::Idle => "IDLE",
+            AudioPhase::Refreshing => "REFRESHING",
+            AudioPhase::Applying => "APPLYING",
+            AudioPhase::Active => "ACTIVE",
+            AudioPhase::Failed => "FAILED",
+            AudioPhase::NoAudio => "NO AUDIO",
+        };
+        let stream = match status.stream_state {
+            StreamState::Stopped => "stopped",
+            StreamState::Running => "running",
+            StreamState::Failed => "failed",
+        };
+        let active_line = match &status.active {
+            Some(a) => format!(
+                "{} / {} / {} ch / {} Hz / {} / reported {:?}",
+                a.backend.label(),
+                if a.device.is_empty() { "default".to_string() } else { a.device.clone() },
+                a.channels,
+                a.sample_rate,
+                match a.buffer {
+                    BufferRequest::Automatic => "automatic".to_string(),
+                    BufferRequest::Fixed(f) => format!("{f} frames"),
+                },
+                a.reported_frames
+            ),
+            None => "none (no stream active)".to_string(),
+        };
+        let requested_line = format!(
+            "{} / {} / {} ch / {} Hz / {}",
+            draft.backend.label(),
+            draft.device.clone().unwrap_or_else(|| "default".to_string()),
+            draft.channels,
+            draft.sample_rate,
+            match draft.buffer {
+                BufferRequest::Automatic => "automatic".to_string(),
+                BufferRequest::Fixed(f) => format!("{f} frames"),
+            }
+        );
+        let observed = status.observed;
+        let observed_line = if observed.callbacks == 0 {
+            "no callbacks observed yet".to_string()
+        } else {
+            format!(
+                "latest {} / min {} / max {} frames over {} callbacks",
+                observed.latest, observed.min, observed.max, observed.callbacks
+            )
+        };
+        let duration_line = match audio.buffer_duration_ms() {
+            Some(ms) => format!("buffer duration {:.2} ms (not round-trip latency)", ms),
+            None => "buffer duration: unknown".to_string(),
+        };
+
+        let mut body = column![
+            backend_row,
+            device_row,
+            row![channel_row, rate_row].spacing(12),
+            buffer_row,
+            row![apply_btn, revert_btn, refresh_btn].spacing(8),
+        ]
+        .spacing(6);
+        if !reasons.is_empty() {
+            body = body.push(note(reasons.join(" · "), 11, p.disabled));
+        }
+        body = body.push(mono(format!("PHASE {phase} · stream {stream}"), 11, p.muted));
+        body = body.push(mono(format!("ACTIVE: {active_line}"), 11, p.text));
+        body = body.push(mono(format!("REQUESTED: {requested_line}"), 11, p.muted));
+        body = body.push(mono(observed_line, 11, p.muted));
+        body = body.push(mono(duration_line, 11, p.muted));
+        if let Some(err) = &status.error {
+            body = body.push(note(format!("ERROR: {err}"), 11, p.danger));
+        }
+        if let Some(n) = &status.note {
+            body = body.push(note(n.clone(), 11, p.disabled));
+        }
+        panel(p, "AUDIO", body.into())
+    }
 }

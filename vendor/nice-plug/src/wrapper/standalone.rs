@@ -4,15 +4,25 @@
 use clap::{CommandFactory, FromArgMatches};
 use nice_plug_core::plugin::Plugin;
 
-use self::backend::Backend;
-use self::config::WrapperConfig;
-use self::wrapper::Wrapper;
+use self::controller::{
+    AudioControl, AudioRequest, BackendFactory, CpalFactory, DummyFactory, JackFactory,
+    ObservedCounters, install_controller,
+};
 use super::util::setup_logger;
+use std::sync::Arc;
 
 mod backend;
 mod config;
+pub mod controller;
 mod context;
 mod wrapper;
+
+// Re-exports for the root standalone integration (audio settings controller
+// harness). These stay behind the `standalone` feature, so CLAP builds never
+// see CPAL/device types.
+pub use self::backend::{AnyBackend, Backend, CpalMidir, Dummy, IntoAnyBackend, Jack};
+pub use self::config::{BackendType, WrapperConfig};
+pub use self::wrapper::Wrapper;
 
 /// Open an nice-plug plugin as a standalone application. If the plugin has an editor, this will open
 /// the editor and block until the editor is closed. Otherwise this will block until SIGINT is
@@ -73,17 +83,30 @@ pub fn nice_export_standalone_with_args<P: Plugin, Args: IntoIterator<Item = Str
 
     match config.backend {
         config::BackendType::Auto => {
+            let observed = ObservedCounters::new();
             let result = backend::Jack::new::<P>(config.clone()).map(|backend| {
                 crate::nice_log!("Using the JACK backend");
-                run_wrapper::<P, _>(backend, config.clone())
+                let factory = Arc::new(JackFactory::new(config.clone()));
+                run_wrapper::<P, _>(backend, config.clone(), Arc::clone(&observed), factory)
             });
 
             #[cfg(all(target_family = "unix", not(target_os = "macos")))]
             let result = result.or_else(|_| {
                 match backend::CpalMidir::new::<P>(config.clone(), cpal::HostId::PipeWire) {
-                    Ok(backend) => {
+                    Ok(mut backend) => {
                         crate::nice_log!("Using the PipeWire backend");
-                        Ok(run_wrapper::<P, _>(backend, config.clone()))
+                        backend.set_observed(Arc::clone(&observed));
+                        let factory = Arc::new(CpalFactory::new(
+                            cpal::HostId::PipeWire,
+                            config.clone(),
+                            Arc::clone(&observed),
+                        ));
+                        Ok(run_wrapper::<P, _>(
+                            backend,
+                            config.clone(),
+                            Arc::clone(&observed),
+                            factory,
+                        ))
                     }
                     Err(err) => {
                         use nice_plug_core::nice_error;
@@ -99,9 +122,20 @@ pub fn nice_export_standalone_with_args<P: Plugin, Args: IntoIterator<Item = Str
             #[cfg(all(target_family = "unix", not(target_os = "macos")))]
             let result = result.or_else(|_| {
                 match backend::CpalMidir::new::<P>(config.clone(), cpal::HostId::Alsa) {
-                    Ok(backend) => {
+                    Ok(mut backend) => {
                         crate::nice_log!("Using the ALSA backend");
-                        Ok(run_wrapper::<P, _>(backend, config.clone()))
+                        backend.set_observed(Arc::clone(&observed));
+                        let factory = Arc::new(CpalFactory::new(
+                            cpal::HostId::Alsa,
+                            config.clone(),
+                            Arc::clone(&observed),
+                        ));
+                        Ok(run_wrapper::<P, _>(
+                            backend,
+                            config.clone(),
+                            Arc::clone(&observed),
+                            factory,
+                        ))
                     }
                     Err(err) => {
                         use nice_plug_core::nice_error;
@@ -117,9 +151,20 @@ pub fn nice_export_standalone_with_args<P: Plugin, Args: IntoIterator<Item = Str
             #[cfg(target_os = "macos")]
             let result = result.or_else(|_| {
                 match backend::CpalMidir::new::<P>(config.clone(), cpal::HostId::CoreAudio) {
-                    Ok(backend) => {
+                    Ok(mut backend) => {
                         crate::nice_log!("Using the CoreAudio backend");
-                        Ok(run_wrapper::<P, _>(backend, config.clone()))
+                        backend.set_observed(Arc::clone(&observed));
+                        let factory = Arc::new(CpalFactory::new(
+                            cpal::HostId::CoreAudio,
+                            config.clone(),
+                            Arc::clone(&observed),
+                        ));
+                        Ok(run_wrapper::<P, _>(
+                            backend,
+                            config.clone(),
+                            Arc::clone(&observed),
+                            factory,
+                        ))
                     }
                     Err(err) => {
                         crate::nice_error!(
@@ -133,9 +178,20 @@ pub fn nice_export_standalone_with_args<P: Plugin, Args: IntoIterator<Item = Str
             #[cfg(target_os = "windows")]
             let result = result.or_else(|_| {
                 match backend::CpalMidir::new::<P>(config.clone(), cpal::HostId::Wasapi) {
-                    Ok(backend) => {
+                    Ok(mut backend) => {
                         crate::nice_log!("Using the WASAPI backend");
-                        Ok(run_wrapper::<P, _>(backend, config.clone()))
+                        backend.set_observed(Arc::clone(&observed));
+                        let factory = Arc::new(CpalFactory::new(
+                            cpal::HostId::Wasapi,
+                            config.clone(),
+                            Arc::clone(&observed),
+                        ));
+                        Ok(run_wrapper::<P, _>(
+                            backend,
+                            config.clone(),
+                            Arc::clone(&observed),
+                            factory,
+                        ))
                     }
                     Err(err) => {
                         crate::nice_error!(
@@ -151,11 +207,20 @@ pub fn nice_export_standalone_with_args<P: Plugin, Args: IntoIterator<Item = Str
                 crate::nice_error!(
                     "Falling back to the dummy audio backend, audio and MIDI will not work"
                 );
-                run_wrapper::<P, _>(backend::Dummy::new::<P>(config.clone()), config)
+                let factory = Arc::new(DummyFactory::new(config.clone()));
+                run_wrapper::<P, _>(
+                    backend::Dummy::new::<P>(config.clone()),
+                    config,
+                    ObservedCounters::new(),
+                    factory,
+                )
             })
         }
         config::BackendType::Jack => match backend::Jack::new::<P>(config.clone()) {
-            Ok(backend) => run_wrapper::<P, _>(backend, config),
+            Ok(backend) => {
+                let factory = Arc::new(JackFactory::new(config.clone()));
+                run_wrapper::<P, _>(backend, config, ObservedCounters::new(), factory)
+            }
             Err(err) => {
                 crate::nice_error!("Could not initialize the JACK backend: {:#}", err);
                 false
@@ -163,8 +228,17 @@ pub fn nice_export_standalone_with_args<P: Plugin, Args: IntoIterator<Item = Str
         },
         #[cfg(all(target_family = "unix", not(target_os = "macos")))]
         config::BackendType::Alsa => {
+            let observed = ObservedCounters::new();
             match backend::CpalMidir::new::<P>(config.clone(), cpal::HostId::Alsa) {
-                Ok(backend) => run_wrapper::<P, _>(backend, config),
+                Ok(mut backend) => {
+                    backend.set_observed(Arc::clone(&observed));
+                    let factory = Arc::new(CpalFactory::new(
+                        cpal::HostId::Alsa,
+                        config.clone(),
+                        Arc::clone(&observed),
+                    ));
+                    run_wrapper::<P, _>(backend, config, Arc::clone(&observed), factory)
+                }
                 Err(err) => {
                     crate::nice_error!("Could not initialize the ALSA backend: {:#}", err);
                     false
@@ -173,8 +247,17 @@ pub fn nice_export_standalone_with_args<P: Plugin, Args: IntoIterator<Item = Str
         }
         #[cfg(all(target_family = "unix", not(target_os = "macos")))]
         config::BackendType::PipeWire => {
+            let observed = ObservedCounters::new();
             match backend::CpalMidir::new::<P>(config.clone(), cpal::HostId::PipeWire) {
-                Ok(backend) => run_wrapper::<P, _>(backend, config),
+                Ok(mut backend) => {
+                    backend.set_observed(Arc::clone(&observed));
+                    let factory = Arc::new(CpalFactory::new(
+                        cpal::HostId::PipeWire,
+                        config.clone(),
+                        Arc::clone(&observed),
+                    ));
+                    run_wrapper::<P, _>(backend, config, Arc::clone(&observed), factory)
+                }
                 Err(err) => {
                     crate::nice_error!("Could not initialize the PipeWire backend: {:#}", err);
                     false
@@ -183,8 +266,17 @@ pub fn nice_export_standalone_with_args<P: Plugin, Args: IntoIterator<Item = Str
         }
         #[cfg(target_os = "macos")]
         config::BackendType::CoreAudio => {
+            let observed = ObservedCounters::new();
             match backend::CpalMidir::new::<P>(config.clone(), cpal::HostId::CoreAudio) {
-                Ok(backend) => run_wrapper::<P, _>(backend, config),
+                Ok(mut backend) => {
+                    backend.set_observed(Arc::clone(&observed));
+                    let factory = Arc::new(CpalFactory::new(
+                        cpal::HostId::CoreAudio,
+                        config.clone(),
+                        Arc::clone(&observed),
+                    ));
+                    run_wrapper::<P, _>(backend, config, Arc::clone(&observed), factory)
+                }
                 Err(err) => {
                     crate::nice_error!("Could not initialize the CoreAudio backend: {:#}", err);
                     false
@@ -193,8 +285,17 @@ pub fn nice_export_standalone_with_args<P: Plugin, Args: IntoIterator<Item = Str
         }
         #[cfg(target_os = "windows")]
         config::BackendType::Wasapi => {
+            let observed = ObservedCounters::new();
             match backend::CpalMidir::new::<P>(config.clone(), cpal::HostId::Wasapi) {
-                Ok(backend) => run_wrapper::<P, _>(backend, config),
+                Ok(mut backend) => {
+                    backend.set_observed(Arc::clone(&observed));
+                    let factory = Arc::new(CpalFactory::new(
+                        cpal::HostId::Wasapi,
+                        config.clone(),
+                        Arc::clone(&observed),
+                    ));
+                    run_wrapper::<P, _>(backend, config, Arc::clone(&observed), factory)
+                }
                 Err(err) => {
                     crate::nice_error!("Could not initialize the WASAPI backend: {:#}", err);
                     false
@@ -203,8 +304,17 @@ pub fn nice_export_standalone_with_args<P: Plugin, Args: IntoIterator<Item = Str
         }
         #[cfg(all(target_os = "windows", feature = "standalone-asio"))]
         config::BackendType::Asio => {
+            let observed = ObservedCounters::new();
             match backend::CpalMidir::new::<P>(config.clone(), cpal::HostId::Asio) {
-                Ok(backend) => run_wrapper::<P, _>(backend, config),
+                Ok(mut backend) => {
+                    backend.set_observed(Arc::clone(&observed));
+                    let factory = Arc::new(CpalFactory::new(
+                        cpal::HostId::Asio,
+                        config.clone(),
+                        Arc::clone(&observed),
+                    ));
+                    run_wrapper::<P, _>(backend, config, Arc::clone(&observed), factory)
+                }
                 Err(err) => {
                     crate::nice_error!("Could not initialize the ASIO backend: {:#}", err);
                     false
@@ -212,19 +322,55 @@ pub fn nice_export_standalone_with_args<P: Plugin, Args: IntoIterator<Item = Str
             }
         }
         config::BackendType::Dummy => {
-            run_wrapper::<P, _>(backend::Dummy::new::<P>(config.clone()), config)
+            let factory = Arc::new(DummyFactory::new(config.clone()));
+            run_wrapper::<P, _>(
+                backend::Dummy::new::<P>(config.clone()),
+                config,
+                ObservedCounters::new(),
+                factory,
+            )
         }
     }
 }
 
-fn run_wrapper<P: Plugin, B: Backend<P>>(backend: B, config: WrapperConfig) -> bool {
-    let wrapper = match Wrapper::<P, _>::new(backend, config) {
+fn run_wrapper<P: Plugin, B: Backend<P> + IntoAnyBackend<P>>(
+    backend: B,
+    config: WrapperConfig,
+    observed: Arc<ObservedCounters>,
+    factory: Arc<dyn BackendFactory<P>>,
+) -> bool {
+    // Install the editor-facing controller handle BEFORE the editor is created
+    // (Wrapper::new builds the editor), so the boot closure can read it. The
+    // manager thread is spawned after the wrapper exists; requests queue in the
+    // bounded channel until then.
+    let (control, rx) = AudioControl::pair();
+    install_controller(control.clone());
+
+    let wrapper = match Wrapper::<P, _>::new(backend, config.clone()) {
         Ok(wrapper) => wrapper,
         Err(err) => {
             crate::nice_error!("Failed to open editor: {}", err);
             return false;
         }
     };
+    wrapper.set_observed(Arc::clone(&observed));
+
+    // The manager owns enumeration/Apply off the audio and UI threads.
+    {
+        let mgr_wrapper = Arc::clone(&wrapper);
+        let mgr_control = control.clone();
+        let mgr_factory = Arc::clone(&factory);
+        std::thread::spawn(move || {
+            let manager = controller::AudioManager::<P, B>::new(
+                mgr_wrapper,
+                mgr_control,
+                mgr_factory,
+            );
+            manager.run(rx);
+        });
+    }
+    // Kick off the first capability refresh.
+    let _ = control.request(AudioRequest::Refresh(0));
 
     // TODO: Add a repl while the application is running to interact with parameters
     match wrapper.run() {

@@ -19,9 +19,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 
-use super::backend::Backend;
+use super::backend::{AnyBackend, Backend, IntoAnyBackend};
 use super::config::WrapperConfig;
 use super::context::{WrapperActivateContext, WrapperProcessContext};
+use super::controller::ObservedCounters;
 use crate::event_loop::{EventLoop, MainThreadExecutor, OsEventLoop};
 use crate::util::permit_alloc;
 #[cfg(feature = "editor")]
@@ -34,7 +35,9 @@ use crate::wrapper::util::process_wrapper;
 const EVENT_QUEUE_CAPACITY: usize = 2048;
 
 pub struct Wrapper<P: Plugin, B: Backend<P>> {
-    backend: AtomicRefCell<B>,
+    /// Type-erased so the audio controller can replace the backend during an
+    /// Apply without knowing its concrete type.
+    backend: AtomicRefCell<AnyBackend>,
 
     /// The wrapped plugin instance.
     plugin: Mutex<P>,
@@ -76,7 +79,19 @@ pub struct Wrapper<P: Plugin, B: Backend<P>> {
 
     /// The bus and buffer configurations are static for the standalone target.
     audio_io_layout: AudioIOLayout,
-    buffer_config: BufferConfig,
+    /// Mutable only through the audio controller's Apply path (off-audio, after
+    /// proven callback quiescence).
+    buffer_config: Mutex<BufferConfig>,
+    /// Set by the controller to end the current stream generation; the audio
+    /// callback only checks this flag (no waits/locks in the callback).
+    audio_stop: Arc<AtomicBool>,
+    /// Set when the audio thread should terminate for good.
+    audio_terminate: Arc<AtomicBool>,
+    /// The running audio thread handle, joined outside the callback.
+    audio_thread: Mutex<Option<thread::JoinHandle<()>>>,
+    /// Bounded numeric observation path shared with backend callbacks. The
+    /// controller shares one Arc with every backend generation it builds.
+    observed: Mutex<Arc<ObservedCounters>>,
 
     /// Parameter changes that have been output by the GUI that have not yet been set in the plugin.
     /// This queue will be flushed at the end of every processing cycle, just like in the plugin
@@ -149,9 +164,10 @@ impl<P: Plugin, B: Backend<P>> MainThreadExecutor<Task<P>> for Wrapper<P, B> {
     }
 }
 
-impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
+impl<P: Plugin, B: Backend<P> + IntoAnyBackend<P>> Wrapper<P, B> {
     /// Instantiate a new instance of the standalone wrapper. Returns an error if the plugin does
     /// not accept the IO configuration from the wrapper config.
+    #[allow(clippy::type_complexity)]
     pub fn new(backend: B, config: WrapperConfig) -> Result<Arc<Self>, WrapperError> {
         // The backend has already queried this, so this will never cause the program to exit
         // TODO: Do the validation and parsing in the argument parser so this value can be stored on
@@ -194,7 +210,7 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
         }
 
         let wrapper = Arc::new(Wrapper {
-            backend: AtomicRefCell::new(backend),
+            backend: AtomicRefCell::new(backend.into_any()),
 
             plugin: Mutex::new(plugin),
             task_executor,
@@ -219,13 +235,21 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
                 .collect(),
 
             audio_io_layout,
-            buffer_config: BufferConfig {
+            buffer_config: Mutex::new(BufferConfig {
                 sample_rate: config.sample_rate,
                 min_buffer_size: None,
-                max_buffer_size: config.period_size,
+                max_buffer_size: if config.period_size == 0 {
+                    2048
+                } else {
+                    config.period_size
+                },
                 // TODO: Detect JACK freewheeling and report it here
                 process_mode: ProcessMode::Realtime,
-            },
+            }),
+            audio_stop: Arc::new(AtomicBool::new(false)),
+            audio_terminate: Arc::new(AtomicBool::new(false)),
+            audio_thread: Mutex::new(None),
+            observed: Mutex::new(ObservedCounters::new()),
             config,
 
             unprocessed_param_changes: ArrayQueue::new(EVENT_QUEUE_CAPACITY),
@@ -280,15 +304,17 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
         }
 
         // Before initializing the plugin, make sure all smoothers are set the the default values
+        let smoother_rate = wrapper.buffer_config.lock().sample_rate;
         for param in wrapper.param_id_to_ptr.values() {
-            unsafe { param._internal_update_smoother(wrapper.buffer_config.sample_rate, true) };
+            unsafe { param._internal_update_smoother(smoother_rate, true) };
         }
 
         {
             let mut plugin = wrapper.plugin.lock();
+            let buffer_config = wrapper.buffer_config.lock().clone();
             if !plugin.activate(
                 &wrapper.audio_io_layout,
-                &wrapper.buffer_config,
+                &buffer_config,
                 &mut wrapper.make_activate_context(),
             ) {
                 return Err(WrapperError::ActivationFailed);
@@ -313,16 +339,10 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
         }
 
         // We'll spawn a separate thread to handle IO and to process audio. This audio thread should
-        // terminate together with this function.
-        let terminate_audio_thread = Arc::new(AtomicBool::new(false));
+        // terminate together with this function. The handle/flags live on the
+        // wrapper so the audio controller can quiesce and restart it.
         let close_gui_requested = Arc::clone(&self.close_requested);
-        let audio_thread = {
-            let this = self.clone();
-            let terminate_audio_thread = terminate_audio_thread.clone();
-            thread::spawn(move || {
-                this.run_audio_thread(terminate_audio_thread, close_gui_requested)
-            })
-        };
+        self.clone().spawn_audio_thread(close_gui_requested);
 
         #[allow(unused_mut)]
         let mut gui_spawned = false;
@@ -366,9 +386,12 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
             }
         }
 
-        terminate_audio_thread.store(true, Ordering::SeqCst);
+        self.audio_terminate.store(true, Ordering::SeqCst);
+        self.audio_stop.store(true, Ordering::SeqCst);
 
-        let _ = audio_thread.join();
+        if let Some(handle) = self.audio_thread.lock().take() {
+            let _ = handle.join();
+        }
 
         // Some plugins may use this to clean up resources. Should not be needed for the standalone
         // application, but it seems like a good idea to stay consistent.
@@ -377,6 +400,10 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
         res
     }
 
+
+}
+impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
+    // (no IntoAnyBackend bound: these are used by contexts and the manager)
     /// Get a parameter's ID based on a `ParamPtr`. Used in the `GuiContext` implementation for the
     /// gesture checks.
     #[allow(unused)]
@@ -440,6 +467,84 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
             }
         }
     }
+    // ------------------------------------------------------------ audio controller seam
+
+    /// The shared bounded observation counters (backend callbacks record here).
+    pub fn observed(&self) -> Arc<ObservedCounters> {
+        Arc::clone(&self.observed.lock())
+    }
+
+    /// Share one observation Arc with the backend generations built afterwards.
+    pub fn set_observed(&self, observed: Arc<ObservedCounters>) {
+        *self.observed.lock() = observed;
+    }
+
+    /// Signal the current stream generation to end (callback returns false on
+    /// its next invocation). No waits here.
+    pub fn stop_audio(&self) {
+        self.audio_stop.store(true, Ordering::SeqCst);
+    }
+
+    /// Join the current audio thread. Call only after [`stop_audio`][Self::stop_audio]
+    /// and off the audio thread.
+    pub fn join_audio(&self) {
+        if let Some(handle) = self.audio_thread.lock().take() {
+            let _ = handle.join();
+        }
+    }
+
+    /// Spawn a fresh audio thread running the current backend. Call after
+    /// replacing the backend and updating the buffer config.
+    pub fn restart_audio(self: Arc<Self>) {
+        self.audio_stop.store(false, Ordering::SeqCst);
+        self.audio_terminate.store(false, Ordering::SeqCst);
+        self.spawn_audio_thread(Arc::new(AtomicBool::new(false)));
+    }
+
+    fn spawn_audio_thread(self: Arc<Self>, close_gui_requested: Arc<AtomicBool>) {
+        let this = Arc::clone(&self);
+        let handle = thread::spawn(move || {
+            this.run_audio_thread(close_gui_requested);
+        });
+        *self.audio_thread.lock() = Some(handle);
+    }
+
+    /// Replace the buffer config (off-audio, after quiescence).
+    pub fn update_buffer_config(&self, config: BufferConfig) {
+        *self.buffer_config.lock() = config;
+    }
+
+    pub fn current_buffer_config(&self) -> BufferConfig {
+        self.buffer_config.lock().clone()
+    }
+
+    /// Reinitialize the existing engine through its normal lifecycle with the
+    /// current buffer config, off the audio thread. Returns false when the
+    /// plugin rejects activation.
+    pub fn reactivate_plugin(&self) -> bool {
+        let buffer_config = self.buffer_config.lock().clone();
+        let mut plugin = self.plugin.lock();
+        let mut activate_context = self.make_activate_context();
+        let ok = plugin.activate(
+            &self.audio_io_layout,
+            &buffer_config,
+            &mut activate_context,
+        );
+        if ok {
+            process_wrapper(|| plugin.reset());
+            // Smoothers need the new sample rate.
+            let rate = buffer_config.sample_rate;
+            for param in self.param_id_to_ptr.values() {
+                unsafe { param._internal_update_smoother(rate, true) };
+            }
+        }
+        ok
+    }
+
+    /// Replace the backend (device open happens in the factory before this).
+    pub fn replace_backend(&self, backend: AnyBackend) {
+        *self.backend.borrow_mut() = backend;
+    }
 
     /// Posts the task to the background task queue using [`EventLoop::schedule_background()`] so it
     /// can be run in the background without blocking either the GUI or the audio thread.
@@ -478,26 +583,34 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
     /// `should_terminate` is `true`.
     fn run_audio_thread(
         self: Arc<Self>,
-        should_terminate: Arc<AtomicBool>,
         close_gui_requested: Arc<AtomicBool>,
     ) {
-        self.clone().backend.borrow_mut().run(
-            move |buffer, aux, transport, input_events, output_events| {
+        let should_terminate = Arc::clone(&self.audio_terminate);
+        let audio_stop = Arc::clone(&self.audio_stop);
+        let this = Arc::clone(&self);
+        let process = move |buffer: &mut nice_plug_core::buffer::Buffer,
+                            aux: &mut nice_plug_core::audio_setup::AuxiliaryBuffers,
+                            transport: nice_plug_core::context::process::Transport,
+                            input_events: &[PluginNoteEvent<P>],
+                            output_events: &mut Vec<PluginNoteEvent<P>>|
+              -> bool {
                 // TODO: This process wrapper should actually be in the backends (since the backends
                 //       should also not allocate in their audio callbacks), but that's a bit more
                 //       error prone
                 process_wrapper(|| {
-                    if should_terminate.load(Ordering::SeqCst) {
+                    if should_terminate.load(Ordering::SeqCst)
+                        || audio_stop.load(Ordering::SeqCst)
+                    {
                         return false;
                     }
 
-                    let sample_rate = self.buffer_config.sample_rate;
+                    let sample_rate = this.buffer_config.lock().sample_rate;
                     {
-                        let mut plugin = self.plugin.lock();
+                        let mut plugin = this.plugin.lock();
                         if let ProcessStatus::Error(err) = plugin.process(
                             buffer,
                             aux,
-                            &mut self.make_process_context(transport, input_events, output_events),
+                            &mut this.make_process_context(transport, input_events, output_events),
                         ) {
                             crate::nice_error!("The plugin returned an error while processing:");
                             crate::nice_error!("{}", err);
@@ -514,14 +627,14 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
                     // We'll always write these events to the first sample, so even when we add note
                     // output we shouldn't have to think about interleaving events here
                     while let Some((param_ptr, normalized_value)) =
-                        self.unprocessed_param_changes.pop()
+                        this.unprocessed_param_changes.pop()
                     {
                         if unsafe { param_ptr._internal_set_normalized_value(normalized_value) } {
                             unsafe { param_ptr._internal_update_smoother(sample_rate, false) };
 
                             #[cfg(feature = "editor")]
                             {
-                                let task_posted = self.schedule_gui(Task::ParameterValueChanged(
+                                let task_posted = this.schedule_gui(Task::ParameterValueChanged(
                                     param_ptr,
                                     normalized_value,
                                 ));
@@ -539,13 +652,13 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
                     // the host also wants to load plugin state.
                     // FIXME: Zero capacity channels allocate on receiving, find a better
                     //        alternative that doesn't do that
-                    let updated_state = permit_alloc(|| self.updated_state_receiver.try_recv());
+                    let updated_state = permit_alloc(|| this.updated_state_receiver.try_recv());
                     if let Ok(mut state) = updated_state {
-                        self.set_state_inner(&mut state);
+                        this.set_state_inner(&mut state);
 
                         // We'll pass the state object back to the GUI thread so deallocation can
                         // happen there without potentially blocking the audio thread
-                        if let Err(err) = self.updated_state_sender.send(state) {
+                        if let Err(err) = this.updated_state_sender.send(state) {
                             crate::nice_debug_assert_failure!(
                                 "Failed to send state object back to GUI thread: {}",
                                 err
@@ -555,8 +668,9 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
 
                     true
                 })
-            },
-        );
+            };
+        let mut backend = self.backend.borrow_mut();
+        <AnyBackend as Backend<P>>::run(&mut backend, process);
     }
 
     #[cfg(feature = "editor")]
@@ -605,12 +719,13 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
         //        supports runtime preset loading. `state::deserialize_object()` normally never
         //        allocates, but if the plugin has persistent non-parameter data then its
         //        `deserialize_fields()` implementation may still allocate.
+        let buffer_config = self.buffer_config.lock().clone();
         let mut success = permit_alloc(|| unsafe {
             state::deserialize_object::<P>(
                 state,
                 self.params.clone(),
                 |param_id| self.param_id_to_ptr.get(param_id).copied(),
-                Some(&self.buffer_config),
+                Some(&buffer_config),
             )
         });
         if !success {
@@ -625,12 +740,13 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
             // NOTE: This needs to be dropped after the `plugin` lock to avoid deadlocks
             let mut activate_context = self.make_activate_context();
             let mut plugin = self.plugin.lock();
+            let buffer_config = self.buffer_config.lock().clone();
 
             // See above
             success = permit_alloc(|| {
                 plugin.activate(
                     &self.audio_io_layout,
-                    &self.buffer_config,
+                    &buffer_config,
                     &mut activate_context,
                 )
             });

@@ -17,6 +17,10 @@ use nice_plug_iced::{
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
+#[cfg(feature = "standalone")]
+mod audio_settings;
+#[cfg(all(test, feature = "standalone"))]
+mod audio_settings_tests;
 use filter::FilterMode;
 use modulation::LfoShape;
 
@@ -185,6 +189,10 @@ pub struct Tide {
     worker: Option<AnalysisWorker>,
     /// Snapshot queue shared with the editor UI (UI consumes, never waits).
     snapshots: Arc<editor::visual::analysis::SnapshotQueue>,
+    /// Engine sample-rate epoch shared with the analysis worker and the editor
+    /// (observed values). Bumped by `activate` when a device restart changes
+    /// the rate; the worker resets its analyzer on change.
+    pub(crate) rate_epoch: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl Drop for Tide {
@@ -211,13 +219,24 @@ impl AnalysisWorker {
         queue: Arc<editor::visual::analysis::SnapshotQueue>,
         sample_rate: u32,
         notifier: PollSubNotifier,
+        rate_epoch: Arc<std::sync::atomic::AtomicU32>,
     ) -> Self {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop_clone = stop.clone();
         let handle = std::thread::spawn(move || {
             let mut analyzer = editor::visual::analysis::Analyzer::new(sample_rate, 1);
+            let mut last_rate = sample_rate;
+            let mut generation = 1u64;
             let mut consumer = consumer;
             while !stop_clone.load(std::sync::atomic::Ordering::Relaxed) {
+                // Device restart: reset the analyzer window/rate and bump the
+                // generation so stale snapshots are discarded.
+                let epoch = rate_epoch.load(std::sync::atomic::Ordering::Acquire);
+                if epoch != last_rate && epoch > 0 {
+                    generation += 1;
+                    analyzer.set_sample_rate(epoch, generation);
+                    last_rate = epoch;
+                }
                 let chunks = consumer.drain(editor::visual::observer::PCM_CAPACITY);
                 let mut progressed = false;
                 for chunk in &chunks {
@@ -276,8 +295,14 @@ impl Default for Tide {
         let snapshots = editor::visual::analysis::SnapshotQueue::new();
         let (pcm_tap, pcm_consumer) = editor::visual::observer::new_pcm_lane(48000);
         let notifier = PollSubNotifier::new();
-        let worker =
-            AnalysisWorker::spawn(pcm_consumer, snapshots.clone(), 48000, notifier.clone());
+        let rate_epoch = Arc::new(std::sync::atomic::AtomicU32::new(48000));
+        let worker = AnalysisWorker::spawn(
+            pcm_consumer,
+            snapshots.clone(),
+            48000,
+            notifier.clone(),
+            Arc::clone(&rate_epoch),
+        );
         Self {
             controls: Arc::default(),
             editor: IcedEditorState::from_size(
@@ -299,6 +324,7 @@ impl Default for Tide {
             pcm_tap: Some(pcm_tap),
             worker: Some(worker),
             snapshots,
+            rate_epoch: Arc::new(std::sync::atomic::AtomicU32::new(48000)),
         }
     }
 }
@@ -411,6 +437,7 @@ impl Plugin for Tide {
         let producer_slot = self.note_producer_slot.clone();
         let cancel = self.note_cancel.clone();
         let snapshots = self.snapshots.clone();
+        let rate_epoch = self.rate_epoch.clone();
         let resize_hint = ResizeHint::resizable()
             .with_min_logical_size(LogicalSize::new(960.0, 600.0));
         create_iced_editor(
@@ -423,6 +450,7 @@ impl Plugin for Tide {
                 let producer_slot = producer_slot.clone();
                 let cancel = cancel.clone();
                 let snapshots = snapshots.clone();
+                let rate_epoch = rate_epoch.clone();
                 Ok(application(
                     s,
                     c,
@@ -440,6 +468,18 @@ impl Plugin for Tide {
                             active_keys.clone(),
                         );
                         panel.snapshots = snapshots.clone();
+                        panel.observed_rate = rate_epoch.clone();
+                        // Standalone audio settings: the editor receives only
+                        // the controller handle + status (never live devices).
+                        #[cfg(feature = "standalone")]
+                        {
+                            if let Some(control) =
+                                nice_plug::wrapper::standalone::controller::controller()
+                            {
+                                panel.audio =
+                                    Some(audio_settings::AudioSettingsUi::new(control));
+                            }
+                        }
                         // Appearance preferences live outside the host sound
                         // state; load them at boot, never from audio state.
                         panel.load_appearance();
@@ -465,7 +505,20 @@ impl Plugin for Tide {
         c: &BufferConfig,
         _: &mut impl ActivateContext<Self>,
     ) -> bool {
-        self.rate = c.sample_rate;
+        let rate = c.sample_rate;
+        let changed = (rate as u32) != self.rate_epoch.load(std::sync::atomic::Ordering::Relaxed);
+        self.rate = rate;
+        if changed {
+            // Device restart: invalidate UI-owned note generations so stale
+            // queued notes are discarded, and reset the output observer so the
+            // analyzer resumes with the new rate/window.
+            self.rate_epoch
+                .store(rate as u32, std::sync::atomic::Ordering::Release);
+            self.note_cancel.invalidate();
+            if let Some(tap) = self.pcm_tap.as_mut() {
+                tap.restart(rate as u32);
+            }
+        }
         true
     }
     fn reset(&mut self) {

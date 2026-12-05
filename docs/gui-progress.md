@@ -316,3 +316,84 @@ Added: `lightningcss =1.0.0-alpha.72` (default-features=false), `rfd =0.17.2`
 ### Next prompt
 
 04 — (only when the user advances).
+
+## Prompt 04 — Working standalone audio settings
+
+**Status: DONE** (acceptance gate met; committed).
+
+### What was added
+
+- Vendor controller seam (`vendor/nice-plug/src/wrapper/standalone/controller.rs`, standalone+editor
+  gated so CLAP never sees device APIs):
+  - `BackendId`/`BackendInfo`/`DeviceInfo`/`BufferOption`/`AudioCapabilities`/`AudioDraft`/
+    `BufferRequest`/`ActiveConfig`/`ObservedFrames`/`ObservedCounters` (atomic record + min/max CAS,
+    reset per stream generation)/`AudioPhase`/`StreamState`/`AudioStatus`/`AudioRequest`/`AudioControl`
+    (bounded request channel + immutable status snapshot) + `OnceLock` controller registry.
+  - `BackendFactory` seam with `CpalFactory` (real host/device/rate/buffer/channel enumeration through
+    the locked CPAL; validate; rebuild), `JackFactory`, `DummyFactory`.
+  - `AudioManager` thread (non-audio owner): Refresh/Apply/RevertDraft/Shutdown; Apply state machine
+    validate -> Applying (overlapping-Apply guard) -> stop+join audio -> update buffer config ->
+    reactivate existing engine off-audio -> rebuild+replace backend -> restart stream -> publish;
+    rollback to the last working config on failure; No-Audio/Failed states with truthful errors.
+- Vendor wrapper primitives (`wrapper.rs`): type-erased `AnyBackend` + `IntoAnyBackend`; mutable
+  `buffer_config` (Mutex); `audio_stop`/`audio_terminate`/`audio_thread`/`observed`; `spawn_audio_thread`/
+  `restart_audio`/`stop_audio`/`join_audio`/`update_buffer_config`/`reactivate_plugin` (activate+reset+
+  smoothers)/`replace_backend`/`observed`/`set_observed`. CPAL backend records actual callback frame
+  counts (`ObservedCounters`) and supports Automatic buffer (`period_size == 0` => `BufferSize::Default`)
+  plus a preferred channel count.
+- Root `src/audio_settings.rs` (standalone-only): `AudioSettingsUi` (UI-owned draft + op ids + status
+  poll; draft becomes active only on manager success; superseded responses ignored by op-id).
+- `src/editor.rs`/`shell.rs`/`model.rs`: Settings AUDIO panel with real backend/device/channel/rate/
+  buffer pills, Apply/Revert/Refresh, phase/stream/active/requested/observed-frame-range/buffer-duration
+  (not round-trip latency)/error/note readouts; Apply cancels UI-owned audition notes through the bounded
+  generation path and stops accepting new ones while Applying; CLAP builds show the host-managed message
+  plus safely observed values only (no enumeration, no CPAL stream).
+- `src/lib.rs`: `rate_epoch` shared with the analysis worker and editor; `activate` bumps the epoch,
+  invalidates UI note generations and restarts the output observer on a rate change; the worker resets
+  its analyzer window/rate on epoch change; boot wires `panel.audio` + observed rate.
+- `Cargo.toml`: `standalone-asio = ["standalone", "nice-plug/standalone-asio"]` (Windows standalone only).
+- `src/audio_settings_tests.rs`: 9 fake-adapter lifecycle tests (refresh lists real capabilities; dummy
+  apply reaches Active/Running; failing open reports No-Audio not Playing; rollback restores the last
+  working config and reports it; overlapping-Apply guard + rapid applies stay consistent; shutdown during
+  open joins cleanly; UI draft reverts from active; observed counters + buffer duration honest; CLAP
+  boundary).
+- `gui-review/native-audio-settings.py`: native standalone captures under a private Xvfb (restores
+  `XDG_RUNTIME_DIR` for the PipeWire/ALSA daemons) with stderr logs proving the initialized backend.
+
+### Working / inert
+
+- Working: standalone backend/device/channel/rate/buffer selection + Apply/Revert/Refresh with honest
+  negotiation and recovery; observed callback-frame range + buffer duration; keyboard/Play survive
+  accepted device changes and no-device errors; CLAP host-managed audio message.
+- Inert: every musical knob/field/toggle/wheel, MASTER, MOD rows, ARP settings, presets, browser
+  (unchanged); synth/effect plan deferred; no DSP changes.
+
+### Commands / results
+
+- `cargo test --lib --locked` (CLAP) → 49/49 PASS; `cargo test --lib --locked --features standalone` →
+  58/58 PASS (49 + 9 fake-adapter lifecycle tests).
+- Separate `--locked` invocations: win lib EXIT 0; win standalone bin EXIT 0; linux lib EXIT 0; linux
+  standalone bin EXIT 0. CLAP lib dependency tree contains no `cpal`; the standalone tree does.
+- CLAP validators: linux `clap-validator validate libtide.so` → 44 run / 36 passed / 0 failed / 8
+  skipped; Wine `clap-validator.exe validate tide.dll` → 44 run / 35 passed / 0 failed / 9 skipped.
+- Native (private Xvfb, `XDG_RUNTIME_DIR=/run/user/1000`): `--backend pipe-wire` and `--backend alsa`
+  initialize and run (observed 512-frame callbacks); `--backend dummy` runs. Captures in
+  `gui-review/shots/native-audio/{pipe-wire,alsa}-settings.png` show the real AUDIO panel.
+- ASIO: **BLOCKED/NOT RUN** — `cargo build --features standalone-asio` fails in `asio-sys 0.4.0`
+  (generated bindings `offset_of!(AsioDrivers, connID) - 12` out of bounds; MinGW `asio-link/helpers.hpp`
+  warnings). libclang is present but no ASIO SDK headers are installed. WASAPI and the rest continue.
+
+### Honest runtime limitations
+
+- The fake-adapter tests establish control behavior, not hardware support; physical Windows WASAPI/ASIO
+  runtime checks are NOT RUN (no native Windows machine here). Wine validates compatibility only.
+- ALSA on this host routes through the ALSA-PipeWire bridge (`pcm_dmix` slave error is logged by the
+  bridge but the backend still runs); native PipeWire and ALSA are listed distinctly.
+- Buffer duration is `1000 * frames / actual_sample_rate`, explicitly not round-trip latency; a
+  successful 128-frame request does not prove actual callbacks are 128 (observed range is shown).
+- Inherited pre-existing audio failures (playback partial/sum, smoother/filter) remain deferred and
+  recorded in `docs/gui-known-audio-defects.md`.
+
+### Next prompt
+
+05 — polish, verification and GUI preview builds (only when the user advances).

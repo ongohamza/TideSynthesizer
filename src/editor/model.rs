@@ -358,12 +358,22 @@ pub enum ThemeIo {
 
 /// Standalone audio-device settings. Structured only in prompt 01; the
 /// controller arrives in prompt 04.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(dead_code)]
 pub enum AudioSettingsAction {
     Refresh,
     Apply,
     Revert,
+    /// Select a backend by id (see `BackendId::id`).
+    Backend(String),
+    /// Select an output device by name; empty clears to default.
+    Device(String),
+    /// Select the output channel count.
+    Channels(u16),
+    /// Select the sample rate.
+    Rate(u32),
+    /// Select a buffer request; 0 = Automatic.
+    Buffer(u32),
 }
 
 /// Onscreen keyboard note actions, forwarded to the established note transport.

@@ -104,6 +104,14 @@ pub struct Panel {
     /// for captures/assertions without a live host. Never a live fallback.
     #[cfg(feature = "standalone")]
     fixture: Option<visual::analysis::VisualSnapshot>,
+    /// Standalone audio settings UI state (vendor controller seam). None in
+    /// CLAP builds, where audio is host-managed.
+    #[cfg(feature = "standalone")]
+    pub audio: Option<crate::audio_settings::AudioSettingsUi>,
+    /// Observed engine sample rate (shared with the plugin's activate hook) so
+    /// the CLAP path can show safely observed values without enumerating
+    /// devices.
+    pub observed_rate: Arc<std::sync::atomic::AtomicU32>,
     pub ui: UiState,
 }
 
@@ -135,6 +143,9 @@ impl Panel {
             shader_ok: true,
             #[cfg(feature = "standalone")]
             fixture: None,
+            #[cfg(feature = "standalone")]
+            audio: None,
+            observed_rate: Arc::new(std::sync::atomic::AtomicU32::new(48000)),
             ui: UiState::default(),
         }
     }
@@ -422,11 +433,68 @@ impl Panel {
             }
             Message::Appearance(action) => return self.appearance(action),
             Message::ThemeIo(io) => return self.theme_io(io),
-            // Audio device settings are structured only until prompt 04.
-            Message::AudioSettings(_) => {}
+            // Standalone audio settings: draft lives in the UI; the manager
+            // thread owns enumeration/Apply. On Apply, cancel UI-owned audition
+            // notes through the bounded generation path and stop accepting new
+            // ones while Applying.
+            Message::AudioSettings(action) => {
+                #[cfg(feature = "standalone")]
+                {
+                    // Cancel UI-owned audition notes through the bounded
+                    // generation path before the manager starts Applying.
+                    if matches!(action, AudioSettingsAction::Apply) {
+                        self.release_pointer_key();
+                        self.note_cancel.invalidate();
+                    }
+                    if let Some(audio) = self.audio.as_mut() {
+                        match action {
+                            AudioSettingsAction::Refresh => audio.refresh(),
+                            AudioSettingsAction::Apply => audio.apply(),
+                            AudioSettingsAction::Revert => audio.revert(),
+                            AudioSettingsAction::Backend(id) => {
+                                audio.set_backend(
+                                    nice_plug::wrapper::standalone::controller::BackendId::from_id(
+                                        &id,
+                                    ),
+                                );
+                            }
+                            AudioSettingsAction::Device(name) => {
+                                audio.set_device(if name.is_empty() {
+                                    None
+                                } else {
+                                    Some(name)
+                                });
+                            }
+                            AudioSettingsAction::Channels(ch) => audio.set_channels(ch),
+                            AudioSettingsAction::Rate(rate) => audio.set_rate(rate),
+                            AudioSettingsAction::Buffer(frames) => {
+                                audio.set_buffer(if frames == 0 {
+                                    nice_plug::wrapper::standalone::controller::BufferRequest::Automatic
+                                } else {
+                                    nice_plug::wrapper::standalone::controller::BufferRequest::Fixed(
+                                        frames,
+                                    )
+                                });
+                            }
+                        }
+                    }
+                }
+                #[cfg(not(feature = "standalone"))]
+                let _ = action;
+            }
             // Onscreen keyboard: forward through the bounded rtrb lane. Each
             // press binds a UI-owned token; a release only cancels that token.
             Message::Keyboard(KeyboardAction::On { key }) => {
+                // While an Apply is in flight the UI stops accepting audition
+                // notes (the manager cancels UI-owned notes via the generation).
+                #[cfg(feature = "standalone")]
+                if self
+                    .audio
+                    .as_ref()
+                    .is_some_and(|a| a.applying())
+                {
+                    return Task::none();
+                }
                 let token = self.next_note_token();
                 self.ui.pointer_held_key = Some(key);
                 self.ui.pointer_held_token = Some(token);
@@ -453,6 +521,10 @@ impl Panel {
             // Musical controls are inert: a poke changes nothing.
             Message::Poke(_) => {}
             Message::Poll => {
+                #[cfg(feature = "standalone")]
+                if let Some(audio) = self.audio.as_mut() {
+                    audio.poll();
+                }
                 // Deterministic development fixture: republish the stored
                 // fixture snapshot so the Play visualizer keeps a stable source
                 // across poll-driven redraws (the UI consumes-and-drops). Never
@@ -652,8 +724,12 @@ impl Panel {
         let p = &self.ui.palette;
         let layout = self.ui.scene.layout();
         let settings_open = self.ui.settings_open || self.ui.page == Page::Settings;
+        #[cfg(feature = "standalone")]
+        let audio_ref = self.audio.as_ref();
+        #[cfg(not(feature = "standalone"))]
+        let audio_ref: shell::AudioUiRef<'_> = None;
         let page_el: Element<'_, Message> = if settings_open {
-            shell::settings(p, &self.ui, &self.controls)
+            shell::settings(p, &self.ui, &self.controls, audio_ref, self.observed_rate.load(std::sync::atomic::Ordering::Relaxed))
         } else {
             match self.ui.page {
                 Page::Play => pages::play(p, &self.ui, &self.controls, &self.snapshots, self.shader_ok),
@@ -661,7 +737,13 @@ impl Panel {
                 Page::Fx => pages::fx(p),
                 Page::Mod => pages::mod_page(p),
                 Page::Arp => pages::arp(p),
-                Page::Settings => shell::settings(p, &self.ui, &self.controls),
+                Page::Settings => shell::settings(
+                    p,
+                    &self.ui,
+                    &self.controls,
+                    audio_ref,
+                    self.observed_rate.load(std::sync::atomic::Ordering::Relaxed),
+                ),
             }
         };
         let body: Element<'_, Message> = match layout.browser {
@@ -769,6 +851,11 @@ impl Panel {
                 "settings" => Page::Settings,
                 _ => Page::Play,
             };
+            // The Settings view is gated on `settings_open` OR the page; set
+            // both so a capture of the settings page shows the workspace.
+            if self.ui.page == Page::Settings {
+                self.ui.settings_open = true;
+            }
         }
         if let Ok(style) = std::env::var("TIDE_CAPTURE_STYLE")
             && let Some(found) =
