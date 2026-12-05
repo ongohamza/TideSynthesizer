@@ -38,6 +38,13 @@ pub fn body<'a>(s: impl Into<String>, size: u32, c: u32) -> iced::widget::Text<'
     text(s.into()).size(size).color(color(c))
 }
 
+/// A wrapped, width-bounded note line. Long explanatory text MUST use this (or
+/// another width-bounded form) so it can never paint over the rows beneath it
+/// when the window is narrower than the text.
+pub fn note<'a>(s: impl Into<String>, size: u32, c: u32) -> iced::widget::Text<'a> {
+    mono(s, size, c).width(Fill).line_height(1.35)
+}
+
 /// A static presentation fraction for a knob, derived from its catalog readout.
 fn knob_fraction(id: ControlId) -> f32 {
     let readout = id.readout();

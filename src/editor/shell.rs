@@ -6,7 +6,8 @@ use super::catalog::ControlId;
 use super::design::*;
 use super::model::{AppearanceAction, NavigationAction, Page, SceneId, UiState, VisualizerStyle};
 use super::widgets::{
-    self, body, field, inactive_notice, knob_observed, meter_idle, mono, panel, pill, tab, toggle,
+    self, body, field, inactive_notice, knob_observed, meter_idle, mono, note, panel, pill, tab,
+    toggle,
 };
 use super::Message;
 use crate::Controls;
@@ -127,6 +128,7 @@ pub fn browser() -> Element<'static, Message> {
     .spacing(6);
     row![
         mono("PRESET BROWSER", 12, MUTED),
+        Space::new().width(10),
         container(mono("Search sounds…", 12, DISABLED))
             .padding([4, 10])
             .style(|_| widgets::box_style(DISPLAY, LINE, 4.0)),
@@ -199,7 +201,7 @@ pub fn settings(ui: &UiState, _controls: &Controls) -> Element<'static, Message>
                 ui.reduced_motion,
                 Message::Appearance(AppearanceAction::ReducedMotion(!ui.reduced_motion)),
             ),
-            mono("CSS theme editing arrives in prompt 02.", 11, DISABLED),
+            note("CSS theme editing arrives in prompt 02.", 11, DISABLED),
         ]
         .spacing(6)
         .into(),
@@ -207,7 +209,7 @@ pub fn settings(ui: &UiState, _controls: &Controls) -> Element<'static, Message>
     let audio = panel(
         "AUDIO",
         column![
-            mono(
+            note(
                 "Backend / device / rate / buffer are host-managed in CLAP and configurable in standalone from prompt 04.",
                 11,
                 MUTED
@@ -217,14 +219,14 @@ pub fn settings(ui: &UiState, _controls: &Controls) -> Element<'static, Message>
                 field(ControlId::LfoRate, "—"),
             ]
             .spacing(8),
-            mono("Apply / Revert arrive with the standalone device controller.", 11, DISABLED),
+            note("Apply / Revert arrive with the standalone device controller.", 11, DISABLED),
         ]
         .spacing(6)
         .into(),
     );
     let engine = panel(
         "ENGINE (FUTURE)",
-        column![mono("Fast / Protected mode — explicitly unavailable.", 11, DISABLED)]
+        column![note("Fast / Protected mode — explicitly unavailable.", 11, DISABLED)]
             .spacing(4)
             .into(),
     );

@@ -199,31 +199,41 @@ pub fn render_preview() {
         ("arp", Page::Arp),
         ("settings", Page::Settings),
     ];
+    // Render every page at the preferred size AND the small minimum bounds so
+    // text-overflow / clipping regressions are caught at both sizes.
+    let sizes = [(WIDTH, HEIGHT), (960, 600)];
     for (name, page) in pages {
-        let controls: Arc<Controls> = Arc::default();
-        let (note_tx, _note_rx) = mpsc::channel();
-        let active_keys = Arc::new(Mutex::new(HashSet::new()));
-        let mut panel = Panel::new(controls, Box::new(NullBoundary), note_tx, active_keys);
-        panel.ui.page = page;
-        let mut ui = UserInterface::build(
-            panel.view(),
-            iced::Size::new(WIDTH as f32, HEIGHT as f32),
-            Cache::new(),
-            &mut renderer,
-        );
-        ui.draw(
-            &mut renderer,
-            &iced::Theme::Dark,
-            &Style::default(),
-            iced::mouse::Cursor::Unavailable,
-        );
-        let rgba = Headless::screenshot(
-            &mut renderer,
-            iced::Size::new(WIDTH, HEIGHT),
-            1.0,
-            widgets::color(BASE),
-        );
-        std::fs::write(format!("{name}.rgba"), rgba).expect("write preview");
+        for (w, h) in sizes {
+            let controls: Arc<Controls> = Arc::default();
+            let (note_tx, _note_rx) = mpsc::channel();
+            let active_keys = Arc::new(Mutex::new(HashSet::new()));
+            let mut panel = Panel::new(controls, Box::new(NullBoundary), note_tx, active_keys);
+            panel.ui.page = page;
+            let mut ui = UserInterface::build(
+                panel.view(),
+                iced::Size::new(w as f32, h as f32),
+                Cache::new(),
+                &mut renderer,
+            );
+            ui.draw(
+                &mut renderer,
+                &iced::Theme::Dark,
+                &Style::default(),
+                iced::mouse::Cursor::Unavailable,
+            );
+            let rgba = Headless::screenshot(
+                &mut renderer,
+                iced::Size::new(w, h),
+                1.0,
+                widgets::color(BASE),
+            );
+            let suffix = if (w, h) == (WIDTH, HEIGHT) {
+                String::new()
+            } else {
+                format!("-{w}x{h}")
+            };
+            std::fs::write(format!("{name}{suffix}.rgba"), rgba).expect("write preview");
+        }
     }
 }
 

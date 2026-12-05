@@ -9,7 +9,7 @@ use super::design::*;
 use super::model::{AppearanceAction, UiState, VisualizerStyle};
 use super::play_fixture::PlayFixture;
 use super::shell;
-use super::widgets::{self, knob, knob_observed, mono, panel, pill, toggle};
+use super::widgets::{self, knob, knob_observed, mono, note, panel, pill, toggle};
 use super::{Message, NavigationAction};
 use crate::Controls;
 use nice_plug_iced::iced::{
@@ -368,10 +368,10 @@ pub fn arp() -> Element<'static, Message> {
                         field_text(ControlId::ArpGate, "50%"),
                     ]
                     .spacing(8),
-                    mono(
+                    note(
                         "Sequencer / ARP implementation is render-only in this version.",
                         11,
-                        DISABLED
+                        DISABLED,
                     ),
                 ]
                 .spacing(6)
