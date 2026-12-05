@@ -11,8 +11,8 @@ mod oscillator;
 pub use editor::render_preview;
 use nice_plug::{editor::dpi::LogicalSize, prelude::*};
 use nice_plug_iced::{
-    IcedEditor, IcedEditorState, IcedNiceSettings, application, create_iced_editor,
-    iced::PollSubNotifier,
+    IcedEditor, IcedEditorState, IcedNiceContext, IcedNiceSettings, PersistentState, application,
+    create_iced_editor, iced::PollSubNotifier,
 };
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, mpsc};
@@ -315,19 +315,26 @@ impl Plugin for Tide {
     fn editor(&mut self, _: AsyncExecutor<Self>) -> Option<Self::Editor> {
         let note_tx = self.note_tx.clone();
         let active_keys = self.active_keys.clone();
+        let resize_hint = ResizeHint::resizable()
+            .with_min_logical_size(LogicalSize::new(960.0, 600.0));
         create_iced_editor(
             self.editor.clone(),
             self.controls.clone(),
             self.notifier.clone(),
-            IcedNiceSettings::new(),
+            IcedNiceSettings::new().with_resize_hint(resize_hint),
             move |s, c| {
                 let note_tx = note_tx.clone();
                 let active_keys = active_keys.clone();
                 Ok(application(
                     s,
                     c,
-                    move |s, c| {
-                        editor::Panel::new(s, c, note_tx.clone(), active_keys.clone())
+                    move |s: PersistentState<Arc<Controls>>, c: IcedNiceContext| {
+                        let controls = s.as_ref().clone();
+                        let boundary = Box::new(editor::HostBoundary::new(
+                            c.nice_context.clone(),
+                            controls.clone(),
+                        ));
+                        editor::Panel::new(controls, boundary, note_tx.clone(), active_keys.clone())
                     },
                     editor::Panel::update,
                     editor::Panel::view,
