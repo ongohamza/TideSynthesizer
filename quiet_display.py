@@ -10,7 +10,7 @@ import tempfile
 
 
 @contextmanager
-def wine_display(environment, cache):
+def wine_display(environment, cache, screen="1280x800x24", xft_dpi=None):
     server = shutil.which("Xvfb") or str(cache / "tide-xvfb/usr/bin/Xvfb")
     if not os.access(server, os.X_OK):
         raise RuntimeError("Tide's private display requires Xvfb (Arch package xorg-server-xvfb).")
@@ -35,7 +35,7 @@ def wine_display(environment, cache):
             reader, writer = os.pipe()
             try:
                 proc = subprocess.Popen([server, "-displayfd", str(writer), "-auth", str(auth),
-                                         "-nolisten", "tcp", "-screen", "0", "1280x800x24", "-noreset"],
+                                         "-nolisten", "tcp", "-screen", "0", screen, "-noreset"],
                                         pass_fds=(writer,), env=private, stderr=errors)
             except BaseException:
                 os.close(reader)
@@ -51,6 +51,15 @@ def wine_display(environment, cache):
                 display = ":" + data.decode("ascii")
                 authorize(display)
                 private["DISPLAY"] = display
+                if xft_dpi is not None:
+                    # baseview's X11 backend derives its density scale factor from
+                    # Xft.dpi in the RESOURCE_MANAGER property (see baseview-0.4.2
+                    # src/platform/x11/sizing.rs). Seed it before any client connects
+                    # so the capture matrix can exercise real widget-density scaling;
+                    # iced_baseview's user zoom factor only enlarges the logical
+                    # viewport, it does not scale widget density.
+                    subprocess.run(["xrdb", "-merge"], input=f"Xft.dpi: {int(xft_dpi)}\n",
+                                   text=True, env=private, check=True)
                 yield private
             finally:
                 proc.terminate()

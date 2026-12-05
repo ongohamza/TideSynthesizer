@@ -479,7 +479,7 @@ fn audio_panel<'a>(
 ) -> Element<'a, Message> {
     #[cfg(not(feature = "standalone"))]
     {
-        let _ = observed_rate;
+        let _ = (observed_rate, audio);
         let body = column![
             note(
                 "Audio device, sample rate and buffer size are controlled by the host.",

@@ -65,6 +65,36 @@ impl Keyboard {
         }
         None
     }
+
+    /// Capture-loss release: drop the held key whenever the canvas is no longer
+    /// holding a pointer. Returns the `Off` action to publish when a note was
+    /// reconciled away. The iced_baseview X11 shell delivers `ButtonReleased`
+    /// only while the canvas state is still armed and the cursor is inside the
+    /// window, so a release that lands outside (or after a state reset) would
+    /// otherwise leave a stuck audition note. The shared `active_keys` set is
+    /// the single source of truth for what is sounding, so reconciling it here
+    /// is safe and idempotent.
+    fn release_if_idle(
+        &self,
+        state: &Option<u8>,
+        cursor: iced::mouse::Cursor,
+    ) -> Option<canvas::Action<Message>> {
+        let holding = matches!(cursor, iced::mouse::Cursor::Available(_));
+        let Some(key) = *state else {
+            return None;
+        };
+        if holding {
+            // Cursor still inside the window: the press/glide/release handlers
+            // own the note; nothing to reconcile.
+            return None;
+        }
+        // Cursor gone (left the window / capture lost): drop the note and
+        // disarm the canvas state.
+        self.active_keys.lock().unwrap().remove(&(key, 0));
+        Some(
+            canvas::Action::publish(Message::Keyboard(KeyboardAction::Off { key })).and_capture(),
+        )
+    }
 }
 
 impl canvas::Program<Message> for Keyboard {
@@ -78,6 +108,17 @@ impl canvas::Program<Message> for Keyboard {
         cursor: iced::mouse::Cursor,
     ) -> Option<canvas::Action<Message>> {
         let iced::event::Event::Mouse(event) = event else {
+            // Capture-loss reconciliation for non-mouse events: the iced_baseview
+            // X11 shell only delivers ButtonReleased while the canvas state is
+            // still armed and the cursor is inside the window, so a release that
+            // lands outside (or after a state reset) would otherwise leave a
+            // stuck audition note. The shared active_keys set is the single
+            // source of truth for what is sounding, so reconciling it here is
+            // safe and idempotent.
+            if let Some(published) = self.release_if_idle(state, cursor) {
+                *state = None;
+                return Some(published);
+            }
             return None;
         };
         let position = cursor.position_in(bounds);
@@ -133,6 +174,12 @@ impl canvas::Program<Message> for Keyboard {
                 }
             }
             _ => {}
+        }
+        // Capture-loss reconciliation after the event handler: a held key whose
+        // pointer is gone must not stay sounding.
+        if action.is_none() && let Some(published) = self.release_if_idle(state, cursor) {
+            *state = None;
+            action = Some(published);
         }
         action
     }

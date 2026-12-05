@@ -14,7 +14,7 @@ R = Path("/home/zephyradmin/Desktop/Tide")
 sys.path.insert(0, str(R))
 from quiet_display import wine_display
 
-BIN = R / "work/target/x86_64-unknown-linux-gnu/release/tide"
+BIN = R / "work/target/release/tide"
 OUT = R / "gui-review/shots/native-audio"
 OUT.mkdir(parents=True, exist_ok=True)
 

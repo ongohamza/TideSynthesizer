@@ -397,3 +397,73 @@ Added: `lightningcss =1.0.0-alpha.72` (default-features=false), `rfd =0.17.2`
 ### Next prompt
 
 05 — polish, verification and GUI preview builds (only when the user advances).
+
+## Prompt 05 — Polish, verification and GUI preview builds
+
+**Status: DONE** (verification + honest builds; working tree left uncommitted per the prompt's
+"no commit" instruction — the user commits when advancing).
+
+### What was verified / fixed
+
+- **Inventory + scope audit**: all controls/pages present; every scene composes the same components;
+  view actions correctly typed; zero GUI musical parameter gesture/setter events (`ParamSetter` only in
+  `boundary.rs`, `Message::Poke(_) => {}`); the original 30 host IDs/state schema unchanged since
+  `57eb91e`; appearance/audio settings cause no patch dirty/change events; diff vs `534cc05` entirely in
+  authorized UI/note/observer/device scope; vendor diff vs `nice-plug-0.4.2` is only the standalone
+  wrapper + `controller.rs`.
+- **Visual pass**: demo video `gui-review/shots/native-demo/tide-demo.mp4` (live note holds, style
+  changes, live scene re-theme); capture matrix `gui-review/native-matrix.py` (12 cases) with genuine
+  100/125/150/200% density scaling via `Xft.dpi` (baseview derives scale from `Xft.dpi/96`; the iced
+  user-zoom factor only enlarges the logical viewport) and a 960x600 small layout fitted by
+  `gui-review/tiny_wm.py` (bare Xvfb has no WM). Source-loss Play shows the NO SIGNAL meter with no
+  flashing placeholder; reduced-motion Play captured.
+- **Input & lifecycle** (`gui-review/native-input-lifecycle.py`, 15/15 PASS, stable across runs):
+  mouse note on/off, glissando, release outside the window, scene change / device Apply while a key is
+  held, text editing plays no notes, theme pick/revert/reset/save-as-cancel/invalid-rollback round-trip,
+  appearance prefs persistence, close/reopen with a held key, fresh start on Play.
+  - **Fixed a stuck-note bug**: the canvas painted held notes from the shared `active_keys` set but the
+    iced redraw after a release ran before the audio thread drained the note lane, so the accent stayed
+    lit. Fix: `process()` calls `notifier.notify()` after draining the lane, and `keyboard.rs` adds a
+    capture-loss reconciliation (`release_if_idle`) that drops a held key when the cursor is gone.
+- **RT boundaries**: two real defects fixed in the live output-observer path —
+  (1) `PcmTap::set_demanded` was never raised at runtime, so the shipped Play visualizer only animated
+  from `TIDE_CAPTURE_FIXTURE`; the demand flag now tracks `editor.is_open()` each callback (hidden/closed
+  editor stops demanding capture). (2) the analysis worker fed `analyzer.push` in `HOP`=512 steps *per
+  256-sample chunk*, so the loop never ran and no live snapshots were published; it now accumulates
+  chunks across a bounded worker-thread buffer and feeds whole HOP windows. Live Play now reacts to real
+  audio (idle->held bright-pixel 11238->23325). Measured audio-tap overhead (opt-in `TIDE_RT_TRACE`,
+  dummy backend @48k/512): whole-callback + observer section ~6-10 us per 10.67 ms budget (~0.05-0.09%);
+  the tap is allocation-free and `capture_on_off_yields_identical_pcm` proves it never alters audio.
+  Unit coverage: 9 isolation tests (frozen worker, saturated queue, two instances, device restart with
+  pointer down, stale note-off, UI+host coexistence, contiguous FFT windows, snapshot queue).
+
+### Builds + validators (gui-review/builds/, MANIFEST.md)
+
+- Four separate `--locked` release builds, all EXIT 0, 12 pre-existing warnings each (no new):
+  linux CLAP lib, linux standalone bin, win CLAP lib, win standalone bin. CLAP artifacts staged
+  immediately after their pure `--lib` invocation (before the standalone build) to preserve provenance.
+- SHA-256 + exact commands + isolation evidence + licenses + dirty-state manifest + open-Play/theme/
+  audio instructions: `gui-review/builds/MANIFEST.md`.
+- Feature isolation: CLAP lib tree has 0 cpal audio symbols; standalone trees carry cpal.
+- Validators: linux `clap-validator validate libtide.so` 44/36 passed/0 failed/8 skipped; Wine
+  `clap-validator.exe validate tide.dll` 44/35 passed/0 failed/9 skipped.
+- Playback gate (`checks/playback.c` probe under Wine+Xvfb): line 278 `partial[2]/sum < .01` =>
+  **PRE-EXISTING FAIL** (smoother-at-block-rate, unchanged; `docs/gui-known-audio-defects.md`).
+- ASIO (optional, labelled separately): **NOT RUN/BLOCKED** — `asio-sys 0.4.0` build fails
+  (`offset_of!(AsioDrivers, connID) - 12` out of bounds; `asio-link/helpers.hpp: not a directory`);
+  libclang present, no ASIO SDK headers, `CPAL_ASIO_DIR` unset. No artifact staged.
+- `latest/` baseline snapshot and existing audit outputs untouched; nothing installed over a user plugin.
+
+### Working / inert / deferred
+
+- Working: ten scenes, CSS appearance system (pick/revert/reset/save-as/export/import with bounded IO +
+  diagnostics), four audio-reactive Play styles driven by real output, onscreen keyboard (press/glide/
+  release + capture-loss recovery), standalone audio settings, appearance persistence.
+- Inert: every musical knob/field/toggle/wheel, MASTER, MOD rows, ARP settings, presets, browser.
+- Deferred (recorded, not cleared): inherited audio defects (`docs/gui-known-audio-defects.md`); ASIO
+  runtime; physical Windows WASAPI/ASIO/embedded-editor checks (Wine validates compatibility only).
+
+### Next boundary
+
+The user supplies the audio-engine/effect plan later. Knobs stay inert; the old 21-stage roadmap is not
+re-entered.

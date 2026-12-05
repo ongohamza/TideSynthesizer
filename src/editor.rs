@@ -863,6 +863,10 @@ impl Panel {
         {
             self.ui.visualizer = *found;
         }
+        // Capture aid: reduced-motion opening state for the visual matrix.
+        if std::env::var("TIDE_CAPTURE_REDUCED").is_ok() {
+            self.ui.reduced_motion = true;
+        }
         // Deterministic development fixture: TIDE_CAPTURE_FIXTURE publishes a
         // fixed synthetic snapshot (silence / bin-centered sine / two tones /
         // noise / identical-opposite stereo) so the four styles can be captured

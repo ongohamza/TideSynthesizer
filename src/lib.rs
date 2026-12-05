@@ -228,6 +228,15 @@ impl AnalysisWorker {
             let mut last_rate = sample_rate;
             let mut generation = 1u64;
             let mut consumer = consumer;
+            // Cross-chunk accumulation buffer: the PCM lane publishes
+            // CHUNK_FRAMES (256) sample chunks but the analyzer consumes
+            // HOP (512) sample windows, so a single chunk never fills a window.
+            // Accumulate contiguous chunks and feed whole HOP windows. Bounded
+            // (at most a couple of HOP windows of slack); allocation happens
+            // only on this worker thread, never in the audio callback.
+            const ACC_CAP: usize = editor::visual::analysis::HOP * 4;
+            let mut acc_l: Vec<f32> = Vec::with_capacity(ACC_CAP);
+            let mut acc_r: Vec<f32> = Vec::with_capacity(ACC_CAP);
             while !stop_clone.load(std::sync::atomic::Ordering::Relaxed) {
                 // Device restart: reset the analyzer window/rate and bump the
                 // generation so stale snapshots are discarded.
@@ -236,6 +245,8 @@ impl AnalysisWorker {
                     generation += 1;
                     analyzer.set_sample_rate(epoch, generation);
                     last_rate = epoch;
+                    acc_l.clear();
+                    acc_r.clear();
                 }
                 let chunks = consumer.drain(editor::visual::observer::PCM_CAPACITY);
                 let mut progressed = false;
@@ -245,12 +256,21 @@ impl AnalysisWorker {
                         continue;
                     }
                     progressed = true;
-                    // Feed in HOP-sized steps for contiguous windows.
+                    let n = frames.min(chunk.left.len()).min(chunk.right.len());
+                    if acc_l.len() + n > ACC_CAP {
+                        // Keep only the tail needed for the next window.
+                        let drop = acc_l.len() + n - ACC_CAP;
+                        acc_l.drain(..drop.min(acc_l.len()));
+                        acc_r.drain(..drop.min(acc_r.len()));
+                    }
+                    acc_l.extend_from_slice(&chunk.left[..n]);
+                    acc_r.extend_from_slice(&chunk.right[..n]);
+                    // Feed whole HOP windows for contiguous FFT coverage.
                     let mut off = 0;
-                    while off + editor::visual::analysis::HOP <= frames {
+                    while off + editor::visual::analysis::HOP <= acc_l.len() {
                         if let Some(snap) = analyzer.push(
-                            &chunk.left[off..off + editor::visual::analysis::HOP],
-                            &chunk.right[off..off + editor::visual::analysis::HOP],
+                            &acc_l[off..off + editor::visual::analysis::HOP],
+                            &acc_r[off..off + editor::visual::analysis::HOP],
                         ) {
                             if queue.publish(snap) {
                                 // Demand a UI poll/redraw so the Play visualizer
@@ -260,6 +280,11 @@ impl AnalysisWorker {
                             }
                         }
                         off += editor::visual::analysis::HOP;
+                    }
+                    let consumed = off;
+                    if consumed > 0 {
+                        acc_l.drain(..consumed);
+                        acc_r.drain(..consumed);
                     }
                 }
                 if chunks.is_empty() || !progressed {
@@ -307,7 +332,13 @@ impl Default for Tide {
             controls: Arc::default(),
             editor: IcedEditorState::from_size(
                 LogicalSize::new(editor::WIDTH as f32, editor::HEIGHT as f32),
-                1.0,
+                // Capture aid: TIDE_CAPTURE_SCALE sets the editor zoom factor so
+                // the native capture matrix can exercise 100/125/150/200%.
+                std::env::var("TIDE_CAPTURE_SCALE")
+                    .ok()
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or(1.0),
             ),
             notifier,
             tables,
@@ -532,6 +563,12 @@ impl Plugin for Tide {
         _: &mut AuxiliaryBuffers,
         ctx: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
+        // Opt-in real-time boundary trace (TIDE_RT_TRACE): measures the whole
+        // callback and the output-observer section so the audio-tap overhead can
+        // be reported from a real run. Off by default; never allocates in the
+        // hot path when unset.
+        let rt_trace = std::env::var_os("TIDE_RT_TRACE").is_some();
+        let cb_start = rt_trace.then(std::time::Instant::now);
         // Bounded keyboard lane: at most 64 UI events per callback, stale
         // generations discarded, cancellation acknowledged. Allocation-free
         // (fixed stack array). Host MIDI stays on its host event path below.
@@ -552,6 +589,14 @@ impl Plugin for Tide {
                 } else {
                     self.stop_note(Some(note.key), Some(0), None, false);
                 }
+            }
+            if count > 0 {
+                // The onscreen keyboard paints held notes from the shared
+                // active_keys set, which this callback just updated. Demand a
+                // UI poll/redraw so the canvas repaints the new held state
+                // (a release must not leave a stuck accent). Never waits on the
+                // UI; a hidden/closed editor simply stops polling.
+                self.notifier.notify();
             }
         }
         let mut event = ctx.next_event();
@@ -598,6 +643,8 @@ impl Plugin for Tide {
         let alpha = 1. - (-std::f32::consts::TAU * cutoff / self.rate).exp();
         let (left, right, fraction) = bank::position(shape);
 
+        let open_flag = self.editor.is_open();
+        let loop_start = rt_trace.then(std::time::Instant::now);
         for (i, channels) in buffer.iter_samples().enumerate() {
             while event.as_ref().is_some_and(|e| e.timing() <= i as u32) {
                 self.event(event.take().unwrap());
@@ -658,13 +705,62 @@ impl Plugin for Tide {
             // accumulator. Observes only; never alters a sample or a parameter.
             // Gated by editor visibility so a hidden/closed editor stops
             // demanding capture (the tap only copies; audio is never affected).
-            if self.editor.is_open() {
-                if let Some(tap) = self.pcm_tap.as_mut() {
+            // The demand flag tracks editor visibility: raised while the GUI is
+            // open so the Play visualizer reflects real output, dropped when it
+            // closes so a hidden editor stops demanding capture.
+            let open = self.editor.is_open();
+            if let Some(tap) = self.pcm_tap.as_mut() {
+                tap.set_demanded(open);
+                if open {
                     tap.tap_mono(output);
                 }
             }
         }
+        if rt_trace {
+            let loop_ns = loop_start.unwrap().elapsed().as_nanos();
+            Self::rt_report(cb_start.unwrap().elapsed(), loop_ns as u128, open_flag);
+        }
         ProcessStatus::Normal
+    }
+}
+
+impl Tide {
+    /// Aggregate the opt-in real-time trace: every 480 callbacks print the mean
+    /// whole-callback and observer-section durations (ns) so the audio-tap
+    /// overhead is a measured number, not an estimate. Static counters; the
+    /// trace is off unless TIDE_RT_TRACE is set.
+    fn rt_report(cb_ns_total: std::time::Duration, tap_ns: u128, open: bool) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        static CB_SUM: AtomicU64 = AtomicU64::new(0);
+        static TAP_SUM: AtomicU64 = AtomicU64::new(0);
+        static WIN_N: AtomicU64 = AtomicU64::new(0);
+        static WIN_CB: AtomicU64 = AtomicU64::new(0);
+        static WIN_TAP: AtomicU64 = AtomicU64::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+        CB_SUM.fetch_add(cb_ns_total.as_nanos() as u64, Ordering::Relaxed);
+        TAP_SUM.fetch_add(tap_ns as u64, Ordering::Relaxed);
+        // Report every 480 callbacks over the *window since the last report*
+        // (a running mean is dominated by start-up warmup and hides the steady
+        // state), plus the all-time mean for reference.
+        if n % 480 == 0 {
+            let wn = WIN_N.swap(0, Ordering::Relaxed);
+            let wcb = WIN_CB.swap(0, Ordering::Relaxed);
+            let wtap = WIN_TAP.swap(0, Ordering::Relaxed);
+            let all_cb = CB_SUM.load(Ordering::Relaxed) / n as u64;
+            let all_tap = TAP_SUM.load(Ordering::Relaxed) / n as u64;
+            if wn > 0 {
+                eprintln!(
+                    "RT trace: callbacks={n} window_callback_ns={:.0} window_observer_ns={:.0} alltime_callback_ns={all_cb} alltime_observer_ns={all_tap} open={open}",
+                    wcb as f64 / wn as f64,
+                    wtap as f64 / wn as f64,
+                );
+            }
+        } else {
+            WIN_N.fetch_add(1, Ordering::Relaxed);
+            WIN_CB.fetch_add(cb_ns_total.as_nanos() as u64, Ordering::Relaxed);
+            WIN_TAP.fetch_add(tap_ns as u64, Ordering::Relaxed);
+        }
     }
 }
 impl ClapPlugin for Tide {
