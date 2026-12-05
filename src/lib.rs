@@ -15,13 +15,7 @@ use nice_plug_iced::{
     create_iced_editor, iced::PollSubNotifier,
 };
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, mpsc};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyboardNote {
-    On { key: u8 },
-    Off { key: u8 },
-}
+use std::sync::{Arc, Mutex};
 
 use filter::FilterMode;
 use modulation::LfoShape;
@@ -177,9 +171,92 @@ pub struct Tide {
     filtered: f32,
     lfo: modulation::Lfo,
     filter: filter::Filter,
-    note_tx: mpsc::Sender<KeyboardNote>,
-    note_rx: mpsc::Receiver<KeyboardNote>,
     active_keys: Arc<Mutex<HashSet<(u8, u8)>>>,
+    /// Bounded keyboard lane consumer (audio side). The producer lives in
+    /// `note_producer_slot`, shared with the editor Panel.
+    note_consumer: Option<editor::visual::notes::NoteConsumer>,
+    /// Bounded keyboard lane producer slot (GUI side), shared with the Panel.
+    note_producer_slot: Arc<Mutex<editor::visual::notes::NoteProducer>>,
+    /// Shared UI-origin cancellation state (generation + acknowledgement).
+    note_cancel: Arc<editor::visual::notes::CancelState>,
+    /// Output observer tap (processing side).
+    pcm_tap: Option<editor::visual::observer::PcmTap>,
+    /// Analysis worker handle (joins outside the callback).
+    worker: Option<AnalysisWorker>,
+    /// Snapshot queue shared with the editor UI (UI consumes, never waits).
+    snapshots: Arc<editor::visual::analysis::SnapshotQueue>,
+}
+
+impl Drop for Tide {
+    /// Final teardown requires callback quiescence: stop and join the analysis
+    /// worker outside the audio callback. The producer/consumer ring endpoints
+    /// and the tap drop with the plugin; the worker acknowledges the stop.
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            worker.join();
+        }
+    }
+}
+
+/// The analysis worker thread: drains the PCM lane, runs the FFT analyzer and
+/// publishes snapshots. Stopped/joined outside the audio callback.
+pub struct AnalysisWorker {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl AnalysisWorker {
+    pub fn spawn(
+        consumer: editor::visual::observer::PcmConsumer,
+        queue: Arc<editor::visual::analysis::SnapshotQueue>,
+        sample_rate: u32,
+        notifier: PollSubNotifier,
+    ) -> Self {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_clone = stop.clone();
+        let handle = std::thread::spawn(move || {
+            let mut analyzer = editor::visual::analysis::Analyzer::new(sample_rate, 1);
+            let mut consumer = consumer;
+            while !stop_clone.load(std::sync::atomic::Ordering::Relaxed) {
+                let chunks = consumer.drain(editor::visual::observer::PCM_CAPACITY);
+                let mut progressed = false;
+                for chunk in &chunks {
+                    let frames = chunk.frames as usize;
+                    if frames == 0 {
+                        continue;
+                    }
+                    progressed = true;
+                    // Feed in HOP-sized steps for contiguous windows.
+                    let mut off = 0;
+                    while off + editor::visual::analysis::HOP <= frames {
+                        if let Some(snap) = analyzer.push(
+                            &chunk.left[off..off + editor::visual::analysis::HOP],
+                            &chunk.right[off..off + editor::visual::analysis::HOP],
+                        ) {
+                            if queue.publish(snap) {
+                                // Demand a UI poll/redraw so the Play visualizer
+                                // consumes the new snapshot. Never waits on the
+                                // UI; a hidden/closed editor simply stops polling.
+                                notifier.notify();
+                            }
+                        }
+                        off += editor::visual::analysis::HOP;
+                    }
+                }
+                if chunks.is_empty() || !progressed {
+                    std::thread::sleep(std::time::Duration::from_millis(8));
+                }
+            }
+        });
+        Self { stop, handle: Some(handle) }
+    }
+
+    pub fn join(mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
 }
 impl Default for Tide {
     fn default() -> Self {
@@ -190,14 +267,24 @@ impl Default for Tide {
                 table[i] = bank::sample(index, angle);
             }
         }
-        let (note_tx, note_rx) = mpsc::channel();
+        // Bounded keyboard lane + output observer + analysis worker are created
+        // once here (non-audio owner) so `process` can drain the consumer and
+        // tap the output from the first callback. The producer slot and cancel
+        // state are shared with the editor Panel; the worker joins on Drop.
+        let (note_producer, note_consumer, note_cancel) = editor::visual::notes::new_lane();
+        let note_producer_slot = Arc::new(Mutex::new(note_producer));
+        let snapshots = editor::visual::analysis::SnapshotQueue::new();
+        let (pcm_tap, pcm_consumer) = editor::visual::observer::new_pcm_lane(48000);
+        let notifier = PollSubNotifier::new();
+        let worker =
+            AnalysisWorker::spawn(pcm_consumer, snapshots.clone(), 48000, notifier.clone());
         Self {
             controls: Arc::default(),
             editor: IcedEditorState::from_size(
                 LogicalSize::new(editor::WIDTH as f32, editor::HEIGHT as f32),
                 1.0,
             ),
-            notifier: PollSubNotifier::new(),
+            notifier,
             tables,
             voices: [Voice::default(); 8],
             steal: 0,
@@ -205,9 +292,13 @@ impl Default for Tide {
             filtered: 0.,
             lfo: modulation::Lfo::default(),
             filter: filter::Filter::default(),
-            note_tx,
-            note_rx,
             active_keys: Arc::new(Mutex::new(HashSet::new())),
+            note_consumer: Some(note_consumer),
+            note_producer_slot,
+            note_cancel,
+            pcm_tap: Some(pcm_tap),
+            worker: Some(worker),
+            snapshots,
         }
     }
 }
@@ -313,8 +404,13 @@ impl Plugin for Tide {
         self.controls.clone()
     }
     fn editor(&mut self, _: AsyncExecutor<Self>) -> Option<Self::Editor> {
-        let note_tx = self.note_tx.clone();
         let active_keys = self.active_keys.clone();
+        // The lane, tap and worker were created in `default` (non-audio owner).
+        // Share the producer slot, cancel state and snapshot queue with the
+        // editor; the build closure only clones Sync handles.
+        let producer_slot = self.note_producer_slot.clone();
+        let cancel = self.note_cancel.clone();
+        let snapshots = self.snapshots.clone();
         let resize_hint = ResizeHint::resizable()
             .with_min_logical_size(LogicalSize::new(960.0, 600.0));
         create_iced_editor(
@@ -323,8 +419,10 @@ impl Plugin for Tide {
             self.notifier.clone(),
             IcedNiceSettings::new().with_resize_hint(resize_hint),
             move |s, c| {
-                let note_tx = note_tx.clone();
                 let active_keys = active_keys.clone();
+                let producer_slot = producer_slot.clone();
+                let cancel = cancel.clone();
+                let snapshots = snapshots.clone();
                 Ok(application(
                     s,
                     c,
@@ -337,9 +435,11 @@ impl Plugin for Tide {
                         let mut panel = editor::Panel::new(
                             controls,
                             boundary,
-                            note_tx.clone(),
+                            producer_slot.clone(),
+                            cancel.clone(),
                             active_keys.clone(),
                         );
+                        panel.snapshots = snapshots.clone();
                         // Appearance preferences live outside the host sound
                         // state; load them at boot, never from audio state.
                         panel.load_appearance();
@@ -379,10 +479,26 @@ impl Plugin for Tide {
         _: &mut AuxiliaryBuffers,
         ctx: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
-        while let Ok(note) = self.note_rx.try_recv() {
-            match note {
-                KeyboardNote::On { key } => self.start_note(key, 0, None, 1.0),
-                KeyboardNote::Off { key } => self.stop_note(Some(key), Some(0), None, false),
+        // Bounded keyboard lane: at most 64 UI events per callback, stale
+        // generations discarded, cancellation acknowledged. Allocation-free
+        // (fixed stack array). Host MIDI stays on its host event path below.
+        if let Some(consumer) = self.note_consumer.as_mut() {
+            let mut lane_buf = [
+                editor::visual::notes::UiNote {
+                    on: false,
+                    key: 0,
+                    token: 0,
+                    generation: 0,
+                };
+                editor::visual::notes::NOTE_POP_BUDGET
+            ];
+            let count = consumer.drain_into(&mut lane_buf);
+            for note in &lane_buf[..count] {
+                if note.on {
+                    self.start_note(note.key, 0, None, 1.0);
+                } else {
+                    self.stop_note(Some(note.key), Some(0), None, false);
+                }
             }
         }
         let mut event = ctx.next_event();
@@ -484,6 +600,15 @@ impl Plugin for Tide {
             let output = self.filtered * level * 0.125;
             for s in channels {
                 *s = output
+            }
+            // Output observer: copy the final stereo output into the bounded
+            // accumulator. Observes only; never alters a sample or a parameter.
+            // Gated by editor visibility so a hidden/closed editor stops
+            // demanding capture (the tap only copies; audio is never affected).
+            if self.editor.is_open() {
+                if let Some(tap) = self.pcm_tap.as_mut() {
+                    tap.tap_mono(output);
+                }
             }
         }
         ProcessStatus::Normal

@@ -168,6 +168,15 @@ impl Quality {
             _ => Quality::Balanced,
         }
     }
+
+    /// Decorative-instance ceiling (spec: Eco 512 / Balanced 2048 / High 4096).
+    pub fn instance_ceiling(self) -> u32 {
+        match self {
+            Quality::Eco => 512,
+            Quality::Balanced => 2048,
+            Quality::High => 4096,
+        }
+    }
 }
 
 /// Where a theme draft came from: a bundled built-in, a user file, or unsaved
@@ -391,6 +400,9 @@ pub struct UiState {
     pub generation: u64,
     /// The key currently held by a pointer gesture, released on scene switch.
     pub pointer_held_key: Option<u8>,
+    /// The UI note token bound to the pointer-held key, so a release only
+    /// cancels that press (a stale off cannot release a newer note).
+    pub pointer_held_token: Option<u64>,
 }
 
 impl Default for UiState {
@@ -413,6 +425,7 @@ impl Default for UiState {
             user_themes: Vec::new(),
             generation: 0,
             pointer_held_key: None,
+            pointer_held_token: None,
         }
     }
 }

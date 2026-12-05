@@ -20,9 +20,9 @@ mod layout;
 mod model;
 mod pages;
 mod param_key;
-mod play_fixture;
 mod shell;
 mod theme;
+pub mod visual;
 mod widgets;
 
 pub use boundary::{HostBoundary, ParamBoundary};
@@ -35,8 +35,9 @@ pub use model::{
 };
 pub use theme::{CompiledTheme, Palette};
 
-use super::{Controls, KeyboardNote, presets::PRESETS};
+use super::{Controls, presets::PRESETS};
 use keyboard::Keyboard;
+use visual::notes::{CancelState, NoteProducer};
 #[allow(unused_imports)]
 use nice_plug::prelude::*;
 use nice_plug_iced::iced::{
@@ -44,7 +45,7 @@ use nice_plug_iced::iced::{
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use iced::futures::{SinkExt as _, StreamExt as _};
@@ -87,25 +88,74 @@ pub fn preset_count() -> usize {
 pub struct Panel {
     controls: Arc<Controls>,
     boundary: Box<dyn ParamBoundary>,
-    note_tx: mpsc::Sender<KeyboardNote>,
+    /// Bounded keyboard lane producer (GUI side). The editor is the only
+    /// producer; serialized GUI updates make the mutex uncontended in practice.
+    note_producer: Arc<Mutex<NoteProducer>>,
+    /// Shared UI-origin cancellation state (generation + acknowledgement).
+    note_cancel: Arc<CancelState>,
     active_keys: Arc<Mutex<HashSet<(u8, u8)>>>,
+    /// Snapshot queue fed by the analysis worker (UI consumes, never waits).
+    pub snapshots: Arc<visual::analysis::SnapshotQueue>,
+    /// True when the renderer exposes the wgpu shader path; false => Canvas
+    /// fallback (reported, never silently pretends the GPU ran).
+    pub shader_ok: bool,
+    /// Deterministic development fixture: when set, the fixture snapshot is
+    /// republished on each poll so the Play visualizer keeps a stable source
+    /// for captures/assertions without a live host. Never a live fallback.
+    #[cfg(feature = "standalone")]
+    fixture: Option<visual::analysis::VisualSnapshot>,
     pub ui: UiState,
+}
+
+impl Drop for Panel {
+    /// Editor close: best-effort release of any pointer-owned UI note so a
+    /// held key cannot stay stuck across a close/reopen. The producer slot and
+    /// cancel state are shared with the plugin (non-audio owner), so the lane
+    /// itself survives; host MIDI notes are never touched here.
+    fn drop(&mut self) {
+        self.release_pointer_key();
+    }
 }
 
 impl Panel {
     pub fn new(
         controls: Arc<Controls>,
         boundary: Box<dyn ParamBoundary>,
-        note_tx: mpsc::Sender<KeyboardNote>,
+        note_producer: Arc<Mutex<NoteProducer>>,
+        note_cancel: Arc<CancelState>,
         active_keys: Arc<Mutex<HashSet<(u8, u8)>>>,
     ) -> Self {
         Self {
             controls,
             boundary,
-            note_tx,
+            note_producer,
+            note_cancel,
             active_keys,
+            snapshots: visual::analysis::SnapshotQueue::new(),
+            shader_ok: true,
+            #[cfg(feature = "standalone")]
+            fixture: None,
             ui: UiState::default(),
         }
+    }
+
+    /// Push a UI-origin note through the bounded lane. Returns false when the
+    /// lane is full or the UI origin is suspended (a lost release); the caller
+    /// keeps the pointer-owned key tracked so a later scene switch can release
+    /// it. Host MIDI never flows through this path.
+    fn push_note(&self, on: bool, key: u8, token: u64) -> bool {
+        self.note_producer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(on, key, token)
+    }
+
+    /// Allocate the next UI note token (unique per press/glissando/release).
+    fn next_note_token(&self) -> u64 {
+        self.note_producer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .next_token()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -128,10 +178,17 @@ impl Panel {
     }
 
     /// Release a pointer-owned key when its interaction is canceled (scene
-    /// switch). Externally held MIDI notes are untouched.
+    /// switch, editor close). Externally held MIDI notes are untouched. The
+    /// release carries the press's UI token so a stale off cannot release a
+    /// newer note. If the release cannot be enqueued (lane full or a lost
+    /// release already suspended the origin), invalidate the UI generation so
+    /// the stale queued note is discarded and the origin resets.
     fn release_pointer_key(&mut self) {
         if let Some(key) = self.ui.pointer_held_key.take() {
-            let _ = self.note_tx.send(KeyboardNote::Off { key });
+            let token = self.ui.pointer_held_token.take().unwrap_or(0);
+            if !self.push_note(false, key, token) {
+                self.note_cancel.invalidate();
+            }
         }
     }
 
@@ -367,27 +424,44 @@ impl Panel {
             Message::ThemeIo(io) => return self.theme_io(io),
             // Audio device settings are structured only until prompt 04.
             Message::AudioSettings(_) => {}
-            // Onscreen keyboard: forward to the established note transport.
+            // Onscreen keyboard: forward through the bounded rtrb lane. Each
+            // press binds a UI-owned token; a release only cancels that token.
             Message::Keyboard(KeyboardAction::On { key }) => {
+                let token = self.next_note_token();
                 self.ui.pointer_held_key = Some(key);
-                let _ = self.note_tx.send(KeyboardNote::On { key });
+                self.ui.pointer_held_token = Some(token);
+                self.push_note(true, key, token);
             }
             Message::Keyboard(KeyboardAction::Off { key }) => {
                 if self.ui.pointer_held_key == Some(key) {
                     self.ui.pointer_held_key = None;
+                    self.ui.pointer_held_token = None;
                 }
-                let _ = self.note_tx.send(KeyboardNote::Off { key });
+                let token = self.ui.pointer_held_token.unwrap_or(0);
+                self.push_note(false, key, token);
             }
             Message::Keyboard(KeyboardAction::Glide { from, to }) => {
+                let from_token = self.ui.pointer_held_token.unwrap_or(0);
                 if self.ui.pointer_held_key == Some(from) {
                     self.ui.pointer_held_key = Some(to);
                 }
-                let _ = self.note_tx.send(KeyboardNote::Off { key: from });
-                let _ = self.note_tx.send(KeyboardNote::On { key: to });
+                let to_token = self.next_note_token();
+                self.ui.pointer_held_token = Some(to_token);
+                self.push_note(false, from, from_token);
+                self.push_note(true, to, to_token);
             }
             // Musical controls are inert: a poke changes nothing.
             Message::Poke(_) => {}
-            Message::Poll => {}
+            Message::Poll => {
+                // Deterministic development fixture: republish the stored
+                // fixture snapshot so the Play visualizer keeps a stable source
+                // across poll-driven redraws (the UI consumes-and-drops). Never
+                // a live fallback; only active when TIDE_CAPTURE_FIXTURE is set.
+                #[cfg(feature = "standalone")]
+                if let Some(fx) = self.fixture.clone() {
+                    let _ = self.snapshots.publish(fx);
+                }
+            }
         }
         // The boundary is intentionally never driven by the view in prompt 02.
         let _ = &self.boundary;
@@ -582,7 +656,7 @@ impl Panel {
             shell::settings(p, &self.ui, &self.controls)
         } else {
             match self.ui.page {
-                Page::Play => pages::play(p, &self.ui, &self.controls),
+                Page::Play => pages::play(p, &self.ui, &self.controls, &self.snapshots, self.shader_ok),
                 Page::Synth => pages::synth(p, &self.controls, layout.synth),
                 Page::Fx => pages::fx(p),
                 Page::Mod => pages::mod_page(p),
@@ -696,6 +770,77 @@ impl Panel {
                 _ => Page::Play,
             };
         }
+        if let Ok(style) = std::env::var("TIDE_CAPTURE_STYLE")
+            && let Some(found) =
+                VisualizerStyle::ALL.iter().find(|v| v.id() == style)
+        {
+            self.ui.visualizer = *found;
+        }
+        // Deterministic development fixture: TIDE_CAPTURE_FIXTURE publishes a
+        // fixed synthetic snapshot (silence / bin-centered sine / two tones /
+        // noise / identical-opposite stereo) so the four styles can be captured
+        // and asserted without a live host. Labelled development preview/test
+        // only; never an automatic live fallback.
+        if let Ok(fx) = std::env::var("TIDE_CAPTURE_FIXTURE") {
+            self.apply_capture_fixture(&fx);
+        }
+    }
+
+    /// Publish a deterministic fixture snapshot into the shared queue.
+    #[cfg(feature = "standalone")]
+    fn apply_capture_fixture(&mut self, kind: &str) {
+        use visual::analysis::{Analyzer, HOP, VisualSnapshot};
+        let rate = 48000u32;
+        let mut analyzer = Analyzer::new(rate, 1);
+        // Feed enough contiguous HOP windows to fill the FFT history, then take
+        // the newest snapshot.
+        let mut snap: Option<VisualSnapshot> = None;
+        let frames = 4096usize;
+        let mut off = 0;
+        while off + HOP <= frames {
+            let mut left = [0.0f32; HOP];
+            let mut right = [0.0f32; HOP];
+            for i in 0..HOP {
+                let t = (off + i) as f32 / rate as f32;
+                let (l, r) = match kind {
+                    "sine" => {
+                        let s = (t * 440.0 * std::f32::consts::TAU).sin() * 0.5;
+                        (s, s)
+                    }
+                    "two-tone" => {
+                        let a = (t * 220.0 * std::f32::consts::TAU).sin() * 0.35;
+                        let b = (t * 3300.0 * std::f32::consts::TAU).sin() * 0.35;
+                        (a, b)
+                    }
+                    "noise" => {
+                        // Deterministic pseudo-noise (no RNG state needed).
+                        let n = ((off + i) as f32 * 12.9898).sin() * 43758.5453;
+                        let v = (n - n.floor()) * 2.0 - 1.0;
+                        (v * 0.3, v * 0.3)
+                    }
+                    "opposite" => {
+                        let s = (t * 440.0 * std::f32::consts::TAU).sin() * 0.5;
+                        (s, -s)
+                    }
+                    _ => (0.0, 0.0), // silence
+                };
+                left[i] = l;
+                right[i] = r;
+            }
+            if let Some(s) = analyzer.push(&left, &right) {
+                snap = Some(s);
+            }
+            off += HOP;
+        }
+        if let Some(snap) = snap {
+            // Store the fixture so it can be republished on each poll (the UI
+            // consumes-and-drops, so a one-shot publish would blank after the
+            // first draw). Republishing keeps a stable source for captures.
+            self.fixture = Some(snap);
+            if let Some(fx) = self.fixture.clone() {
+                let _ = self.snapshots.publish(fx);
+            }
+        }
     }
 }
 
@@ -750,9 +895,16 @@ pub fn render_preview() {
         for (name, page) in pages {
             for (w, h) in sizes {
                 let controls: Arc<Controls> = Arc::default();
-                let (note_tx, _note_rx) = mpsc::channel();
+                let (note_producer, _note_consumer, note_cancel) = visual::notes::new_lane();
+                let note_producer = Arc::new(Mutex::new(note_producer));
                 let active_keys = Arc::new(Mutex::new(HashSet::new()));
-                let mut panel = Panel::new(controls, Box::new(NullBoundary), note_tx, active_keys);
+                let mut panel = Panel::new(
+                    controls,
+                    Box::new(NullBoundary),
+                    note_producer,
+                    note_cancel,
+                    active_keys,
+                );
                 panel.ui.scene = scene;
                 panel.commit_builtin(scene);
                 panel.ui.page = page;

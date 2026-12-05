@@ -20,11 +20,11 @@ use super::model::{
 };
 #[allow(unused_imports)]
 use super::{Message, Panel};
+use super::visual::notes::NoteConsumer;
 use crate::Controls;
-use crate::KeyboardNote;
 use nice_plug::prelude::Params;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
 
 /// Recording spy for the GUI mutation boundary.
 #[derive(Default)]
@@ -57,13 +57,14 @@ impl ParamBoundary for Spy {
 }
 
 #[allow(dead_code)]
-fn make_panel(spy: Spy) -> (Panel, Arc<Mutex<Vec<String>>>, mpsc::Receiver<KeyboardNote>) {
+fn make_panel(spy: Spy) -> (Panel, Arc<Mutex<Vec<String>>>, NoteConsumer) {
     let controls: Arc<Controls> = Arc::default();
-    let (note_tx, note_rx) = mpsc::channel();
+    let (note_producer, note_consumer, note_cancel) = super::visual::notes::new_lane();
+    let note_producer = Arc::new(Mutex::new(note_producer));
     let active_keys = Arc::new(Mutex::new(HashSet::new()));
     let handle = spy.handle();
-    let panel = Panel::new(controls, Box::new(spy), note_tx, active_keys);
-    (panel, handle, note_rx)
+    let panel = Panel::new(controls, Box::new(spy), note_producer, note_cancel, active_keys);
+    (panel, handle, note_consumer)
 }
 
 #[allow(dead_code)]
@@ -211,20 +212,20 @@ fn keyboard_delivers_on_off_and_releases_outside() {
     assert_eq!(state, None, "release outside bounds must clear the held key");
 }
 
-/// KeyboardAction messages reach the established note transport.
+/// KeyboardAction messages reach the bounded rtrb note lane.
 #[test]
 fn keyboard_messages_reach_transport() {
-    let (mut panel, _calls, note_rx) = make_panel(Spy::default());
+    let (mut panel, _calls, mut consumer) = make_panel(Spy::default());
     let _ = panel.update(Message::Keyboard(KeyboardAction::On { key: 60 }));
-    match note_rx.try_recv() {
-        Ok(KeyboardNote::On { key }) => assert_eq!(key, 60),
-        other => panic!("expected note-on, got {other:?}"),
-    }
+    let drained = consumer.drain();
+    assert_eq!(drained.len(), 1, "expected one note-on");
+    assert!(drained[0].on);
+    assert_eq!(drained[0].key, 60);
     let _ = panel.update(Message::Keyboard(KeyboardAction::Off { key: 60 }));
-    match note_rx.try_recv() {
-        Ok(KeyboardNote::Off { key }) => assert_eq!(key, 60),
-        other => panic!("expected note-off, got {other:?}"),
-    }
+    let drained = consumer.drain();
+    assert_eq!(drained.len(), 1, "expected one note-off");
+    assert!(!drained[0].on);
+    assert_eq!(drained[0].key, 60);
 }
 
 /// Building the view renders the shell without touching parameters.
@@ -444,21 +445,21 @@ fn apply_commits_and_revert_restores() {
     );
 }
 
-/// A scene switch releases only a pointer-owned key, through the transport.
+/// A scene switch releases only a pointer-owned key, through the lane.
 #[test]
 fn scene_switch_releases_pointer_owned_key() {
-    let (mut panel, _calls, note_rx) = make_panel(Spy::default());
+    let (mut panel, _calls, mut consumer) = make_panel(Spy::default());
     let _ = panel.update(Message::Keyboard(KeyboardAction::On { key: 60 }));
-    match note_rx.try_recv() {
-        Ok(KeyboardNote::On { key }) => assert_eq!(key, 60),
-        other => panic!("expected note-on, got {other:?}"),
-    }
+    let drained = consumer.drain();
+    assert_eq!(drained.len(), 1, "expected one note-on");
+    assert!(drained[0].on);
+    assert_eq!(drained[0].key, 60);
     assert_eq!(panel.ui.pointer_held_key, Some(60));
     let _ = panel.update(Message::Appearance(AppearanceAction::Scene(SceneId::IvoryConsole)));
-    match note_rx.try_recv() {
-        Ok(KeyboardNote::Off { key }) => assert_eq!(key, 60),
-        other => panic!("expected pointer-key release, got {other:?}"),
-    }
+    let drained = consumer.drain();
+    assert_eq!(drained.len(), 1, "expected pointer-key release");
+    assert!(!drained[0].on);
+    assert_eq!(drained[0].key, 60);
     assert_eq!(panel.ui.pointer_held_key, None);
     assert_eq!(panel.ui.scene, SceneId::IvoryConsole);
 }

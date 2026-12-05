@@ -11,7 +11,6 @@ use super::bank_scope::Scope;
 use super::catalog::ControlId;
 use super::layout::SynthArrangement;
 use super::model::{AppearanceAction, UiState, VisualizerStyle};
-use super::play_fixture::PlayFixture;
 use super::shell;
 use super::theme::Palette;
 use super::widgets::{self, knob, knob_observed, mono, note, panel, pill, toggle};
@@ -401,7 +400,13 @@ pub fn synth(p: &Palette, controls: &Controls, arrangement: SynthArrangement) ->
     scrollable(column![body].spacing(gap).padding(p.panel_padding as u16)).into()
 }
 
-pub fn play(p: &Palette, ui: &UiState, _controls: &Controls) -> Element<'static, Message> {
+pub fn play(
+    p: &Palette,
+    ui: &UiState,
+    _controls: &Controls,
+    snapshots: &std::sync::Arc<super::visual::analysis::SnapshotQueue>,
+    shader_ok: bool,
+) -> Element<'static, Message> {
     let style_pills: Vec<Element<'static, Message>> = VisualizerStyle::ALL
         .iter()
         .map(|v| {
@@ -414,14 +419,24 @@ pub fn play(p: &Palette, ui: &UiState, _controls: &Controls) -> Element<'static,
         })
         .collect();
     let p = *p;
+    let visual_area: Element<'static, Message> =
+        super::visual::widget::visual_element(ui, &p, snapshots, shader_ok);
     let visual = container(
         column![
-            canvas(PlayFixture::new(&p)).width(Fill).height(430),
+            visual_area,
             row![
                 mono("PLAY", 16, p.text),
                 mono(ui.visualizer.name().to_uppercase(), 12, p.accent),
                 Space::new().width(Fill),
-                mono("WAITING FOR AUDIO VISUALIZATION", 12, p.disabled),
+                mono(
+                    if ui.animation_pause {
+                        "ANIMATION PAUSED"
+                    } else {
+                        "AUDIO-REACTIVE"
+                    },
+                    12,
+                    p.disabled
+                ),
             ]
             .spacing(8)
             .padding(6),

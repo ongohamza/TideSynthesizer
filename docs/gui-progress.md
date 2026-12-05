@@ -218,3 +218,101 @@ Added: `lightningcss =1.0.0-alpha.72` (default-features=false), `rfd =0.17.2`
 ### Next prompt
 
 03 — audio-reactive visualizer + keyboard lifecycle hardening (only when the user advances).
+
+## Prompt 03 — Keyboard and Play visualizer
+
+**Status: DONE** (acceptance gate met; committed).
+
+### What was added
+
+- `src/editor/visual/` — the Play visualizer stack:
+  - `notes.rs` — bounded 256-entry rtrb keyboard lane (`NoteProducer`/`NoteConsumer`/
+    `CancelState`): one GUI producer, one audio consumer, ≤64 popped events per
+    callback, independent atomic UI-origin cancellation generation + audio
+    acknowledgement. `drain_into` is allocation-free for the audio callback;
+    `drain` (Vec) for tests/teardown. Stale-generation events are discarded so a
+    lost release cannot release a newer note.
+  - `observer.rs` — output observer: `PcmTap` (256-frame accumulator, 64-entry
+    rtrb ring, ≤2048 frames + ≤8 chunks per callback, contiguous final window on
+    oversized blocks, drop-and-stop on full queue), `PcmConsumer`, `PcmChunk`
+    (inline arrays, no heap in messages). `tap_mono` for the mono-duplicated
+    engine; `tap` for true stereo (isolation proofs). Gated by editor visibility.
+  - `analysis.rs` — rustfft 2048 plan + `process_with_scratch`, periodic Hann,
+    128 log bands (20 Hz…min(20 k, nyq)), 256 scope points, real RMS/peak/low/
+    mid/high/centroid, correlation validity (undefined in silence), NaN sanitized
+    + sticky `pending_invalid`, 20 ms/250 ms attack/release smoothing seeded on
+    first snapshot, `SnapshotQueue` (4-entry, drop-when-full, consume keeps newest).
+  - `styles.rs` — `VisualStyle` (4 ids/branches), `VisualUniforms` (packed Pod,
+    repr(C) with WGSL vec3 16-byte alignment padding, 192 bytes).
+  - `shader.rs` — `VisualPrimitive`/`VisualPipeline`, one bounded WGSL program
+    with four branches (Spectral Flow ribbons, Fragment Field shards, Signal Lab
+    spectrum+waveform, Aurora Rings rings), renderer-owned Device/Queue/RenderPass.
+  - `widget.rs` — `VisualProgram` (consumes newest snapshot at view-build), Canvas
+    `FallbackCanvas` (truthful static spectrum), `visual_element`.
+  - `isolation_tests.rs` — 9 proofs: capture on/off identical PCM, frozen worker
+    fills+drops without waiting, one-sample callbacks → contiguous FFT windows,
+    stale note-off doesn't release newer, UI+host same pitch/channel, glissando
+    full-queue loses release then recovers, device restart with pointer down
+    invalidates token, two instances no crosstalk, snapshot queue newest.
+- `src/editor.rs` — `Panel` gains `note_producer`/`note_cancel`/`snapshots`/
+  `shader_ok`/`fixture`; keyboard On/Off/Glide use UI-owned tokens through the
+  bounded lane; `release_pointer_key` invalidates on failed push; `Drop` releases
+  the pointer key; `apply_capture_env` reads `TIDE_CAPTURE_SCENE`/`PAGE`/`STYLE`/
+  `FIXTURE`; `apply_capture_fixture` publishes a deterministic snapshot;
+  `Message::Poll` republishes the fixture for stable captures.
+- `src/editor/model.rs` — `UiState.pointer_held_token` (UI note token per press).
+- `src/lib.rs` — `Tide` gains `note_consumer`/`note_producer_slot`/`note_cancel`/
+  `pcm_tap`/`worker`/`snapshots`; lane+tap+worker created in `default` (non-audio
+  owner); `process` drains the lane (allocation-free) and taps the final output
+  gated by `editor.is_open()`; `AnalysisWorker` thread drains PCM → FFT → publish
+  → `notifier.notify()`; `Drop` joins the worker. Removed the old mpsc
+  `KeyboardNote` transport.
+- `Cargo.toml` — `iced_widget =0.14.2` (default-features off, `wgpu`+`canvas`),
+  `rtrb =0.4.1`, `rustfft =6.4.1`, `bytemuck` (derive). Lock re-resolved offline
+  (walkdir/winapi-util downgraded to registry-cache versions; nice-plug/iced/wgpu/
+  cpal unchanged).
+- `gui-review/native-play-styles.py` — captures the four Play styles under a
+  private Xvfb with `TIDE_CAPTURE_FIXTURE`, isolating `XDG_CONFIG_HOME`.
+
+### Working / inert
+
+- Working: onscreen keyboard (24 keys, on/off/glides) through the bounded lane
+  with UI-owned tokens and cancellation; Play visualizer (four styles) reacting
+  to real output via the analysis worker; quality/motion/reduced-motion/pause
+  preferences; deterministic fixture captures.
+- Inert: every musical knob/field/toggle/wheel, MASTER, MOD rows, ARP settings,
+  preset arrows/favorite/rows, browser categories/search (unchanged from prompt
+  02; spy-boundary tests prove appearance/keyboard ops emit no parameter gestures).
+
+### Commands / results
+
+- `cargo test --lib --locked` → 49/49 PASS (24 prompt-01/02 + 25 prompt-03:
+  notes lane, observer, analysis, styles, isolation proofs).
+- `cargo build --locked --features standalone --bin tide` linux → EXIT 0.
+- `cargo build --locked --features preview --bin tide-preview` linux → EXIT 0.
+- `cargo check --locked --target x86_64-pc-windows-gnu --lib --bin tide
+  --bin tide-preview --features preview,standalone` → EXIT 0.
+- Headless preview: 120 captures (10 scenes × 6 pages × 1280×800 + 960×600) in
+  `gui-review/shots/scenes/`; Play page renders the visualizer at both sizes.
+- Native: `gui-review/native-play-styles.py` (private Xvfb via `quiet_display.py`,
+  ImageMagick `import -window root`) → `gui-review/shots/native-play/*.png`, four
+  1280×800 native window screenshots (one per style) with the sine fixture, all
+  inspected: Spectral Flow ribbons, Fragment Field shards, Signal Lab waveform,
+  Aurora Rings rings.
+
+### Honest runtime limitations
+
+- The live worker publishes from real audio; the deterministic fixture
+  (`TIDE_CAPTURE_FIXTURE`) is a labelled development aid republished on each poll
+  so captures/assertions have a stable source without a live host. It is never an
+  automatic live fallback.
+- The output tap is gated by `editor.is_open()`; a hidden/closed editor stops
+  demanding capture (the tap only copies; audio is never affected).
+- rfd dialogs and portal/X11 session limits are unchanged from prompt 02.
+- Inherited pre-existing audio failures (playback partial/sum, smoother/filter
+  errors) are recorded separately in `docs/gui-known-audio-defects.md` and were
+  not repaired here.
+
+### Next prompt
+
+04 — (only when the user advances).

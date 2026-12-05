@@ -12,7 +12,14 @@ iced_runtime = { version = "0.14", optional = true }
 futures = { version = "0.3", optional = true }
 nice-plug = { version = "=0.4.2", default-features = false, features = ["editor"] }
 nice-plug-iced = { version = "=0.5.0", default-features = false, features = ["wgpu-bare", "thread-pool", "fira-sans", "canvas", "x11"] }
+# Prompt 03: the shader widget lives behind iced_widget's `wgpu` feature, which
+# the nice-plug-iced -> iced_baseview chain does not enable. Pin the exact
+# already-locked iced_widget release with defaults off + wgpu on.
+iced_widget = { version = "=0.14.2", default-features = false, features = ["wgpu", "canvas"] }
 wgpu = { version = "27", default-features = false, features = ["vulkan"] }
+rtrb = "=0.4.1"
+rustfft = "=6.4.1"
+bytemuck = { version = "1", features = ["derive"] }
 lightningcss = { version = "=1.0.0-alpha.72", default-features = false }
 rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 serde = { version = "1.0.229", features = ["derive"] }
