@@ -867,6 +867,13 @@ impl Panel {
         if std::env::var("TIDE_CAPTURE_REDUCED").is_ok() {
             self.ui.reduced_motion = true;
         }
+        // Capture aids: pause / quality opening state for the visual matrix.
+        if std::env::var("TIDE_CAPTURE_PAUSE").is_ok() {
+            self.ui.animation_pause = true;
+        }
+        if let Ok(q) = std::env::var("TIDE_CAPTURE_QUALITY") {
+            self.ui.quality = Quality::from_id(&q);
+        }
         // Deterministic development fixture: TIDE_CAPTURE_FIXTURE publishes a
         // fixed synthetic snapshot (silence / bin-centered sine / two tones /
         // noise / identical-opposite stereo) so the four styles can be captured

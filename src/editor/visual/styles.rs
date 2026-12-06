@@ -73,10 +73,13 @@ impl VisualStyle {
 
 /// Per-frame uniform block uploaded once per draw (bounded, fixed size).
 ///
-/// The layout mirrors the WGSL `Uniforms` struct exactly: WGSL aligns
-/// `vec3<f32>` uniform members to 16 bytes, so the 14 leading scalars (ending
-/// at offset 56) are followed by 8 bytes of padding to place `accent` at 64,
-/// and each `vec3` is followed by 4 bytes of padding. Total size 192 bytes.
+/// Layout map (mirrors the WGSL `Uniforms` struct exactly; WGSL aligns vec3 to
+/// 16 bytes and uniform arrays of vec4 have stride 16):
+///   0..64    16 scalars (time..aspect)
+///   64/80/96/112  accent / mod_accent / background / text (vec3 + 4 pad each)
+///   128..640 bands: 128 log-band levels, 4 per vec4 => 32 vec4
+///   640..1152 scope: 128 mono waveform points, 4 per vec4 => 32 vec4
+/// Total 1152 bytes. Tune the layout here AND in shader.rs together.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct VisualUniforms {
@@ -84,7 +87,7 @@ pub struct VisualUniforms {
     pub time: f32,
     /// Style branch.
     pub style: u32,
-    /// Instance ceiling for this quality mode.
+    /// Instance ceiling for this quality mode (a ceiling, not a minimum).
     pub instance_ceiling: u32,
     /// Reduced motion: 1.0 removes fast movement/bloom pulses.
     pub reduced_motion: f32,
@@ -94,15 +97,22 @@ pub struct VisualUniforms {
     pub low: f32,
     pub mid: f32,
     pub high: f32,
+    /// Spectral centroid in Hz (normalize in-shader for color balance).
     pub centroid: f32,
     pub correlation: f32,
     pub correlation_valid: f32,
     /// Source availability / stale fade.
     pub source_available: f32,
     pub invalid_source: f32,
-    /// Aligns `accent` (vec3, 16-byte WGSL uniform alignment) to offset 64.
-    _pad0: [f32; 2],
-    /// Theme palette (linear-ish sRGB 0..1).
+    /// Animation pause: 1.0 freezes decorative phase, levels stay live.
+    pub paused: f32,
+    /// Element width/height, injected by the pipeline from its bounds so
+    /// rings stay circular on wide viewports.
+    pub aspect: f32,
+    /// Theme palette in LINEAR light (sRGB-decoded): the wgpu surface is
+    /// Rgba8UnormSrgb, so shader output is treated as linear and encoded on
+    /// write. Feeding sRGB bytes here washes dark themes out and clips light
+    /// themes to white.
     pub accent: [f32; 3],
     _pad1: f32,
     pub mod_accent: [f32; 3],
@@ -111,11 +121,25 @@ pub struct VisualUniforms {
     _pad3: f32,
     pub text: [f32; 3],
     _pad4: f32,
-    /// 128 band levels (dBFS, -90..0) packed as 4 per vec4 => 32 vec4.
-    pub bands0: [f32; 4],
-    pub bands1: [f32; 4],
-    pub bands2: [f32; 4],
-    pub bands3: [f32; 4],
+    /// All 128 band levels (dBFS -90..0 normalized to 0..1), 4 per vec4.
+    pub bands: [[f32; 4]; 32],
+    /// 128 real mono waveform points (-1..1), stride-2 from the 256 L/R scope.
+    pub scope: [[f32; 4]; 32],
+}
+
+// Layout guards: keep Rust and WGSL in lockstep.
+const _: () = assert!(std::mem::size_of::<VisualUniforms>() == 1152);
+const _: () = assert!(std::mem::offset_of!(VisualUniforms, accent) == 64);
+const _: () = assert!(std::mem::offset_of!(VisualUniforms, bands) == 128);
+const _: () = assert!(std::mem::offset_of!(VisualUniforms, scope) == 640);
+
+/// sRGB transfer function -> linear light (inverse of the framebuffer encode).
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 impl VisualUniforms {
@@ -124,27 +148,33 @@ impl VisualUniforms {
         style: VisualStyle,
         ceiling: u32,
         reduced_motion: bool,
+        paused: bool,
         time: f32,
         palette: &super::super::theme::Palette,
     ) -> Self {
-        let mut bands = [0.0f32; BANDS];
-        bands.copy_from_slice(&snap.bands);
-        // Pack 128 bands into 32 vec4 (4 bands each), normalized -90..0 -> 0..1.
-        let pack = |start: usize| -> [f32; 4] {
-            let mut v = [0.0f32; 4];
+        // Pack ALL 128 bands into 32 vec4, normalized -90..0 dBFS -> 0..1.
+        // (Uploading only the first 16 froze every style above ~45 Hz.)
+        let mut bands = [[0.0f32; 4]; 32];
+        for q in 0..BANDS / 4 {
             for i in 0..4 {
-                let db = bands[start + i].clamp(-90.0, 0.0);
-                v[i] = (db + 90.0) / 90.0;
+                let db = snap.bands[q * 4 + i].clamp(-90.0, 0.0);
+                bands[q][i] = (db + 90.0) / 90.0;
             }
-            v
-        };
-        // Palette colors are packed 0xRRGGBBAA (see `parse_hex_color` and
-        // `widgets::color`), so extract R/G/B from the high bytes.
+        }
+        // Pack 128 real mono waveform points (stride-2 over the 256 L/R scope).
+        let mut scope = [[0.0f32; 4]; 32];
+        for k in 0..BANDS {
+            let j = k * 2;
+            let mono = (snap.scope[j * 2] + snap.scope[j * 2 + 1]) * 0.5;
+            scope[k / 4][k % 4] = mono.clamp(-1.0, 1.0);
+        }
+        // Palette colors are packed 0xRRGGBBAA; extract sRGB bytes then decode
+        // to linear light for the sRGB framebuffer.
         let rgb = |c: u32| -> [f32; 3] {
             [
-                ((c >> 24) & 0xff) as f32 / 255.0,
-                ((c >> 16) & 0xff) as f32 / 255.0,
-                ((c >> 8) & 0xff) as f32 / 255.0,
+                srgb_to_linear(((c >> 24) & 0xff) as f32 / 255.0),
+                srgb_to_linear(((c >> 16) & 0xff) as f32 / 255.0),
+                srgb_to_linear(((c >> 8) & 0xff) as f32 / 255.0),
             ]
         };
         Self {
@@ -162,7 +192,8 @@ impl VisualUniforms {
             correlation_valid: if snap.correlation_valid { 1.0 } else { 0.0 },
             source_available: if snap.source_available { 1.0 } else { 0.0 },
             invalid_source: if snap.invalid_source { 1.0 } else { 0.0 },
-            _pad0: [0.0; 2],
+            paused: if paused { 1.0 } else { 0.0 },
+            aspect: 1.0, // overwritten by VisualPipeline::prepare from bounds
             accent: rgb(palette.accent),
             _pad1: 0.0,
             mod_accent: rgb(palette.mod_accent),
@@ -171,10 +202,8 @@ impl VisualUniforms {
             _pad3: 0.0,
             text: rgb(palette.text),
             _pad4: 0.0,
-            bands0: pack(0),
-            bands1: pack(4),
-            bands2: pack(8),
-            bands3: pack(12),
+            bands,
+            scope,
         }
     }
 }
@@ -202,6 +231,9 @@ mod tests {
         let mut snap = VisualSnapshot::blank(1);
         snap.bands[0] = 0.0;
         snap.bands[1] = -90.0;
+        snap.bands[127] = 0.0; // the top band must reach the GPU too
+        snap.scope[0] = 0.5;
+        snap.scope[1] = 0.5;
         snap.rms = 0.5;
         let palette = super::super::super::theme::Palette::midnight();
         let u = VisualUniforms::from_snapshot(
@@ -209,14 +241,26 @@ mod tests {
             VisualStyle::SpectralFlow,
             2048,
             false,
+            false,
             1.0,
             &palette,
         );
         assert_eq!(u.style, 0);
         assert_eq!(u.instance_ceiling, 2048);
         assert_eq!(u.reduced_motion, 0.0);
-        assert!((u.bands0[0] - 1.0).abs() < 1e-6);
-        assert!(u.bands0[1].abs() < 1e-6);
-        assert!(u.accent[0] > 0.0);
+        assert!((u.bands[0][0] - 1.0).abs() < 1e-6);
+        assert!(u.bands[0][1].abs() < 1e-6);
+        assert!((u.bands[31][3] - 1.0).abs() < 1e-6);
+        assert!((u.scope[0][0] - 0.5).abs() < 1e-6);
+        // sRGB-decoded: midnight background 17/255 sRGB is ~0.0056 linear.
+        assert!(u.background[0] < 0.01, "palette must be linear, got {:?}", u.background);
+        assert!(u.accent[2] > 0.5);
+    }
+
+    #[test]
+    fn srgb_decode_matches_transfer_function() {
+        assert!((srgb_to_linear(0.0) - 0.0).abs() < 1e-9);
+        assert!((srgb_to_linear(1.0) - 1.0).abs() < 1e-6);
+        assert!((srgb_to_linear(0.5) - 0.2140).abs() < 1e-3);
     }
 }

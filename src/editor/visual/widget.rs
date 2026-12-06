@@ -28,6 +28,8 @@ pub struct VisualProgram {
     pub style: VisualStyle,
     pub quality: Quality,
     pub reduced_motion: bool,
+    /// Animation pause: freezes decorative phase, levels stay live.
+    pub paused: bool,
     pub palette: Palette,
     /// Newest snapshot consumed by `visual_element` (None => idle/blank).
     pub snapshot: Option<VisualSnapshot>,
@@ -56,6 +58,7 @@ impl Program<Message> for VisualProgram {
                 self.style,
                 self.quality.instance_ceiling(),
                 self.reduced_motion,
+                self.paused,
                 time,
                 &self.palette,
             ),
@@ -64,6 +67,7 @@ impl Program<Message> for VisualProgram {
                 self.style,
                 self.quality.instance_ceiling(),
                 self.reduced_motion,
+                self.paused,
                 0.0,
                 &self.palette,
             ),
@@ -94,7 +98,8 @@ impl canvas::Program<Message> for FallbackCanvas {
         let h = rect.height;
         f.fill_rectangle(Point::ORIGIN, rect.size(), super::super::widgets::color(self.palette.display));
         if let Some(snap) = &self.snapshot {
-            // Spectrum bars from the 128 bands.
+            // Spectrum bars from the 128 bands. The accent is saturated in both
+            // light and dark themes, so it stays legible on either display well.
             let bars = 64usize;
             for i in 0..bars {
                 let lvl = snap.bands[i * 2].clamp(-90.0, 0.0);
@@ -107,6 +112,25 @@ impl canvas::Program<Message> for FallbackCanvas {
                     super::super::widgets::color(self.palette.accent),
                 );
             }
+            // Real mono waveform polyline (stride-2 over the 256 L/R scope).
+            let path = canvas::Path::new(|p| {
+                for k in 0..128 {
+                    let j = k * 2;
+                    let mono = (snap.scope[j * 2] + snap.scope[j * 2 + 1]) * 0.5;
+                    let pt = Point::new(k as f32 / 127.0 * w, h * 0.5 - mono.clamp(-1.0, 1.0) * h * 0.35);
+                    if k == 0 {
+                        p.move_to(pt);
+                    } else {
+                        p.line_to(pt);
+                    }
+                }
+            });
+            f.stroke(
+                &path,
+                canvas::Stroke::default()
+                    .with_color(super::super::widgets::color(self.palette.text))
+                    .with_width(1.5),
+            );
         }
         vec![f.into_geometry()]
     }
@@ -130,6 +154,7 @@ pub fn visual_element(
             style,
             quality: ui.quality,
             reduced_motion: ui.reduced_motion,
+            paused: ui.animation_pause,
             palette: *palette,
             snapshot,
         };
@@ -138,13 +163,22 @@ pub fn visual_element(
             .height(nice_plug_iced::iced::Length::Fixed(430.0))
             .into()
     } else {
-        // Canvas fallback: truthful static spectrum from the last snapshot.
-        canvas(FallbackCanvas {
-            snapshot,
-            palette: *palette,
-        })
-        .width(Fill)
-        .height(430)
+        // Canvas fallback: truthful spectrum + real waveform from the last
+        // snapshot, with a visible status label (never pretend the GPU ran).
+        nice_plug_iced::iced::widget::column![
+            canvas(FallbackCanvas {
+                snapshot,
+                palette: *palette,
+            })
+            .width(Fill)
+            .height(430),
+            super::super::widgets::mono(
+                "CANVAS FALLBACK - GPU shader path unavailable",
+                11,
+                palette.disabled,
+            ),
+        ]
+        .spacing(4)
         .into()
     }
 }

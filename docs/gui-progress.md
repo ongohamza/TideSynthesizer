@@ -463,6 +463,32 @@ Added: `lightningcss =1.0.0-alpha.72` (default-features=false), `rfd =0.17.2`
 - Deferred (recorded, not cleared): inherited audio defects (`docs/gui-known-audio-defects.md`); ASIO
   runtime; physical Windows WASAPI/ASIO/embedded-editor checks (Wine validates compatibility only).
 
+### Visualizer fix (post user review)
+
+User reported: visualizers barely visible on light themes, lacking detail, and Aurora
+Rings not responding with a bar-slab over them. Root causes found and fixed (visual
+module only; DSP/params/vendor/queues untouched):
+- **Color space**: uniforms fed sRGB bytes into a linear-workflow `Rgba8UnormSrgb`
+  surface, washing dark themes to slate and clipping light themes to white. Now
+  sRGB-decoded to linear; dark themes keep additive glow, light themes use saturated-ink
+  alpha-over (luminance-gated) so ribbons stay legible on near-white backgrounds.
+- **Only 16 of 128 bands uploaded** froze every style above ~45 Hz. Now all 128 bands +
+  128 real mono scope points uploaded (`array<vec4<f32>,32>` each); `band()`/`scope()`
+  index them correctly. Signal Lab draws the REAL waveform (was a synthetic sine).
+- **Aurora terrain was a solid bar-slab** over stretched ellipses. Now circular
+  (aspect-corrected) rings driven by real rms/bands/centroid + a restrained bottom ridge.
+- **Dead uniforms wired**: quality ceilings (Eco/Balanced/High now differ), animation
+  pause (freezes geometry, levels live), reduced motion (~10% drift, frozen particles),
+  invalid-source desaturation. Fallback canvas gained real waveform + a visible
+  `CANVAS FALLBACK` label.
+- Added WGSL naga parse/validate + headless pipeline-creation tests (a dropped `@vertex`
+  once caused a runtime entry-point panic; now guarded).
+
+Verification: `gui-review/native-visual-fix.py` 40/40 (4 styles x {Midnight, Ivory, Silver}
+x {idle, held}: exact theme bg, audio response, light-theme ink contrast, ring
+circularity; plus reduced/pause/Eco/High). Input/lifecycle 15/15. Tests 52/52 CLAP,
+61/61 standalone. Captures in `gui-review/shots/native-visual-fix/`.
+
 ### Next boundary
 
 The user supplies the audio-engine/effect plan later. Knobs stay inert; the old 21-stage roadmap is not

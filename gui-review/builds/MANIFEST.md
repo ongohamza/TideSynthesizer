@@ -25,14 +25,21 @@ Cargo env for every command:
 All four EXIT 0. 12 pre-existing warnings each (inherited DSP dead-code + 2 vendor
 `nice-plug` unused-var); no new warnings introduced by prompt 05.
 
+Re-staged after the visualizer fix (linear-light compositing, full 128-band + real
+scope upload, circular Aurora rings, restrained terrain, real Signal Lab waveform,
+light-theme ink legibility, quality/pause/reduced/invalid wired). Prior hashes
+(pre-visual-fix) are recorded in the SDD ledger. Tests now 52/52 CLAP, 61/61 standalone
+(incl. WGSL naga parse/validate + headless pipeline-creation guards). Native visual
+matrix `gui-review/native-visual-fix.py` 40/40; input/lifecycle 15/15.
+
 ## Staged artifacts + SHA-256
 
 | artifact | path | sha256 |
 |---|---|---|
-| Linux CLAP | gui-review/builds/linux/clap/libtide.so | c7a24f20004240ebbe97375d075934e5a2b00754d9391bf484320afc067ff8f8 |
-| Linux standalone | gui-review/builds/linux/standalone/tide | e6bc00b11befba9b61ee669f5219b8548b19ab92dec6da7afb7eb2c8ccf031c9 |
-| Windows CLAP | gui-review/builds/windows/clap/tide.dll | 7d6c15f9f5ba31f56364b94eae3750e143c09f802f8ed696b2b589d867704ace |
-| Windows standalone | gui-review/builds/windows/standalone/tide.exe | f5a4f74b7f5f6ab4cd38efd9d579d82d48b054408cf015348f21ef0f6583e474 |
+| Linux CLAP | gui-review/builds/linux/clap/libtide.so | b63241d19c33185f22dbf67c883a7ae3d01c83a8ed09e9a56ebedf45b4619ed8 |
+| Linux standalone | gui-review/builds/linux/standalone/tide | 2d7c739c979ebc27f9e7792d437d9439a50f8830066cc93850fbd3ea176cab6b |
+| Windows CLAP | gui-review/builds/windows/clap/tide.dll | d04336831a201983a22242d614553633e13d4083d5b91542551caebe2a228081 |
+| Windows standalone | gui-review/builds/windows/standalone/tide.exe | 5d5d4d11ea45de069fb4bbdb84ea9270a7dbc347b757308d5c853095cb6b00bf |
 
 ## Feature-isolation evidence (CLAP lib tree has NO cpal audio)
 
