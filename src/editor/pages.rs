@@ -588,7 +588,7 @@ fn live_by_id(p: &Palette, controls: &Controls, pid: &str, label: &str, d: f32) 
         let readout = ptr.normalized_value_to_string(frac, true);
         match ptr.step_count() {
             None => widgets::knob_live(p, pid, label, frac, readout, d),
-            Some(2) => widgets::toggle_live(p, pid, label, frac > 0.5),
+            Some(1) => widgets::toggle_live(p, pid, label, frac > 0.5), // BoolParam
             Some(_) => widgets::cycle_live(p, pid, label, readout),
         }
     }

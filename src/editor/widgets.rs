@@ -14,7 +14,7 @@ use super::theme::Palette;
 use super::{GestureAction, Message};
 use nice_plug_iced::iced::{
     self, Border, Color, Element, Fill, Point, Rectangle, Size,
-    widget::{button, canvas, column, container, row, text, tooltip},
+    widget::{button, canvas, column, container, row, space::Space, text, tooltip},
 };
 
 /// 0xRRGGBBAA to iced color, honoring the alpha byte (e.g. translucent raised).
@@ -231,18 +231,24 @@ impl canvas::Program<Message> for KnobLive {
 /// A live boolean toggle (power/enable): click flips the host bool param.
 pub fn toggle_live(p: &Palette, id: &str, label: &str, on: bool) -> Element<'static, Message> {
     let p = *p;
-    let dot = canvas(InertDot { on, p }).width(14).height(14);
+    let dot_color = if on { p.accent } else { p.disabled };
+    let dot = container(Space::new().width(10).height(10))
+        .width(12).height(12)
+        .style(move |_| container::Style {
+            background: Some(color(dot_color).into()),
+            border: Border { radius: 6.0.into(), ..Default::default() },
+            ..Default::default()
+        });
     let col = column![
         row![dot, mono(label.to_string(), p.font_small as u32, p.muted)].spacing(6),
         mono(if on { "ON" } else { "OFF" }, p.font_small as u32, if on { p.accent } else { p.disabled }),
     ]
     .spacing(2);
-    let content = hint_tooltip(&p, col, format!("{} — click to toggle", label));
-    button(content)
+    let btn = button(col)
         .padding(0)
         .style(|_, _| button::Style::default())
-        .on_press(Message::ParamGestureById(id.to_string(), GestureAction::Toggle))
-        .into()
+        .on_press(Message::ParamGestureById(id.to_string(), GestureAction::Toggle));
+    hint_tooltip(&p, btn, format!("{} — click to toggle", label))
 }
 
 /// A live discrete selector (enum/int): click steps +1, wheel steps ±, right-click -1.
