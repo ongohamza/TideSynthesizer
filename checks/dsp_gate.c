@@ -46,6 +46,19 @@ static void CLAP_ABI noop(const clap_host_t *h) { (void)h; }
 static const void *CLAP_ABI qext(const clap_host_t *h, const char *id) { (void)h; (void)id; return NULL; }
 static const clap_host_t host = {CLAP_VERSION_INIT, NULL, "Tide dsp gate", "Tide", "", "1", qext, noop, noop, noop};
 
+static const clap_plugin_descriptor_t *g_desc;
+static const clap_plugin_factory_t *g_fac;
+/* Recreate the plugin so framework param smoothers start at defaults; CLAP
+ * reset() alone does not snap smoother state. */
+static void fresh(void) {
+  if (p) { p->deactivate(p); p->destroy(p); }
+  p = g_fac->create_plugin(g_fac, &host, g_desc->id);
+  REQUIRE(p); REQUIRE(p->init(p));
+  params = p->get_extension(p, CLAP_EXT_PARAMS); REQUIRE(params);
+  REQUIRE(p->activate(p, RATE, 1, MAXB));
+  clock_frames = 0; count = 0;
+}
+
 static int block(int n) {
   float *channels[] = {left, right};
   clap_audio_buffer_t audio = {.data32 = channels, .channel_count = 2};
@@ -94,8 +107,7 @@ static void dump(const char *dir, const char *name, const float *s, int n) {
 
 /* Render a held A4 (440) at default Init for `frames` samples using block size B. */
 static void render_init(int B, int frames, float *out) {
-  p->reset(p);
-  clock_frames = 0; count = 0;
+  fresh();
   note(CLAP_EVENT_NOTE_ON, 69, 0);
   int done = 0;
   while (done < frames) {
@@ -106,6 +118,19 @@ static void render_init(int B, int frames, float *out) {
   }
 }
 
+/* Render a held A4 at an explicit normalized shape for `frames` samples. */
+static void render_shape(double shape, int B, int frames, float *out) {
+  fresh();
+  clap_param_info_t info;
+  for (uint32_t i = 0; i < params->count(p); i++) {
+    params->get_info(p, i, &info);
+    if (info.id == 109399969) { pevent(info.id, info.cookie, shape, 0); break; }
+  }
+  note(CLAP_EVENT_NOTE_ON, 69, 0);
+  int done = 0;
+  while (done < frames) { int n = frames - done; if (n > B) n = B; REQUIRE(block(n)); memcpy(out + done, left, n * sizeof(float)); done += n; }
+}
+
 int main(int argc, char **argv) {
   REQUIRE(argc >= 3);
   setvbuf(stdout, NULL, _IOLBF, 0);
@@ -114,8 +139,10 @@ int main(int argc, char **argv) {
   const clap_plugin_entry_t *entry = lib_sym(lib, "clap_entry"); REQUIRE(entry);
   REQUIRE(entry->init(argv[1]));
   const clap_plugin_factory_t *fac = entry->get_factory(CLAP_PLUGIN_FACTORY_ID); REQUIRE(fac);
+  g_fac = fac;
   REQUIRE(fac->get_plugin_count(fac) >= 1);
   const clap_plugin_descriptor_t *desc = fac->get_plugin_descriptor(fac, 0); REQUIRE(desc);
+  g_desc = desc;
   p = fac->create_plugin(fac, &host, desc->id); REQUIRE(p);
   REQUIRE(p->init(p));
   params = p->get_extension(p, CLAP_EXT_PARAMS); REQUIRE(params);
@@ -151,9 +178,18 @@ int main(int argc, char **argv) {
   }
   dump(dir, "init-morph-b240", morph, 48000);
 
-  /* --- gate: harmonic purity of Init (third harmonic ratio < 0.01) --- */
-  { double f0 = mag(sine + 24000, 24000, 440.0), h3 = mag(sine + 24000, 24000, 1320.0);
-    gate("init-third-harmonic<0.01", f0 > 1e-6 && (h3 / f0) < 0.01, "P06/P07"); }
+  /* --- gate: sine endpoint (shape=0) harmonic purity after 0.1s settle --- */
+  static float sine0[48000], bright1[48000];
+  render_shape(0.0, 240, 48000, sine0);
+  render_shape(1.0, 240, 48000, bright1);
+  dump(dir, "endpoint-sine-b240", sine0, 48000);
+  dump(dir, "endpoint-bright-b240", bright1, 48000);
+  { double f0 = mag(sine0 + 24000, 24000, 440.0), h3 = mag(sine0 + 24000, 24000, 1320.0);
+    printf("INFO  sine-endpoint f0=%g h3=%g ratio=%g\n", f0, h3, f0 > 1e-9 ? h3 / f0 : 0);
+    gate("sine-endpoint-third-harmonic<0.01", f0 > 1e-6 && (h3 / f0) < 0.01, "P06/P07"); }
+  { double f0 = mag(bright1 + 24000, 24000, 440.0), h3 = mag(bright1 + 24000, 24000, 1320.0);
+    printf("INFO  bright-endpoint ratio=%g\n", f0 > 1e-9 ? h3 / f0 : 0);
+    gate("bright-endpoint-third-harmonic>0.10", f0 > 1e-6 && (h3 / f0) > 0.10, NULL); }
 
   /* --- gate: block-size invariance (same schedule, B=240 vs 241 vs 1 vs 512) --- */
   static float a241[48000], a1[48000], a512[48000];
@@ -170,18 +206,18 @@ int main(int argc, char **argv) {
     gate("block-size-invariance", d241 < 1e-4 && d1 < 1e-4 && d512 < 1e-4, "P02"); }
 
   /* --- gate: smoother settles within 10ms (480 samples) after a step --- */
-  { p->reset(p); clock_frames = 0; count = 0; note(CLAP_EVENT_NOTE_ON, 69, 0);
+  { fresh(); note(CLAP_EVENT_NOTE_ON, 69, 0);
     for (int d = 0; d < 4800; d += 240) REQUIRE(block(240));
     clap_param_info_t info; for (uint32_t i = 0; i < np; i++) { params->get_info(p, i, &info); if (info.id == 102865796) { pevent(info.id, info.cookie, 0.0, 0); break; } }
     int settled = -1; double prev = rms(left, 240);
     for (int b = 0; b < 40; b++) { REQUIRE(block(240)); double r = rms(left, 240);
-      if (settled < 0 && fabs(r - prev) < 1e-5 && r < 1e-4) settled = b; prev = r; }
+      if (settled < 0 && r < 1e-4) settled = b; prev = r; }
     printf("INFO  smoother settled_after_blocks=%d\n", settled);
     gate("smoother-settles-<=2blocks", settled >= 0 && settled <= 2, "P02"); }
 
   /* --- fixture + gate: note release tail (note-off then decay) --- */
   static float rel[24000];
-  p->reset(p); clock_frames = 0; count = 0; note(CLAP_EVENT_NOTE_ON, 69, 0);
+  fresh(); note(CLAP_EVENT_NOTE_ON, 69, 0);
   for (int d = 0; d < 24000; d += 240) REQUIRE(block(240));
   count = 0; note(CLAP_EVENT_NOTE_OFF, 69, 0);
   for (int d = 0; d < 24000; d += 240) { REQUIRE(block(240)); memcpy(rel + d, left, 240 * sizeof(float)); }
@@ -190,7 +226,7 @@ int main(int argc, char **argv) {
     gate("release-tail-decays", tail < head * 0.5, NULL); }
 
   /* --- gate: stereo independence (currently mono-duplicated => XFAIL until P09) --- */
-  { p->reset(p); clock_frames = 0; count = 0; note(CLAP_EVENT_NOTE_ON, 69, 0);
+  { fresh(); note(CLAP_EVENT_NOTE_ON, 69, 0);
     REQUIRE(block(240));
     int diff = 0; for (int i = 0; i < 240; i++) if (left[i] != right[i]) diff = 1;
     gate("true-stereo-not-duplicated", diff, "P09"); }

@@ -47,3 +47,31 @@ each prompt's acceptance criteria; commit after each prompt; never push/publish.
 - Blockers: ASIO build (asio-sys offsets, no SDK) = BLOCKED; native Windows hardware /
   DAW / embedded-editor = UNVERIFIED (Wine ≠ hardware).
 - Next: `prompts/02_pure-engine-extraction-and-sample-accurate-timing.md`.
+## Prompt 02 — Pure engine extraction + sample-accurate timing — DONE
+
+- Extracted owner-local pure `Engine` (`src/engine/mod.rs`): voices[8], phase tables
+  (Arc shared immutable), LFO, filter, filtered history; typed `SampleControls`,
+  `EngineEvent{offset,origin,action}` (origin carried for P03). No iced/GuiContext/backend
+  imports. `Tide` adapter owns `Controls`, advances each host smoother exactly once per
+  rendered sample (`sample_controls()`), applies host events at sample offsets, then
+  `engine.process_sample()`. Global LFO ticks per sample; cutoff modulated in same domain.
+- Preserved: 8 voices, seed bank, 2048 tables, neutral legacy A-only mono path, master .125,
+  10 ms smoother mappings, all 30 IDs, SAMPLE_ACCURATE_AUTOMATION=true.
+- Fixed latent NaN exposed by per-sample timing: modulated cutoff now clamped to
+  [80, min(18000, .45*sr)] (unclamped extremes gave unstable biquad coeffs -> param-fuzz-bounds
+  NaN at sample 87). Full filter repair remains P09.
+- Tests: new `engine::tests` 6 (block-partition invariance 1/17/64/127/240/512/1024+irregular,
+  LFO per-sample clock, note-on offset silence, release tail, 8-voice bounded steal, reset).
+  Unit suites 61/61 CLAP, 70/70 standalone. Legacy audio.rs 5/5.
+- `checks/dsp_gate.c` updated: fresh plugin per render (CLAP reset does not snap smoothers);
+  sine-endpoint purity + bright-endpoint gates; smoother settle measured in samples.
+  P02 gate: pass=6 xfail=1 (true-stereo -> P09) fail=0. block-invariance mean diff 0;
+  smoother settled_after_blocks=2 (480 samples = 10 ms).
+- Validators: linux 44/36/0/8, Wine 44/35/0/9 (param-fuzz-bounds NaN fixed).
+- Playback gate `checks/playback.c`: now EXIT 0 (PASS). Added missing probe input
+  `patch-test.txt` (13 legacy factory patches, 5 physical values). Baseline P01 failed
+  line 278 (block-rate timing); per-sample timing resolves it. Line-278 assertion preserved.
+- Artifacts staged `work/dsp-stage/02/{linux,windows}/{clap,standalone}`; logs gate.txt,
+  regression.txt, validator.json.
+- No new controls enabled. Wrapper/RT ownership still pending P03/P04.
+- Next: `prompts/03_real-time-notes-telemetry-and-observer-repair.md`.

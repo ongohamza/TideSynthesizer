@@ -1,4 +1,5 @@
 mod dsp;
+mod engine;
 mod bank;
 mod frames;
 mod presets;
@@ -150,31 +151,13 @@ impl Default for Controls {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-struct Voice {
-    active: bool,
-    held: bool,
-    key: u8,
-    channel: u8,
-    id: Option<i32>,
-    velocity: f32,
-    phase: f32,
-    increment: f32,
-    level: f32,
-    envelope: envelope::Envelope,
-}
 const N: usize = 2048;
 pub struct Tide {
     controls: Arc<Controls>,
     editor: Arc<IcedEditorState>,
     notifier: PollSubNotifier,
-    tables: Box<[[f32; N]]>,
-    voices: [Voice; 8],
-    steal: usize,
-    rate: f32,
-    filtered: f32,
-    lfo: modulation::Lfo,
-    filter: filter::Filter,
+    tables: Arc<[[f32; N]]>,
+    engine: engine::Engine,
     active_keys: Arc<Mutex<HashSet<(u8, u8)>>>,
     /// Bounded keyboard lane consumer (audio side). The producer lives in
     /// `note_producer_slot`, shared with the editor Panel.
@@ -304,13 +287,14 @@ impl AnalysisWorker {
 }
 impl Default for Tide {
     fn default() -> Self {
-        let mut tables = vec![[0.; N]; bank::COUNT].into_boxed_slice();
+        let mut tables_vec = vec![[0.; N]; bank::COUNT].into_boxed_slice();
         for i in 0..N {
             let angle = i as f32 * std::f32::consts::TAU / N as f32;
-            for (index, table) in tables.iter_mut().enumerate() {
+            for (index, table) in tables_vec.iter_mut().enumerate() {
                 table[i] = bank::sample(index, angle);
             }
         }
+        let tables: Arc<[[f32; N]]> = Arc::from(tables_vec);
         // Bounded keyboard lane + output observer + analysis worker are created
         // once here (non-audio owner) so `process` can drain the consumer and
         // tap the output from the first callback. The producer slot and cancel
@@ -341,13 +325,8 @@ impl Default for Tide {
                     .unwrap_or(1.0),
             ),
             notifier,
-            tables,
-            voices: [Voice::default(); 8],
-            steal: 0,
-            rate: 48000.,
-            filtered: 0.,
-            lfo: modulation::Lfo::default(),
-            filter: filter::Filter::default(),
+            tables: tables.clone(),
+            engine: engine::Engine::new(tables, 48000.),
             active_keys: Arc::new(Mutex::new(HashSet::new())),
             note_consumer: Some(note_consumer),
             note_producer_slot,
@@ -361,28 +340,10 @@ impl Default for Tide {
 }
 impl Tide {
     fn start_note(&mut self, key: u8, channel: u8, id: Option<i32>, velocity: f32) {
-        let i = self
-            .voices
-            .iter()
-            .position(|v| !v.active)
-            .unwrap_or(self.steal);
-        self.steal = (i + 1) % self.voices.len();
-        let mut voice = Voice {
-            active: true,
-            held: true,
-            key,
-            channel,
-            id,
-            velocity,
-            increment: 440. * 2f32.powf((key as f32 - 69.) / 12.) / self.rate,
-            ..Voice::default()
-        };
-        // Trigger the expanded envelope (neutral path uses the legacy helper).
         let attack_ms = self.controls.attack.value();
-        let attack_samples = (self.rate * attack_ms / 1000.0).max(1.0) as u32;
         let sustain = self.controls.env_sustain.value();
-        voice.envelope.trigger(attack_samples, sustain);
-        self.voices[i] = voice;
+        self.engine
+            .start_note(key, channel, id, velocity, attack_ms, sustain);
         self.active_keys.lock().unwrap().insert((key, channel));
     }
     fn stop_note(
@@ -392,22 +353,33 @@ impl Tide {
         id: Option<i32>,
         choke: bool,
     ) {
-        for v in &mut self.voices {
-            if key.is_none_or(|k| k == v.key)
-                && channel.is_none_or(|c| c == v.channel)
-                && id.is_none_or(|id| Some(id) == v.id)
-            {
-                v.held = false;
-                let release_ms = self.controls.release.value();
-                let release_samples = (self.rate * release_ms / 1000.0).max(1.0) as u32;
-                v.envelope.note_off(release_samples);
-                if choke {
-                    v.active = false;
-                }
-            }
-        }
+        let release_ms = self.controls.release.value();
+        self.engine.stop_note(key, channel, id, choke, release_ms);
         if let (Some(key), Some(channel)) = (key, channel) {
             self.active_keys.lock().unwrap().remove(&(key, channel));
+        }
+    }
+    /// Per-sample numeric control snapshot. Each host smoother's `next()` is
+    /// called exactly once per rendered sample (never per voice / per block).
+    fn sample_controls(&self) -> engine::SampleControls {
+        let p = &self.controls;
+        engine::SampleControls {
+            shape: p.shape.smoothed.next(),
+            attack_ms: p.attack.smoothed.next(),
+            release_ms: p.release.smoothed.next(),
+            decay_ms: p.env_decay.smoothed.next(),
+            sustain: p.env_sustain.smoothed.next(),
+            level: p.level.smoothed.next(),
+            cutoff: p.tone.smoothed.next(),
+            resonance: p.filter_resonance.smoothed.next(),
+            drive: p.filter_drive.smoothed.next(),
+            mix: p.filter_mix.smoothed.next(),
+            lfo_hz: p.lfo_hz.smoothed.next(),
+            lfo_phase: p.lfo_phase.smoothed.next(),
+            lfo_smooth: p.lfo_smooth.smoothed.next(),
+            lfo_on: p.lfo_on.value(),
+            lfo_shape: p.lfo_shape.value(),
+            filter_mode: p.filter_mode.value(),
         }
     }
     fn event(&mut self, event: NoteEvent<()>) {
@@ -538,8 +510,8 @@ impl Plugin for Tide {
     ) -> bool {
         let rate = c.sample_rate;
         let changed = (rate as u32) != self.rate_epoch.load(std::sync::atomic::Ordering::Relaxed);
-        self.rate = rate;
         if changed {
+            self.engine.set_rate(rate);
             // Device restart: invalidate UI-owned note generations so stale
             // queued notes are discarded, and reset the output observer so the
             // analyzer resumes with the new rate/window.
@@ -553,8 +525,7 @@ impl Plugin for Tide {
         true
     }
     fn reset(&mut self) {
-        self.voices.fill(Voice::default());
-        self.filtered = 0.;
+        self.engine.reset();
         self.active_keys.lock().unwrap().clear();
     }
     fn process(
@@ -600,114 +571,24 @@ impl Plugin for Tide {
             }
         }
         let mut event = ctx.next_event();
-        // Extract smoothed/modulated values before the loop so the immutable
-        // borrow of self.controls ends before self.event() needs &mut self.
-        let (shape, attack_ms, release_ms, decay_ms, sustain, level, base_cutoff, filter_resonance, filter_drive, filter_mix, lfo_hz, lfo_phase, lfo_smooth) = {
-            let p = &self.controls;
-            (
-                p.shape.smoothed.next(),
-                p.attack.smoothed.next(),
-                p.release.smoothed.next(),
-                p.env_decay.smoothed.next(),
-                p.env_sustain.smoothed.next(),
-                p.level.smoothed.next(),
-                p.tone.smoothed.next(),
-                p.filter_resonance.smoothed.next(),
-                p.filter_drive.smoothed.next(),
-                p.filter_mix.smoothed.next(),
-                p.lfo_hz.smoothed.next(),
-                p.lfo_phase.smoothed.next(),
-                p.lfo_smooth.smoothed.next(),
-            )
-        };
-        let (lfo_on, lfo_shape, filter_mode) = {
-            let p = &self.controls;
-            (p.lfo_on.value(), p.lfo_shape.value(), p.filter_mode.value())
-        };
-        let attack = 1000. / (self.rate * attack_ms);
-        let release = 1000. / (self.rate * release_ms);
-        let attack_samples = (self.rate * attack_ms / 1000.0).max(1.0) as u32;
-        let decay_samples = (self.rate * decay_ms / 1000.0).max(0.0) as u32;
-        let legacy_envelope = decay_ms <= 0.0 && sustain >= 0.999;
-
-        // LFO 1 — global modulation oscillator.
-        let mut lfo_state = self.lfo;
-        let lfo_output = lfo_state.tick(lfo_hz, lfo_smooth, self.rate, lfo_phase, lfo_shape, lfo_on);
-        self.lfo = lfo_state;
-
-        // Cutoff with LFO modulation (±0.5 octaves).
-        let cutoff = base_cutoff * 2.0_f32.powf(lfo_output * 0.5);
-
-        let legacy_filter = matches!(filter_mode, FilterMode::LegacyLP6);
-
-        let alpha = 1. - (-std::f32::consts::TAU * cutoff / self.rate).exp();
-        let (left, right, fraction) = bank::position(shape);
-
-        let open_flag = self.editor.is_open();
         let loop_start = rt_trace.then(std::time::Instant::now);
         for (i, channels) in buffer.iter_samples().enumerate() {
+            // Host events at their exact sample offsets (wrapper sub-block split).
             while event.as_ref().is_some_and(|e| e.timing() <= i as u32) {
                 self.event(event.take().unwrap());
                 event = ctx.next_event();
             }
-            let mut sum = 0.;
-            for v in &mut self.voices {
-                if !v.active {
-                    continue;
-                }
-                if legacy_envelope {
-                    // Original attack/release helper path — unchanged.
-                    v.level = if v.held {
-                        dsp::attack(v.level, attack)
-                    } else {
-                        dsp::release(v.level, release)
-                    };
-                } else {
-                    // Expanded ADSR path.
-                    v.level = v.envelope.tick(attack_samples, decay_samples);
-                }
-                if !v.held && v.level <= 0. {
-                    v.active = false;
-                    continue;
-                }
-                let x = v.phase * N as f32;
-                let j = x as usize % N;
-                let k = (j + 1) % N;
-                let sample = |t: &[f32; N]| t[j] + (t[k] - t[j]) * x.fract();
-                let wave = if v.increment * 5. < 0.5 {
-                    dsp::blend(sample(&self.tables[left]), sample(&self.tables[right]), fraction)
-                } else {
-                    sample(&self.tables[0])
-                };
-                sum += wave * v.level * v.velocity;
-                v.phase = (v.phase + v.increment).fract();
-            }
-            let driven = filter::drive(sum, filter_drive);
-            let processed = if legacy_filter {
-                // Original one-pole helper path — unchanged.
-                dsp::lowpass(self.filtered, driven, alpha)
-            } else {
-                // New biquad filter path.
-                self.filter.mode = filter_mode;
-                self.filter.process(driven, cutoff, filter_resonance, self.rate)
-            };
-            // Mix dry and processed.
-            self.filtered = filter::mix(sum, processed, filter_mix);
-            // Stop inaudible filter tails before they enter the subnormal range.
-            if self.filtered.abs() < 1.0e-20 {
-                self.filtered = 0.0;
-            }
-            let output = self.filtered * level * 0.125;
+            // One numeric control snapshot per rendered sample: every host
+            // smoother advances exactly once here (Prompt 02), after the events
+            // due at this sample and before synthesis. Short immutable borrow of
+            // controls ends before the mutable engine borrow.
+            let sc = self.sample_controls();
+            let output = self.engine.process_sample(&sc);
             for s in channels {
                 *s = output
             }
-            // Output observer: copy the final stereo output into the bounded
-            // accumulator. Observes only; never alters a sample or a parameter.
-            // Gated by editor visibility so a hidden/closed editor stops
-            // demanding capture (the tap only copies; audio is never affected).
-            // The demand flag tracks editor visibility: raised while the GUI is
-            // open so the Play visualizer reflects real output, dropped when it
-            // closes so a hidden editor stops demanding capture.
+            // Output observer: observes only; never alters a sample. Demand
+            // tracks editor visibility (latched per sample, repaired in P03).
             let open = self.editor.is_open();
             if let Some(tap) = self.pcm_tap.as_mut() {
                 tap.set_demanded(open);
@@ -718,7 +599,7 @@ impl Plugin for Tide {
         }
         if rt_trace {
             let loop_ns = loop_start.unwrap().elapsed().as_nanos();
-            Self::rt_report(cb_start.unwrap().elapsed(), loop_ns as u128, open_flag);
+            Self::rt_report(cb_start.unwrap().elapsed(), loop_ns as u128, self.editor.is_open());
         }
         ProcessStatus::Normal
     }
