@@ -70,6 +70,14 @@ pub struct SampleControls {
     pub b_gain: f32,
     pub b_warp: f32,
     pub b_uni: f32,
+    pub chorus_on: bool,
+    pub chorus_rate: f32,
+    pub chorus_depth: f32,
+    pub chorus_mix: f32,
+    pub delay_on: bool,
+    pub delay_time: f32,
+    pub delay_feedback: f32,
+    pub delay_mix: f32,
 }
 
 impl SampleControls {
@@ -141,6 +149,8 @@ pub struct Engine {
     filter_r: filter::Filter,
     drive_l: filter::DriveState,
     drive_r: filter::DriveState,
+    chorus: crate::effects::Chorus,
+    delay: crate::effects::Delay,
     pub warp: Arc<warp::WarpTables>,
     /// Audio-owned held-key bitmaps (no locks, no heap). Published as telemetry.
     pub ui_held: HeldBits,
@@ -162,6 +172,8 @@ impl Engine {
             filter_r: filter::Filter::default(),
             drive_l: filter::DriveState::default(),
             drive_r: filter::DriveState::default(),
+            chorus: crate::effects::Chorus::new(rate),
+            delay: crate::effects::Delay::new(rate),
             ui_held: [0; 2],
             host_held: [0; 2],
         }
@@ -188,6 +200,8 @@ impl Engine {
         self.filter_r = filter::Filter::default();
         self.drive_l = filter::DriveState::default();
         self.drive_r = filter::DriveState::default();
+        self.chorus.reset();
+        self.delay.reset();
         self.ui_held = [0; 2];
         self.host_held = [0; 2];
     }
@@ -460,7 +474,9 @@ impl Engine {
         self.filtered_r = filter::mix(sum_r, proc_r, sc.mix);
         if self.filtered_l.abs() < 1.0e-20 { self.filtered_l = 0.0; }
         if self.filtered_r.abs() < 1.0e-20 { self.filtered_r = 0.0; }
-        [self.filtered_l * sc.level * 0.125, self.filtered_r * sc.level * 0.125]
+        let (cl, cr) = self.chorus.process(self.filtered_l, self.filtered_r, sc.chorus_rate, sc.chorus_depth, sc.chorus_mix, sc.chorus_on, self.rate);
+        let (dl, dr) = self.delay.process(cl, cr, sc.delay_time, sc.delay_feedback, sc.delay_mix, sc.delay_on, self.rate);
+        [dl * sc.level * 0.125, dr * sc.level * 0.125]
     }
 }
 #[cfg(test)]
@@ -486,6 +502,8 @@ mod tests {
             lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
             a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
             b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
+            chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
+            delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
         }
     }
 
@@ -657,6 +675,8 @@ mod rt_tests {
             lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
             a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
             b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
+            chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
+            delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
         };
         crate::rt_guard::arm();
         for _ in 0..4096 { let _ = e.process_sample(&sc)[0]; }
@@ -684,6 +704,8 @@ mod osc_tests {
             lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
             a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
             b_on: false, b_position: 0.7, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
+            chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
+            delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
         }
     }
     fn render(e: &mut Engine, c: &SampleControls, n: usize) -> Vec<f32> {
@@ -758,6 +780,8 @@ mod unison_tests {
             lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
             a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
             b_on: false, b_position: 0.7, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
+            chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
+            delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
         }
     }
     #[test]

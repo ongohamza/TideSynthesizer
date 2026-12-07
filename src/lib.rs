@@ -1,4 +1,5 @@
 mod dsp;
+mod effects;
 mod engine;
 mod bank;
 mod frames;
@@ -67,6 +68,22 @@ struct Controls {
     lfo_sync: BoolParam,
     #[id = "lfo_div"]
     lfo_div: IntParam,
+    #[id = "chorus_on"]
+    chorus_on: BoolParam,
+    #[id = "chorus_rate"]
+    chorus_rate: FloatParam,
+    #[id = "chorus_depth"]
+    chorus_depth: FloatParam,
+    #[id = "chorus_mix"]
+    chorus_mix: FloatParam,
+    #[id = "delay_on"]
+    delay_on: BoolParam,
+    #[id = "delay_time"]
+    delay_time: FloatParam,
+    #[id = "delay_feedback"]
+    delay_feedback: FloatParam,
+    #[id = "delay_mix"]
+    delay_mix: FloatParam,
     // Oscillator A
     #[id = "a_on"]
     a_on: BoolParam,
@@ -138,6 +155,14 @@ impl Default for Controls {
             lfo_smooth: param("LFO smooth", 0., 0., 1., ""),
             lfo_sync: BoolParam::new("LFO sync", false),
             lfo_div: IntParam::new("LFO division", 3, IntRange::Linear { min: 0, max: 6 }),
+            chorus_on: BoolParam::new("Chorus on", false),
+            chorus_rate: param("Chorus rate", 0.5, 0.05, 5., " Hz"),
+            chorus_depth: param("Chorus depth", 0.5, 0., 1., ""),
+            chorus_mix: param("Chorus mix", 0.5, 0., 1., ""),
+            delay_on: BoolParam::new("Delay on", false),
+            delay_time: param("Delay time", 375., 1., 2000., " ms"),
+            delay_feedback: param("Delay feedback", 0.4, 0., 0.95, ""),
+            delay_mix: param("Delay mix", 0.3, 0., 1., ""),
             // Oscillator A
             a_on: BoolParam::new("Osc A on", true),
             a_oct: IntParam::new("Osc A octave", 0, IntRange::Linear { min: -2, max: 2 }),
@@ -411,6 +436,14 @@ impl Tide {
             b_gain: p.b_gain.value(),
             b_warp: p.b_warp.value(),
             b_uni: p.b_uni.value() as f32,
+            chorus_on: p.chorus_on.value(),
+            chorus_rate: p.chorus_rate.value(),
+            chorus_depth: p.chorus_depth.value(),
+            chorus_mix: p.chorus_mix.value(),
+            delay_on: p.delay_on.value(),
+            delay_time: p.delay_time.value(),
+            delay_feedback: p.delay_feedback.value(),
+            delay_mix: p.delay_mix.value(),
         }
     }
     fn event(&mut self, event: NoteEvent<()>) {

@@ -207,3 +207,20 @@ staged artifacts work/dsp-stage/0N; gate checks/dsp_gate.c; playback needs patch
   91/91 CLAP, 97/97 standalone; validator 36/0/8; playback PASS.
 - GUI live-curve editing deferred to P17 (prepared curve publication exists).
 - Next: `prompts/11_chorus-and-delay-effects.md`.
+
+## Prompt 11 — Chorus + delay — DONE
+- `src/effects.rs`: stereo chorus (7.5ms center ±3ms depth, L/R quarter-cycle offset, no
+  feedback) and stereo delay (1..2000ms, feedback<=0.95, 50ms time smoothing, snap-on-enable),
+  preallocated per-rate lines, fractional interp, ~20ms enable ramps, dry/wet linear mix,
+  disabled keeps wet tail + dry unity. No alloc in process.
+- Host params chorus_on/rate/depth/mix, delay_on/time/feedback/mix appended (original 30 preserved).
+- Tests: delay echo ratio + no early output, chorus mix0 dry, chorus width.
+  94/94 CLAP, 103/103 standalone; validator 36/0/8; playback PASS.
+- Next: `prompts/12_stereo-reverb-and-full-effect-chain.md`.
+
+## Resume checkpoint (context)
+Committed: P01 46f8a78, P02 ea76ed5, P03 4d03624, P04 a926c70(partial/BLOCKED vendor ownership),
+P05 095cb09, P06 b02536e, P07 06d9264, P08+P09 a1f2bda, P10 25d1d37, P11 (this commit).
+Pending P12..P21. Known logged issues: P04 vendor plugin.lock/state-handshake/CLAP TryLock
+BLOCKED (bulk GUI gestures gated); P09 drive latency-step at 0 and native LR unison-width
+discrepancy (XFAIL). Recipe: COMMON_CONTRACT; gate checks/dsp_gate.c; playback needs patch-test.txt.
