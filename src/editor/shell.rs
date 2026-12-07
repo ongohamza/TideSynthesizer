@@ -164,7 +164,7 @@ fn browser_categories(p: &Palette, vertical: bool) -> Element<'static, Message> 
 fn browser_preset_list(p: &Palette, vertical: bool) -> Element<'static, Message> {
     let current = current_preset();
     let p = *p;
-    let init = container(body("Init", 12, p.text))
+    let init = container(body("Init", 12, p.display_text))
         .padding([3, 10])
         .style(move |_| widgets::box_style(p.display, p.border, 4.0));
     let picked = container(body(current, 12, p.selection_text))
@@ -183,7 +183,7 @@ pub fn browser_top(p: &Palette) -> Element<'static, Message> {
     row![
         mono("PRESET BROWSER", 12, p.muted),
         Space::new().width(10),
-        container(mono("Search sounds…", 12, p.disabled))
+        container(mono("Search sounds…", 12, p.display_muted))
             .padding([4, 10])
             .style(move |_| widgets::box_style(p.display, p.border, 4.0)),
         Space::new().width(Fill),
@@ -216,7 +216,7 @@ pub fn browser_sidebar(p: &Palette) -> Element<'static, Message> {
     container(
         column![
             mono("BROWSER", 13, p.muted),
-            container(mono("Search sounds…", 12, p.disabled))
+            container(mono("Search sounds…", 12, p.display_muted))
                 .width(Fill)
                 .padding([4, 10])
                 .style(move |_| widgets::box_style(p.display, p.border, 4.0)),

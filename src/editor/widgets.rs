@@ -199,7 +199,7 @@ pub fn field_observed(p: &Palette, id: ControlId, value: String) -> Element<'sta
     let p = *p;
     let col = column![
         mono(id.label(), p.font_small as u32, p.muted),
-        container(mono(value, p.font_small as u32, p.text))
+        container(mono(value, p.font_small as u32, p.display_text))
             .padding([3, 8])
             .style(move |_| box_style(p.display, p.border, p.control_radius)),
     ]
@@ -335,9 +335,9 @@ pub fn meter_idle(p: &Palette) -> Element<'static, Message> {
             .collect()
     };
     let column = column![
-        row![mono("L", 9, p.muted), row(seg_row()).spacing(2)].spacing(4),
-        row![mono("R", 9, p.muted), row(seg_row()).spacing(2)].spacing(4),
-        mono("NO SIGNAL", 8, p.disabled),
+        row![mono("L", 9, p.display_muted), row(seg_row()).spacing(2)].spacing(4),
+        row![mono("R", 9, p.display_muted), row(seg_row()).spacing(2)].spacing(4),
+        mono("NO SIGNAL", 8, p.display_muted),
     ]
     .spacing(2);
     container(column)

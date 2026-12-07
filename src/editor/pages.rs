@@ -425,8 +425,8 @@ pub fn play(
         column![
             visual_area,
             row![
-                mono("PLAY", 16, p.text),
-                mono(ui.visualizer.name().to_uppercase(), 12, p.accent),
+                mono("PLAY", 16, p.display_text),
+                mono(ui.visualizer.name().to_uppercase(), 12, super::theme::palette::readable_on_display(&p, p.accent)),
                 Space::new().width(Fill),
                 mono(
                     if ui.animation_pause {
@@ -435,7 +435,7 @@ pub fn play(
                         "AUDIO-REACTIVE"
                     },
                     12,
-                    p.disabled
+                    p.display_muted
                 ),
             ]
             .spacing(8)
