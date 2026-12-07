@@ -393,3 +393,35 @@ REMAINING (honest, not fake-complete): MOD/ARP page knob/toggle/enum gestures, m
   and unload-leak check remain for the P21 integrated QA pass. Protected process sharing later
   needs mapped read-only assets, not cross-process Arc.
 - Next: `prompts/19_protected-dsp-helper-nonblocking-transport.md`.
+
+## Prompt 19 — Protected DSP helper + nonblocking transport — DONE (transport; live selection P20)
+- `src/protected/`: versioned fixed-width shared-memory ABI (repr(C) Header 64B magic/nonce/
+  version/slot-count/size/rate/max-callback/latency; SlotHeader 48B atomic state/generation/
+  sequence/source-index/epoch/patch-rev; InputPayload controls+bounded events; OutputPayload
+  2×Q stereo). All discriminants/finite/bounds/nonce/version validated; no pointers/Vec/String/
+  Rust enums cross processes. bytemuck Pod/Zeroable; layout/alignment tests.
+- SPSC fixed-slot ring (ring.rs): single writer until release, single reader after acquire,
+  acquire/release publication, monotonic sequence + generation/nonce, never overwrites ready/
+  borrowed slot, power-of-two capacity. Ownership/saturation/wrap/reuse tests. Unsafe confined
+  to aligned atomic state access.
+- Latency pipeline: Q=64, L=Q*ceil((2M+Q)/Q) (M=512 -> 1088 frames ~22.67ms), capacity
+  >=ceil((L+M)/Q)+4 power-of-two; overflow-checked at max M. Source vs delivery timeline separate.
+- Adapter (transport.rs): bounded send_quantum (overflow counted, never silent note-off loss),
+  recv_quantum delivers ONLY at exact expected source index/epoch/generation; startup silence L;
+  miss/stale/invalid -> bounded 64-frame fade + numeric counters; invalidate() bumps generation
+  to reject dead-helper output. No waits/spins/retry/alloc in the modeled callback path.
+- worker_render runs the SAME Engine (smoothing once inside Engine). Fast-vs-worker PCM
+  equivalence test: max diff < 1e-6 over 40 quanta with sample-offset note-on.
+- `tide-engine-worker` binary (src/bin, --features protected-worker): no GUI/CLAP/CPAL; maps
+  OS-private region, validates magic/version/nonce, serves SPSC quanta with private Engine.
+  Builds Linux + Windows GNU targets.
+- Supervisor (supervisor.rs): 0600 temp-file region (no public predictable name), pre-touch
+  off-RT, header init, Drop cleanup. Region create/validate/cleanup tests.
+- Cross-process integration (tests/protected_ipc.rs): real helper spawn -> handshake + audible
+  quantum delivery; nonce mismatch -> exit 6; bad magic -> exit 6. 3/3 PASS on Linux.
+- 195/195 standalone; 19 protected unit + 3 IPC; gate 7/0/0; validator 36/0/8; playback PASS.
+- Production stays FAST. Live Protected selection/settings/latency-report/offline = Prompt 20.
+- LIMITS: native Windows hardware crash/hang/kill injection + Wine runtime UNVERIFIED (cross-
+  compile build only); aligned lock-free atomics proven on x86_64 Linux (Windows target builds,
+  native runtime pending). memmap2 =0.9.12 verified API/targets. rtrb stays in-process only.
+- Next: `prompts/20_fast-protected-settings-latency-and-offline-rendering.md`.

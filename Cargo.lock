@@ -3312,6 +3312,7 @@ dependencies = [
  "iced_runtime",
  "iced_widget",
  "lightningcss",
+ "memmap2",
  "nice-plug",
  "nice-plug-iced",
  "rfd",

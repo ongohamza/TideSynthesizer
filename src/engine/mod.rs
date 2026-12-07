@@ -101,6 +101,23 @@ pub struct SampleControls {
 }
 
 impl SampleControls {
+    /// Neutral default control snapshot (public; used by the Protected worker).
+    pub fn neutral() -> Self {
+        Self {
+            shape: 0.5, attack_ms: 12., release_ms: 180., decay_ms: 0., sustain: 1.,
+            level: 0.6, cutoff: 6000., resonance: 0., drive: 0., mix: 1.,
+            lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: false, lfo_sync: false, lfo_div: 8, lfo_rhythm: 0, tempo: 120.,
+            lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
+            a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
+            b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
+            chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
+            delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
+            arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5,
+            routes: [ModRouteSample::default(); 8],
+        }
+    }
     /// Neutral legacy gate: Decay=0 and Sustain=1 selects the original
     /// attack/release helper path (preserved for old saved states).
     pub fn legacy_envelope(&self) -> bool {

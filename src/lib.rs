@@ -1,11 +1,12 @@
 mod dsp;
 mod effects;
-mod engine;
+pub mod engine;
 use engine::modmatrix::{ModDest, ModRouteSample, ModSource};
 mod bank;
 mod frames;
 mod patch;
 mod presets;
+pub mod protected;
 mod editor;
 mod envelope;
 mod filter;
