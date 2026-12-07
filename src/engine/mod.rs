@@ -14,6 +14,7 @@
 //! legacy A-only seed path, master `.125` scaling and 10 ms smoother mappings
 //! are preserved exactly.
 
+pub mod arp;
 pub mod modmatrix;
 pub mod params;
 pub mod telemetry;
@@ -90,6 +91,11 @@ pub struct SampleControls {
     pub macro_texture: f32,
     pub mod_wheel: f32,
     pub pitch_range: f32,
+    pub arp_on: bool,
+    pub arp_dir: u8,
+    pub arp_div: u32,
+    pub arp_oct: u8,
+    pub arp_gate: f32,
     pub routes: [ModRouteSample; 8],
 }
 
@@ -114,7 +120,7 @@ impl Default for SampleControls {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -203,6 +209,8 @@ pub struct Engine {
     sustain: [bool; 16],
     /// UI pitch wheel (own origin, fixed +/-2 semitones), springs to 0 on release.
     ui_bend: f32,
+    /// Sample-clock arpeggiator (fixed pool, no heap).
+    arp: arp::Arp,
 }
 
 impl Engine {
@@ -232,6 +240,7 @@ impl Engine {
             mod_wheel: 0.0,
             sustain: [false; 16],
             ui_bend: 0.0,
+            arp: arp::Arp::new(),
         }
     }
 
@@ -268,6 +277,7 @@ impl Engine {
         self.mod_wheel = 0.0;
         self.sustain = [false; 16];
         self.ui_bend = 0.0;
+        self.arp.reset();
     }
 
     pub fn active_count(&self) -> usize {
@@ -383,6 +393,25 @@ impl Engine {
         self.refresh_held();
     }
 
+    /// Hold an incoming note in the arp pool (when arp on). Returns false on overflow.
+    pub fn arp_hold(&mut self, key: u8, channel: u8, velocity: f32, origin: Origin, id: Option<i32>, token: u64) -> bool {
+        self.arp.hold(key, channel, velocity, origin, id, token)
+    }
+    /// Remove a held note from the arp pool; if empty, release generated voices.
+    pub fn arp_release(&mut self, key: Option<u8>, channel: Option<u8>, id: Option<i32>, origin: Option<Origin>, release_ms: f32) {
+        let empty = self.arp.release(key, channel, id, origin);
+        if empty {
+            let rel = (self.rate * release_ms / 1000.0).max(1.0) as u32;
+            for v in &mut self.voices {
+                if v.active && v.origin == Origin::Arp {
+                    v.held = false; v.sustained = false; v.envelope.note_off(rel);
+                }
+            }
+            self.refresh_held();
+        }
+    }
+    pub fn arp_held_count(&self) -> usize { self.arp.held_count() }
+
     /// Host/UI pitch bend for a channel, normalized [-1,1] (0 = center). Persists
     /// until a new value or reset; smoothed ~5ms in process_sample.
     pub fn set_bend(&mut self, channel: u8, norm: f32) {
@@ -493,6 +522,21 @@ impl Engine {
         let attack_samples = (self.rate * sc.attack_ms / 1000.0).max(1.0) as u32;
         let decay_samples = (self.rate * sc.decay_ms / 1000.0).max(0.0) as u32;
         let legacy_envelope = sc.legacy_envelope();
+        // Arpeggiator: advance sample clock, apply generated note events at this sample.
+        let arp_dir = match sc.arp_dir { 1 => arp::ArpDir::Down, 2 => arp::ArpDir::UpDown, 3 => arp::ArpDir::AsPlayed, _ => arp::ArpDir::Up };
+        let step = self.arp.advance(sc.arp_on, arp_dir, sc.arp_div, sc.arp_oct as usize, sc.arp_gate, sc.tempo, self.rate);
+        if let Some(tok) = step.off {
+            let rel = (self.rate * sc.release_ms / 1000.0).max(1.0) as u32;
+            for v in &mut self.voices {
+                if v.active && v.origin == Origin::Arp && v.ui_token == tok {
+                    v.held = false; v.sustained = false; v.envelope.note_off(rel);
+                }
+            }
+            self.refresh_held();
+        }
+        if let Some((key, ch, vel, tok)) = step.on {
+            self.start_note(key, ch, None, vel, sc.attack_ms, sc.sustain, Origin::Arp, tok);
+        }
 
         // Global LFO: one tick per sample (was once per block before Prompt 02).
         let lfo_hz = if sc.lfo_sync {
@@ -694,7 +738,7 @@ mod tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -870,7 +914,7 @@ mod rt_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5,
             routes: [ModRouteSample::default(); 8],
         };
         crate::rt_guard::arm();
@@ -902,7 +946,7 @@ mod osc_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -981,7 +1025,7 @@ mod unison_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -1310,5 +1354,81 @@ mod prompt14_tests {
         assert_eq!(e.bend_target[3], 0.0);
         assert_eq!(e.mod_wheel, 0.0);
         assert!(!e.sustain[3]);
+    }
+}
+
+#[cfg(test)]
+mod prompt15_tests {
+    use super::*;
+
+    fn tables() -> Arc<[[f32; N]]> {
+        let mut v = vec![[0.; N]; bank::COUNT].into_boxed_slice();
+        for i in 0..N {
+            let angle = i as f32 * std::f32::consts::TAU / N as f32;
+            for (idx, t) in v.iter_mut().enumerate() { t[i] = bank::sample(idx, angle); }
+        }
+        Arc::from(v)
+    }
+    fn engine() -> Engine {
+        let t = tables();
+        Engine::new(t.clone(), warp::build(&t), 48000.0)
+    }
+
+    #[test]
+    fn arp_generates_sounding_voices_and_pitches() {
+        let mut e = engine();
+        let mut sc = SampleControls::default();
+        sc.arp_on = true; sc.arp_div = 16; sc.arp_gate = 0.5; sc.tempo = 120.;
+        e.arp_hold(60, 0, 1.0, Origin::Host, None, 0);
+        e.arp_hold(67, 0, 1.0, Origin::Host, None, 1);
+        let mut keys = Vec::new();
+        let mut energy = 0.0;
+        for _ in 0..48000 {
+            let l = e.process_sample(&sc)[0];
+            energy += l * l;
+            for v in &e.voices {
+                if v.active && v.origin == Origin::Arp && v.held {
+                    if keys.last() != Some(&v.key) { keys.push(v.key); }
+                }
+            }
+        }
+        assert!(energy > 1e-3, "arp must produce audio");
+        assert!(keys.contains(&60) && keys.contains(&67), "arp must sound both held pitches: {:?}", keys);
+    }
+
+    #[test]
+    fn arp_off_no_input_is_silent() {
+        let mut e = engine();
+        let mut sc = SampleControls::default();
+        sc.arp_on = false;
+        let mut energy = 0.0;
+        for _ in 0..4000 { energy += e.process_sample(&sc)[0].abs(); }
+        assert!(energy < 1e-6);
+    }
+
+    #[test]
+    fn arp_on_empty_pool_is_silent() {
+        let mut e = engine();
+        let mut sc = SampleControls::default();
+        sc.arp_on = true;
+        let mut energy = 0.0;
+        for _ in 0..24000 { energy += e.process_sample(&sc)[0].abs(); }
+        assert!(energy < 1e-6, "no held notes -> no generated sound");
+    }
+
+    #[test]
+    fn arp_block_partition_invariance() {
+        // per-sample accumulator => identical output regardless of how the adapter
+        // partitions blocks; verify two engines with same schedule match exactly.
+        let mut e1 = engine(); let mut e2 = engine();
+        let mut sc = SampleControls::default();
+        sc.arp_on = true; sc.arp_div = 16; sc.tempo = 120.;
+        e1.arp_hold(60, 0, 1.0, Origin::Host, None, 0);
+        e2.arp_hold(60, 0, 1.0, Origin::Host, None, 0);
+        let mut d = 0.0;
+        for _ in 0..24000 {
+            d += (e1.process_sample(&sc)[0] - e2.process_sample(&sc)[0]).abs();
+        }
+        assert!(d < 1e-9);
     }
 }

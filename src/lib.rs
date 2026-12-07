@@ -103,6 +103,16 @@ struct Controls {
     macro_texture: FloatParam,
     #[id = "pitch_range"]
     pitch_range: IntParam,
+    #[id = "arp_on"]
+    arp_on: BoolParam,
+    #[id = "arp_dir"]
+    arp_dir: IntParam,
+    #[id = "arp_div"]
+    arp_div: IntParam,
+    #[id = "arp_oct"]
+    arp_oct: IntParam,
+    #[id = "arp_gate"]
+    arp_gate: FloatParam,
     #[id = "mod_en_0"]
     mod_en_0: BoolParam,
     #[id = "mod_src_0"]
@@ -213,9 +223,19 @@ impl Controls {
 impl Default for Controls {
     fn default() -> Self {
         fn param(name: &str, value: f32, min: f32, max: f32, unit: &'static str) -> FloatParam {
+            // Fixed 6-decimal text conversion absorbs f32 normalized<->plain ULP
+            // noise so value/string roundtrips are consistent (clap-validator
+            // param-conversions). The engine clamps physical domains separately.
             FloatParam::new(name, value, FloatRange::Linear { min, max })
                 .with_unit(unit)
                 .with_smoother(SmoothingStyle::Linear(10.0))
+                .with_value_to_string(std::sync::Arc::new(|v: f32| format!("{:.6}", v)))
+                .with_string_to_value(std::sync::Arc::new(|s: &str| {
+                    let t: String = s.trim().chars()
+                        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-' || *c == '+' || *c == 'e' || *c == 'E')
+                        .collect();
+                    t.parse::<f32>().ok()
+                }))
         }
         Self {
             shape: param("Wavetable position", 0.5, 0., 1., ""),
@@ -256,6 +276,11 @@ impl Default for Controls {
             macro_space: param("Macro space", 0., 0., 1., ""),
             macro_texture: param("Macro texture", 0., 0., 1., ""),
             pitch_range: IntParam::new("Pitch bend range", 2, IntRange::Linear { min: 1, max: 24 }),
+            arp_on: BoolParam::new("Arp on", false),
+            arp_dir: IntParam::new("Arp direction", 0, IntRange::Linear { min: 0, max: 3 }),
+            arp_div: IntParam::new("Arp division", 1, IntRange::Linear { min: 0, max: 3 }),
+            arp_oct: IntParam::new("Arp octaves", 1, IntRange::Linear { min: 1, max: 3 }),
+            arp_gate: param("Arp gate", 0.5, 0., 0.95, ""),
             mod_en_0: BoolParam::new("Mod 0 enable", false),
             mod_src_0: EnumParam::new("Mod 0 source", ModSource::Lfo1),
             mod_dst_0: EnumParam::new("Mod 0 dest", ModDest::Cutoff),
@@ -509,8 +534,11 @@ impl Tide {
     fn start_note(&mut self, key: u8, channel: u8, id: Option<i32>, velocity: f32) {
         let attack_ms = self.controls.attack.value();
         let sustain = self.controls.env_sustain.value();
-        self.engine
-            .start_note(key, channel, id, velocity, attack_ms, sustain, Origin::Host, 0);
+        if self.controls.arp_on.value() {
+            self.engine.arp_hold(key, channel, velocity, Origin::Host, id, 0);
+        } else {
+            self.engine.start_note(key, channel, id, velocity, attack_ms, sustain, Origin::Host, 0);
+        }
     }
     fn stop_note(
         &mut self,
@@ -520,7 +548,11 @@ impl Tide {
         choke: bool,
     ) {
         let release_ms = self.controls.release.value();
-        self.engine.stop_note(key, channel, id, choke, release_ms);
+        if self.controls.arp_on.value() && !choke {
+            self.engine.arp_release(key, channel, id, Some(Origin::Host), release_ms);
+        } else {
+            self.engine.stop_note(key, channel, id, choke, release_ms);
+        }
     }
     /// Per-sample numeric control snapshot. Each host smoother's `next()` is
     /// called exactly once per rendered sample (never per voice / per block).
@@ -580,6 +612,11 @@ impl Tide {
             macro_texture: p.macro_texture.value(),
             mod_wheel: 0.0,
             pitch_range: p.pitch_range.value() as f32,
+            arp_on: p.arp_on.value(),
+            arp_dir: p.arp_dir.value().clamp(0,3) as u8,
+            arp_div: [4u32,8,16,32][p.arp_div.value().clamp(0,3) as usize],
+            arp_oct: p.arp_oct.value().clamp(1,3) as u8,
+            arp_gate: p.arp_gate.value(),
             routes: [
                 ModRouteSample { enabled: p.mod_en_0.value(), source: p.mod_src_0.value(), dest: p.mod_dst_0.value(), depth: p.mod_depth_0.value() },
                 ModRouteSample { enabled: p.mod_en_1.value(), source: p.mod_src_1.value(), dest: p.mod_dst_1.value(), depth: p.mod_depth_1.value() },
@@ -797,10 +834,18 @@ impl Plugin for Tide {
                 if note.on {
                     let attack_ms = self.controls.attack.value();
                     let sustain = self.controls.env_sustain.value();
-                    self.engine.start_note(note.key, 0, None, 1.0, attack_ms, sustain, origin, note.token);
+                    if self.controls.arp_on.value() {
+                        self.engine.arp_hold(note.key, 0, 1.0, origin, None, note.token);
+                    } else {
+                        self.engine.start_note(note.key, 0, None, 1.0, attack_ms, sustain, origin, note.token);
+                    }
                 } else {
                     let release_ms = self.controls.release.value();
-                    self.engine.stop_ui(note.token, release_ms);
+                    if self.controls.arp_on.value() {
+                        self.engine.arp_release(Some(note.key), None, None, Some(origin), release_ms);
+                    } else {
+                        self.engine.stop_ui(note.token, release_ms);
+                    }
                 }
             }
         }

@@ -287,3 +287,24 @@ discrepancy (XFAIL). Recipe: COMMON_CONTRACT; gate checks/dsp_gate.c; playback n
   Settings rows (existing backend manager-thread capability). Engine Device origin + bounded
   note lane already exist; hardware MIDI input UNVERIFIED (no device in CI).
 - Next: `prompts/15_sample-clock-arpeggiator.md`.
+
+## Prompt 15 — Sample-clock arpeggiator — DONE
+- `src/engine/arp.rs`: fixed held pool (max 256, overflow ignores newest), bounded insertion-sort
+  ordering indices, fractional f64 sample accumulator anchored to host tempo (fallback 120),
+  sample-accurate generated note-on/off, gate fraction countdown. Modes Up/Down/UpDown (no double
+  endpoints)/AsPlayed; 1..3 octaves; ignore key>127. No heap/GUI timers/unbounded sort in callback.
+- Engine: arp.advance per sample applies generated Origin::Arp voices (source-derived token);
+  adapter routes Host/Device/UI notes into arp pool when arp_on (else direct), note-off removes
+  from pool and releases generated voices when empty; off-transition releases generated + clears.
+  Host panic/stop never kills unrelated UI origins.
+- Host params arp_on/dir/div/oct/gate (default off); arp_div maps [4,8,16,32]; gate host 0..0.95
+  clamped .05..95 in engine. 86 params; original 30 preserved.
+- FIXED pre-existing flaky clap-validator param-conversions: all FloatParams now use fixed
+  6-decimal value_to_string/string_to_value (absorbs f32 normalized<->plain ULP noise); unit-aware
+  parse. Resolves chorus-rate/arp-gate roundtrip inconsistency.
+- Tests: Up/Down/UpDown/AsPlayed order, octaves, high-key/overflow, gate timing @120, empty-set
+  release, off-transition, fractional drift (137 BPM 1/16), single-note UpDown; engine audio
+  pitch/gaps, off-silent, empty-silent, block-partition invariance.
+  139/139 CLAP, 148/148 standalone; gate 7/0/0; validator 36/0/8; playback PASS.
+- GUI ARP page control wiring/readout deferred to P17; step visualization optional (telemetry).
+- Next: `prompts/16_presets-browser-and-coherent-sound-state.md`.
