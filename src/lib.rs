@@ -101,6 +101,8 @@ struct Controls {
     macro_space: FloatParam,
     #[id = "macro_texture"]
     macro_texture: FloatParam,
+    #[id = "pitch_range"]
+    pitch_range: IntParam,
     #[id = "mod_en_0"]
     mod_en_0: BoolParam,
     #[id = "mod_src_0"]
@@ -253,6 +255,7 @@ impl Default for Controls {
             macro_tone: param("Macro tone", 0., 0., 1., ""),
             macro_space: param("Macro space", 0., 0., 1., ""),
             macro_texture: param("Macro texture", 0., 0., 1., ""),
+            pitch_range: IntParam::new("Pitch bend range", 2, IntRange::Linear { min: 1, max: 24 }),
             mod_en_0: BoolParam::new("Mod 0 enable", false),
             mod_src_0: EnumParam::new("Mod 0 source", ModSource::Lfo1),
             mod_dst_0: EnumParam::new("Mod 0 dest", ModDest::Cutoff),
@@ -576,6 +579,7 @@ impl Tide {
             macro_space: p.macro_space.value(),
             macro_texture: p.macro_texture.value(),
             mod_wheel: 0.0,
+            pitch_range: p.pitch_range.value() as f32,
             routes: [
                 ModRouteSample { enabled: p.mod_en_0.value(), source: p.mod_src_0.value(), dest: p.mod_dst_0.value(), depth: p.mod_depth_0.value() },
                 ModRouteSample { enabled: p.mod_en_1.value(), source: p.mod_src_1.value(), dest: p.mod_dst_1.value(), depth: p.mod_depth_1.value() },
@@ -598,7 +602,13 @@ impl Tide {
                 ..
             } => {
                 let Some(key) = key.number() else { return };
-                self.start_note(key, channel.number().unwrap_or(0), voice_id.id(), velocity);
+                let ch = channel.number().unwrap_or(0);
+                // MIDI velocity-zero note-on is a note-off.
+                if velocity <= 0.0 {
+                    self.stop_note(Some(key), Some(ch), voice_id.id(), false);
+                } else {
+                    self.start_note(key, ch, voice_id.id(), velocity);
+                }
             }
             NoteEvent::NoteOff {
                 key,
@@ -616,6 +626,21 @@ impl Tide {
             } => {
                 self.stop_note(key.number(), channel.number(), voice_id.id(), true);
             }
+            NoteEvent::MidiPitchBend { channel, value, .. } => {
+                // value 0..1, 0.5 = center -> normalized [-1,1], persists per channel.
+                self.engine.set_bend(channel, (value - 0.5) * 2.0);
+            }
+            NoteEvent::MidiCC { channel, cc, value, .. } => {
+                let release_ms = self.controls.release.value();
+                match cc {
+                    1 => self.engine.set_mod_wheel(value), // global mod wheel (most recent wins)
+                    64 => self.engine.set_sustain(channel, value >= 0.5, release_ms),
+                    120 => self.engine.all_sound_off(),
+                    123 => self.engine.all_notes_off(release_ms),
+                    121 => self.engine.reset_controllers(),
+                    _ => {}
+                }
+            }
             _ => {}
         }
     }
@@ -626,7 +651,7 @@ impl Plugin for Tide {
     const URL: &'static str = "";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
-    const MIDI_INPUT: MidiConfig = MidiConfig::Basic;
+    const MIDI_INPUT: MidiConfig = MidiConfig::MidiCCs;
     const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
         main_output_channels: NonZeroU32::new(2),
         ..AudioIOLayout::const_default()
@@ -886,3 +911,90 @@ pub mod rt_guard {
 #[cfg(test)]
 #[global_allocator]
 static RT_ALLOC: rt_guard::Counting = rt_guard::Counting;
+
+#[cfg(test)]
+mod prompt14_adapter_tests {
+    use super::*;
+    use nice_plug::midi::{Channel, Key, NoteEvent, VoiceID};
+
+    fn on(key: u8, ch: u8, vel: f32) -> NoteEvent<()> {
+        NoteEvent::NoteOn { timing: 0, voice_id: VoiceID::Wildcard, channel: Channel::Number(ch), key: Key::Number(key), velocity: vel }
+    }
+    fn off(key: u8, ch: u8) -> NoteEvent<()> {
+        NoteEvent::NoteOff { timing: 0, voice_id: VoiceID::Wildcard, channel: Channel::Number(ch), key: Key::Number(key), velocity: 1.0 }
+    }
+    fn cc(ch: u8, cc: u8, value: f32) -> NoteEvent<()> {
+        NoteEvent::MidiCC { timing: 0, channel: ch, cc, value }
+    }
+    fn render(t: &mut Tide, n: usize) {
+        let sc = t.sample_controls();
+        for _ in 0..n { t.engine.process_sample(&sc); }
+    }
+
+    #[test]
+    fn velocity_zero_note_on_is_note_off() {
+        let mut t = Tide::default();
+        t.event(on(69, 0, 1.0));
+        render(&mut t, 500);
+        assert_eq!(t.engine.active_count(), 1);
+        t.event(on(69, 0, 0.0)); // velocity zero -> off
+        render(&mut t, 20000);
+        assert_eq!(t.engine.active_count(), 0);
+    }
+
+    #[test]
+    fn pitch_bend_event_sets_channel_bend() {
+        let mut t = Tide::default();
+        t.event(NoteEvent::MidiPitchBend { timing: 0, channel: 2, value: 1.0 });
+        assert!((t.engine.bend_norm(2) - 1.0).abs() < 1e-6);
+        t.event(NoteEvent::MidiPitchBend { timing: 0, channel: 2, value: 0.5 });
+        assert!(t.engine.bend_norm(2).abs() < 1e-6);
+        assert_eq!(t.engine.bend_norm(0), 0.0); // other channel untouched
+    }
+
+    #[test]
+    fn cc1_mod_wheel_global() {
+        let mut t = Tide::default();
+        t.event(cc(0, 1, 0.8));
+        assert!((t.engine.mod_wheel - 0.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cc64_sustain_defers_and_releases() {
+        let mut t = Tide::default();
+        t.event(on(69, 0, 1.0));
+        render(&mut t, 500);
+        t.event(cc(0, 64, 1.0));
+        t.event(off(69, 0));
+        render(&mut t, 4000);
+        assert_eq!(t.engine.active_count(), 1);
+        t.event(cc(0, 64, 0.0));
+        render(&mut t, 20000);
+        assert_eq!(t.engine.active_count(), 0);
+    }
+
+    #[test]
+    fn cc120_all_sound_off_and_cc123_all_notes_off() {
+        let mut t = Tide::default();
+        t.event(on(69, 0, 1.0));
+        render(&mut t, 500);
+        t.event(cc(0, 120, 1.0));
+        render(&mut t, 50);
+        assert_eq!(t.engine.active_count(), 0);
+        t.event(on(60, 0, 1.0));
+        render(&mut t, 500);
+        t.event(cc(0, 123, 1.0));
+        render(&mut t, 20000);
+        assert_eq!(t.engine.active_count(), 0);
+    }
+
+    #[test]
+    fn cc121_reset_controllers() {
+        let mut t = Tide::default();
+        t.event(NoteEvent::MidiPitchBend { timing: 0, channel: 0, value: 1.0 });
+        t.event(cc(0, 1, 0.9));
+        t.event(cc(0, 121, 1.0));
+        assert_eq!(t.engine.bend_norm(0), 0.0);
+        assert_eq!(t.engine.mod_wheel, 0.0);
+    }
+}

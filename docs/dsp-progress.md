@@ -264,3 +264,26 @@ discrepancy (XFAIL). Recipe: COMMON_CONTRACT; gate checks/dsp_gate.c; playback n
   (old schema lacking routes -> row0 ±0.5oct once). New Init rows off; no double-apply.
 - GUI MOD rows/macro knobs shared SYNTH/PLAY wiring deferred to P17.
 - Next: `prompts/14_midi-performance-controllers-and-device-input.md`.
+
+## Prompt 14 — MIDI performance controllers + device input — DONE (core; UI widgets/device ports P17)
+- MidiConfig::MidiCCs enables bend/CC delivery. event() extended: velocity-zero NoteOn->NoteOff;
+  MidiPitchBend (value 0..1, .5 center -> [-1,1]) per-channel persist; MidiCC 1 (global mod wheel,
+  most-recent-wins), 64 (per-channel sustain defer/release), 120 (all-sound-off choke host only),
+  123 (all-notes-off release host), 121 (reset controllers). Host origin scoping preserved; UI
+  voices never released by host panic.
+- Engine: per-channel bend_target/bend (~5ms smooth), pitch_range host param (1..24, default 2)
+  applied to BOTH oscillator final frequencies (cents-verified); separate ui_bend (own origin,
+  fixed +/-2st) springs to 0 on release/close without clobbering host bend; global mod_wheel
+  latched feeds motion_eff/matrix; sustain held-vs-sounding state (Voice.sustained) keeps legacy
+  and ADSR paths sounding until CC64 up.
+- Tests (engine): bend +/-2st measured in cents (zero-crossing, 1s window), channel-scoped bend,
+  mod wheel feeds motion, sustain defer/release, all-sound-off host-only, all-notes-off, reset
+  controllers, UI wheel own-origin spring, mod latch. Tests (adapter): velocity-zero, bend event,
+  CC1/64/120/123/121 via synthetic NoteEvent on Tide::default().
+  127/127 CLAP, 136/136 standalone; gate 7/0/0 (81 params); validator 36/0/8; playback PASS;
+  RT guard 14/14 (no heap in callback/event path).
+- DEFERRED to P17 (complete control integration): visible PITCH/MOD wheel drag/scroll/focus
+  gestures + spring/latch widget rendering; standalone MIDI device port/channel enumeration and
+  Settings rows (existing backend manager-thread capability). Engine Device origin + bounded
+  note lane already exist; hardware MIDI input UNVERIFIED (no device in CI).
+- Next: `prompts/15_sample-clock-arpeggiator.md`.

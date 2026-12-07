@@ -89,6 +89,7 @@ pub struct SampleControls {
     pub macro_space: f32,
     pub macro_texture: f32,
     pub mod_wheel: f32,
+    pub pitch_range: f32,
     pub routes: [ModRouteSample; 8],
 }
 
@@ -113,7 +114,7 @@ impl Default for SampleControls {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0.,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -163,6 +164,8 @@ pub struct Voice {
     pub envelope: envelope::Envelope,
     pub origin: Origin,
     pub ui_token: u64,
+    /// Sustain-pedal deferred release (host notes only; keeps sounding until CC64 up).
+    pub sustained: bool,
 }
 
 /// The shared sample-accurate engine. All live mutable DSP state lives here,
@@ -191,6 +194,15 @@ pub struct Engine {
     mod_offset: [f32; 8],
     /// Latched macro_space for note-release multiplier (SPACE release x4^space).
     macro_space_latched: f32,
+    /// Per-channel pitch bend target/smoothed, normalized [-1,1] (host persists).
+    bend_target: [f32; 16],
+    bend: [f32; 16],
+    /// Global mod wheel (CC1 / UI latch), transient 0..1, never serialized.
+    pub mod_wheel: f32,
+    /// Per-channel sustain pedal (CC64) state.
+    sustain: [bool; 16],
+    /// UI pitch wheel (own origin, fixed +/-2 semitones), springs to 0 on release.
+    ui_bend: f32,
 }
 
 impl Engine {
@@ -215,6 +227,11 @@ impl Engine {
             host_held: [0; 2],
             mod_offset: [0.0; 8],
             macro_space_latched: 0.0,
+            bend_target: [0.0; 16],
+            bend: [0.0; 16],
+            mod_wheel: 0.0,
+            sustain: [false; 16],
+            ui_bend: 0.0,
         }
     }
 
@@ -246,6 +263,11 @@ impl Engine {
         self.host_held = [0; 2];
         self.mod_offset = [0.0; 8];
         self.macro_space_latched = 0.0;
+        self.bend_target = [0.0; 16];
+        self.bend = [0.0; 16];
+        self.mod_wheel = 0.0;
+        self.sustain = [false; 16];
+        self.ui_bend = 0.0;
     }
 
     pub fn active_count(&self) -> usize {
@@ -307,10 +329,17 @@ impl Engine {
         let release_samples = (self.rate * release_eff / 1000.0).max(1.0) as u32;
         for v in &mut self.voices {
             if matches!(v.origin, Origin::Ui { .. }) && v.active {
-                v.held = false;
-                v.envelope.note_off(release_samples);
-                if choke {
-                    v.active = false;
+                if !choke && v.origin == Origin::Host && self.sustain[v.channel as usize & 15] {
+                    // Sustain pedal down: defer release, keep sounding at sustain level.
+                    v.held = false;
+                    v.sustained = true;
+                } else {
+                    v.held = false;
+                    v.sustained = false;
+                    v.envelope.note_off(release_samples);
+                    if choke {
+                        v.active = false;
+                    }
                 }
             }
         }
@@ -352,6 +381,70 @@ impl Engine {
             }
         }
         self.refresh_held();
+    }
+
+    /// Host/UI pitch bend for a channel, normalized [-1,1] (0 = center). Persists
+    /// until a new value or reset; smoothed ~5ms in process_sample.
+    pub fn set_bend(&mut self, channel: u8, norm: f32) {
+        self.bend_target[channel as usize & 15] = norm.clamp(-1.0, 1.0);
+    }
+    /// Current bend target for a channel (normalized [-1,1]); for tests/telemetry.
+    pub fn bend_norm(&self, channel: u8) -> f32 {
+        self.bend_target[channel as usize & 15]
+    }
+    /// UI pitch wheel, normalized [-1,1], own origin +/2 semitones. Spring to 0 on release.
+    pub fn set_ui_bend(&mut self, norm: f32) {
+        self.ui_bend = norm.clamp(-1.0, 1.0);
+    }
+    pub fn ui_bend(&self) -> f32 { self.ui_bend }
+    /// Global mod wheel (CC1 / UI latch), transient 0..1.
+    pub fn set_mod_wheel(&mut self, v: f32) {
+        self.mod_wheel = v.clamp(0.0, 1.0);
+    }
+    /// Sustain pedal (CC64). On release, deferred host notes begin their release.
+    pub fn set_sustain(&mut self, channel: u8, down: bool, release_ms: f32) {
+        let ch = channel as usize & 15;
+        self.sustain[ch] = down;
+        if !down {
+            let release_samples = (self.rate * release_ms / 1000.0).max(1.0) as u32;
+            for v in &mut self.voices {
+                if v.sustained && v.channel as usize & 15 == ch {
+                    v.sustained = false;
+                    v.envelope.note_off(release_samples);
+                }
+            }
+            self.refresh_held();
+        }
+    }
+    /// All-sound-off (CC120): immediately choke host-owned voices only.
+    pub fn all_sound_off(&mut self) {
+        for v in &mut self.voices {
+            if v.origin == Origin::Host {
+                v.active = false;
+                v.held = false;
+                v.sustained = false;
+            }
+        }
+        self.refresh_held();
+    }
+    /// All-notes-off (CC123): release host-owned voices (respects nothing; immediate off).
+    pub fn all_notes_off(&mut self, release_ms: f32) {
+        let release_samples = (self.rate * release_ms / 1000.0).max(1.0) as u32;
+        for v in &mut self.voices {
+            if v.origin == Origin::Host {
+                v.held = false;
+                v.sustained = false;
+                v.envelope.note_off(release_samples);
+            }
+        }
+        self.refresh_held();
+    }
+    /// Reset all performance controllers (bend center, sustain up, wheel 0).
+    pub fn reset_controllers(&mut self) {
+        self.bend_target = [0.0; 16];
+        self.sustain = [false; 16];
+        self.mod_wheel = 0.0;
+        self.ui_bend = 0.0;
     }
 
     /// Apply a typed note event (already positioned at its sample offset by the
@@ -424,10 +517,15 @@ impl Engine {
             macro_tone: sc.macro_tone,
             macro_space: sc.macro_space,
             macro_texture: sc.macro_texture,
-            mod_wheel: sc.mod_wheel,
+            mod_wheel: self.mod_wheel,
         };
         let motion_eff = mi.motion_eff();
         self.macro_space_latched = sc.macro_space;
+        let bend_ramp = 1.0 - (-1.0 / (self.rate * 0.005)).exp();
+        for ch in 0..16 {
+            self.bend[ch] += (self.bend_target[ch] - self.bend[ch]) * bend_ramp;
+            if self.bend[ch].abs() < 1.0e-9 { self.bend[ch] = 0.0; }
+        }
         let mod_ramp = 1.0 - (-1.0 / (self.rate * 0.005)).exp();
         let mut ms = MatrixSum::default();
         for i in 0..8 {
@@ -479,12 +577,13 @@ impl Engine {
             if !v.active {
                 continue;
             }
+            let sounding_held = v.held || v.sustained;
             if legacy_envelope {
-                v.level = if v.held { dsp::attack(v.level, attack) } else { dsp::release(v.level, release) };
+                v.level = if sounding_held { dsp::attack(v.level, attack) } else { dsp::release(v.level, release) };
             } else {
                 v.level = v.envelope.tick(attack_samples, decay_samples, sc.sustain);
             }
-            if !v.held && v.level <= 0. {
+            if !sounding_held && v.level <= 0. {
                 v.active = false;
                 continue;
             }
@@ -500,7 +599,7 @@ impl Engine {
                     let amp = v.amp_a[i];
                     if amp < 0.001 { continue; }
                     let (det, _pan, gl, gr) = oscillator::unison_subvoice(i, na);
-                    let f = oscillator::frequency(v.key, sc.a_oct as i32, sc.a_semi as i32, sc.a_fine, det, 0.0);
+                    let f = oscillator::frequency(v.key, sc.a_oct as i32, sc.a_semi as i32, sc.a_fine, det, (self.bend[v.channel as usize & 15] * sc.pitch_range + self.ui_bend * 2.0));
                     let inc = f / self.rate;
                     let wave = if a_warp_eff <= 0.0 && na == 1 {
                         // Exact original neutral path (no warp, one copy).
@@ -524,7 +623,7 @@ impl Engine {
                     let amp = v.amp_b[i];
                     if amp < 0.001 { continue; }
                     let (det, _pan, gl, gr) = oscillator::unison_subvoice(i, nb);
-                    let f = oscillator::frequency(v.key, sc.b_oct as i32, sc.b_semi as i32, sc.b_fine, det, 0.0);
+                    let f = oscillator::frequency(v.key, sc.b_oct as i32, sc.b_semi as i32, sc.b_fine, det, (self.bend[v.channel as usize & 15] * sc.pitch_range + self.ui_bend * 2.0));
                     let inc = f / self.rate;
                     let wave = if b_warp_eff <= 0.0 && nb == 1 {
                         let (l, r, fr) = bank::position(b_pos_eff);
@@ -595,7 +694,7 @@ mod tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0.,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -771,7 +870,7 @@ mod rt_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0.,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
             routes: [ModRouteSample::default(); 8],
         };
         crate::rt_guard::arm();
@@ -803,7 +902,7 @@ mod osc_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0.,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -882,7 +981,7 @@ mod unison_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0.,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -1057,5 +1156,159 @@ mod prompt13_tests {
         let t0 = tail(0.0);
         let t1 = tail(1.0);
         assert!(t1 > t0 * 1.05, "space macro must lengthen reverb tail: {} vs {}", t0, t1);
+    }
+}
+
+#[cfg(test)]
+mod prompt14_tests {
+    use super::*;
+
+    fn tables() -> Arc<[[f32; N]]> {
+        let mut v = vec![[0.; N]; bank::COUNT].into_boxed_slice();
+        for i in 0..N {
+            let angle = i as f32 * std::f32::consts::TAU / N as f32;
+            for (idx, t) in v.iter_mut().enumerate() { t[i] = bank::sample(idx, angle); }
+        }
+        Arc::from(v)
+    }
+    fn engine() -> Engine {
+        let t = tables();
+        Engine::new(t.clone(), warp::build(&t), 48000.0)
+    }
+    fn note(e: &mut Engine, key: u8, ch: u8) {
+        e.start_note(key, ch, None, 1.0, 12., 1., Origin::Host, 0);
+    }
+    // dominant frequency via zero-crossing rate over a window
+    fn freq_estimate(e: &mut Engine, sc: &SampleControls, n: usize) -> f32 {
+        let mut prev = 0.0f32; let mut crossings = 0usize;
+        for _ in 0..n {
+            let l = e.process_sample(sc)[0];
+            if prev < 0.0 && l >= 0.0 { crossings += 1; }
+            prev = l;
+        }
+        crossings as f32 * 48000.0 / n as f32
+    }
+
+    #[test]
+    fn pitch_bend_measured_in_cents() {
+        let mut e = engine();
+        let mut sc = SampleControls::default();
+        sc.pitch_range = 2.0; // +/- 2 semitones
+        note(&mut e, 69, 0);
+        for _ in 0..2000 { e.process_sample(&sc); }
+        let f0 = freq_estimate(&mut e, &sc, 48000);
+        e.set_bend(0, 1.0); // full up = +2 semitones
+        for _ in 0..2000 { e.process_sample(&sc); }
+        let f1 = freq_estimate(&mut e, &sc, 48000);
+        let cents = 1200.0 * (f1 / f0).log2();
+        assert!((cents - 200.0).abs() < 12.0, "bend +2st measured {} cents (f0={} f1={})", cents, f0, f1);
+        e.set_bend(0, -1.0);
+        for _ in 0..2000 { e.process_sample(&sc); }
+        let f2 = freq_estimate(&mut e, &sc, 48000);
+        let cents2 = 1200.0 * (f2 / f0).log2();
+        assert!((cents2 + 200.0).abs() < 12.0, "bend -2st measured {} cents", cents2);
+    }
+
+    #[test]
+    fn bend_is_channel_scoped() {
+        let mut e = engine();
+        let sc = SampleControls::default();
+        note(&mut e, 69, 0);
+        note(&mut e, 69, 1);
+        e.set_bend(0, 1.0);
+        for _ in 0..3000 { e.process_sample(&sc); }
+        // channel 1 bend untouched
+        assert_eq!(e.bend_target[1], 0.0);
+        assert!(e.bend[0] > 0.9);
+    }
+
+    #[test]
+    fn mod_wheel_feeds_motion_macro() {
+        let mut e0 = engine(); let mut e1 = engine();
+        let mut sc = SampleControls::default();
+        sc.lfo_on = true; sc.lfo_hz = 4.; sc.macro_motion = 0.0; sc.filter_mode = FilterMode::LP12; sc.cutoff = 900.;
+        note(&mut e0, 69, 0); note(&mut e1, 69, 0);
+        e1.set_mod_wheel(1.0); // motion_eff = 0 + 0.5*1 = 0.5
+        let mut a = 0.0; let mut b = 0.0;
+        for _ in 0..6000 { a += e0.process_sample(&sc)[0].abs(); b += e1.process_sample(&sc)[0].abs(); }
+        assert!((a - b).abs() > 1e-3, "mod wheel must change motion-modulated sound");
+    }
+
+    #[test]
+    fn sustain_defers_release_then_releases() {
+        let mut e = engine();
+        let sc = SampleControls::default();
+        note(&mut e, 69, 0);
+        for _ in 0..1000 { e.process_sample(&sc); }
+        e.set_sustain(0, true, 180.0);
+        e.stop_note(Some(69), Some(0), None, false, 180.0);
+        for _ in 0..4000 { e.process_sample(&sc); }
+        assert!(e.active_count() == 1, "sustain must keep note sounding");
+        e.set_sustain(0, false, 180.0);
+        for _ in 0..20000 { e.process_sample(&sc); }
+        assert!(e.active_count() == 0, "sustain up must release deferred note");
+    }
+
+    #[test]
+    fn all_sound_off_chokes_host_only() {
+        let mut e = engine();
+        let sc = SampleControls::default();
+        note(&mut e, 69, 0);
+        e.start_note(60, 0, None, 1.0, 12., 1., Origin::Ui { generation: 1, token: 7 }, 7);
+        for _ in 0..500 { e.process_sample(&sc); }
+        e.all_sound_off();
+        for _ in 0..50 { e.process_sample(&sc); }
+        // host voice choked, UI voice preserved
+        assert!(e.voices.iter().any(|v| v.active && v.origin == Origin::Ui { generation: 1, token: 7 }));
+        assert!(!e.voices.iter().any(|v| v.active && v.origin == Origin::Host));
+    }
+
+    #[test]
+    fn all_notes_off_releases_host() {
+        let mut e = engine();
+        let sc = SampleControls::default();
+        note(&mut e, 69, 0);
+        for _ in 0..500 { e.process_sample(&sc); }
+        e.all_notes_off(20.0);
+        for _ in 0..20000 { e.process_sample(&sc); }
+        assert!(e.active_count() == 0);
+    }
+
+    #[test]
+    fn ui_pitch_wheel_own_origin_springs_center() {
+        let mut e = engine();
+        let sc = SampleControls::default();
+        note(&mut e, 69, 0);
+        e.set_bend(0, 0.5); // host bend persists
+        e.set_ui_bend(1.0); // UI +2 semitones
+        for _ in 0..3000 { e.process_sample(&sc); }
+        assert!((e.ui_bend() - 1.0).abs() < 1e-6);
+        assert!((e.bend_norm(0) - 0.5).abs() < 1e-6); // host untouched by UI
+        e.set_ui_bend(0.0); // spring center on release/close
+        for _ in 0..3000 { e.process_sample(&sc); }
+        assert_eq!(e.ui_bend(), 0.0);
+        assert!((e.bend_norm(0) - 0.5).abs() < 1e-6); // host bend still persists
+    }
+
+    #[test]
+    fn mod_wheel_latches_until_changed() {
+        let mut e = engine();
+        e.set_mod_wheel(0.6);
+        assert!((e.mod_wheel - 0.6).abs() < 1e-6);
+        // latched: no spring; stays until a new source value
+        e.set_mod_wheel(0.6);
+        assert!((e.mod_wheel - 0.6).abs() < 1e-6);
+        e.set_mod_wheel(0.2);
+        assert!((e.mod_wheel - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn reset_controllers_centers_bend_and_wheel() {
+        let mut e = engine();
+        e.set_bend(3, 0.8); e.set_mod_wheel(0.7); e.set_sustain(3, true, 180.0);
+        e.reset_controllers();
+        assert_eq!(e.bend_target[3], 0.0);
+        assert_eq!(e.mod_wheel, 0.0);
+        assert!(!e.sustain[3]);
     }
 }
