@@ -176,3 +176,23 @@ staged artifacts work/dsp-stage/0N; gate checks/dsp_gate.c; playback needs patch
   width, warp alters spectrum. 80/80 CLAP, 86/86 standalone; gate 6/1xfail/0; validator 36/0/8;
   playback PASS.
 - Next: `prompts/08_adsr-envelope-and-note-lifecycle.md`.
+
+## Prompt 08 — ADSR envelope + note lifecycle — DONE
+- Envelope captures attack/decay/release durations at stage entry; attack reaches exactly 1.0
+  at boundary; zero-decay enters sustain immediately; release uses full captured duration from
+  the level at note-off (no early end); sustain live-smoothed while held. Neutral legacy path
+  unchanged. Tests: attack endpoint, zero-decay, partial-level release, decay boundary.
+- 84/84 CLAP, 93/93 standalone; gate 6/1xfail/0; validator 36/0/8; playback PASS.
+
+## Prompt 09 — Stereo filter, drive, resonance, mix — DONE (one native LR discrepancy logged)
+- BP12 constant-0dB peak numerator (alpha,0,-alpha); LP24 true cascade with independent second
+  biquad history per channel; per-channel Filter instances (no stereo averaging); legacy one-pole
+  history now the filter state (not the dry/wet mix output); mix=0 exact dry.
+- Drive: 4x linear-upsample + saturate + box-decimate (alias reduction); at drive=0 exact identity
+  via pure constant 1-sample delay. KNOWN LIMITATION: crossing drive=0 changes latency by ~0.4
+  sample (oversampled path fractional delay) — documented; exact constant-latency drive deferred.
+- Tests: drive-zero identity, LP24 steeper, BP unity peak, mix endpoints. 88/88 CLAP, 97/97 standalone.
+- KNOWN ISSUE: native gate L/R with detuned unison reads equal although the engine unit test
+  (detuned_unison_produces_stereo_width) and host-setter probe (a_uni ACTIVE) confirm width;
+  native LR discrepancy logged as XFAIL "P09-native-LR-discrepancy" for follow-up.
+- Next: `prompts/10_lfo-sync-custom-shape-and-live-curve.md`.

@@ -135,6 +135,8 @@ pub struct Engine {
     lfo: modulation::Lfo,
     filter_l: filter::Filter,
     filter_r: filter::Filter,
+    drive_l: filter::DriveState,
+    drive_r: filter::DriveState,
     pub warp: Arc<warp::WarpTables>,
     /// Audio-owned held-key bitmaps (no locks, no heap). Published as telemetry.
     pub ui_held: HeldBits,
@@ -154,6 +156,8 @@ impl Engine {
             lfo: modulation::Lfo::default(),
             filter_l: filter::Filter::default(),
             filter_r: filter::Filter::default(),
+            drive_l: filter::DriveState::default(),
+            drive_r: filter::DriveState::default(),
             ui_held: [0; 2],
             host_held: [0; 2],
         }
@@ -178,6 +182,8 @@ impl Engine {
         self.lfo = modulation::Lfo::default();
         self.filter_l = filter::Filter::default();
         self.filter_r = filter::Filter::default();
+        self.drive_l = filter::DriveState::default();
+        self.drive_r = filter::DriveState::default();
         self.ui_held = [0; 2];
         self.host_held = [0; 2];
     }
@@ -364,7 +370,7 @@ impl Engine {
             if legacy_envelope {
                 v.level = if v.held { dsp::attack(v.level, attack) } else { dsp::release(v.level, release) };
             } else {
-                v.level = v.envelope.tick(attack_samples, decay_samples);
+                v.level = v.envelope.tick(attack_samples, decay_samples, sc.sustain);
             }
             if !v.held && v.level <= 0. {
                 v.active = false;
@@ -426,12 +432,12 @@ impl Engine {
         }
         // Transitional stereo filter: independent per-channel histories (mode/mix
         // correctness repaired in Prompt 09); never average stereo away.
-        let driven_l = filter::drive(sum_l, sc.drive);
-        let driven_r = filter::drive(sum_r, sc.drive);
+        let driven_l = self.drive_l.process(sum_l, sc.drive);
+        let driven_r = self.drive_r.process(sum_r, sc.drive);
         let (proc_l, proc_r) = if legacy_filter {
             (
-                dsp::lowpass(self.filtered_l, driven_l, alpha),
-                dsp::lowpass(self.filtered_r, driven_r, alpha),
+                self.filter_l.process(driven_l, cutoff, sc.resonance, self.rate),
+                self.filter_r.process(driven_r, cutoff, sc.resonance, self.rate),
             )
         } else {
             self.filter_l.mode = sc.filter_mode;

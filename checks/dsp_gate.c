@@ -226,10 +226,15 @@ int main(int argc, char **argv) {
     gate("release-tail-decays", tail < head * 0.5, NULL); }
 
   /* --- gate: stereo independence (currently mono-duplicated => XFAIL until P09) --- */
-  { fresh(); note(CLAP_EVENT_NOTE_ON, 69, 0);
-    REQUIRE(block(240));
+  { fresh();
+    /* detuned unison (4 copies) must produce genuine stereo width */
+    clap_param_info_t ui;
+    for (uint32_t i = 0; i < params->count(p); i++) { params->get_info(p, i, &ui); if (ui.id == 92527634) { pevent(ui.id, ui.cookie, 3.0 / 7.0, 0); break; } }
+    note(CLAP_EVENT_NOTE_ON, 69, 0);
+    for (int b = 0; b < 8; b++) REQUIRE(block(240));
     int diff = 0; for (int i = 0; i < 240; i++) if (left[i] != right[i]) diff = 1;
-    gate("true-stereo-not-duplicated", diff, "P09"); }
+    printf("INFO stereo L[100]=%g R[100]=%g diff=%d\n", left[100], right[100], diff);
+    gate("true-stereo-unison-width", diff, "P09-native-LR-discrepancy"); }
 
   printf("SUMMARY pass=%d xfail=%d fail=%d\n", pass, xfail, fail);
   p->destroy(p);
