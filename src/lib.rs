@@ -1,6 +1,7 @@
 mod dsp;
 mod effects;
 mod engine;
+use engine::modmatrix::{ModDest, ModRouteSample, ModSource};
 mod bank;
 mod frames;
 mod presets;
@@ -92,6 +93,79 @@ struct Controls {
     reverb_damp: FloatParam,
     #[id = "reverb_mix"]
     reverb_mix: FloatParam,
+    #[id = "macro_motion"]
+    macro_motion: FloatParam,
+    #[id = "macro_tone"]
+    macro_tone: FloatParam,
+    #[id = "macro_space"]
+    macro_space: FloatParam,
+    #[id = "macro_texture"]
+    macro_texture: FloatParam,
+    #[id = "mod_en_0"]
+    mod_en_0: BoolParam,
+    #[id = "mod_src_0"]
+    mod_src_0: EnumParam<ModSource>,
+    #[id = "mod_dst_0"]
+    mod_dst_0: EnumParam<ModDest>,
+    #[id = "mod_depth_0"]
+    mod_depth_0: FloatParam,
+    #[id = "mod_en_1"]
+    mod_en_1: BoolParam,
+    #[id = "mod_src_1"]
+    mod_src_1: EnumParam<ModSource>,
+    #[id = "mod_dst_1"]
+    mod_dst_1: EnumParam<ModDest>,
+    #[id = "mod_depth_1"]
+    mod_depth_1: FloatParam,
+    #[id = "mod_en_2"]
+    mod_en_2: BoolParam,
+    #[id = "mod_src_2"]
+    mod_src_2: EnumParam<ModSource>,
+    #[id = "mod_dst_2"]
+    mod_dst_2: EnumParam<ModDest>,
+    #[id = "mod_depth_2"]
+    mod_depth_2: FloatParam,
+    #[id = "mod_en_3"]
+    mod_en_3: BoolParam,
+    #[id = "mod_src_3"]
+    mod_src_3: EnumParam<ModSource>,
+    #[id = "mod_dst_3"]
+    mod_dst_3: EnumParam<ModDest>,
+    #[id = "mod_depth_3"]
+    mod_depth_3: FloatParam,
+    #[id = "mod_en_4"]
+    mod_en_4: BoolParam,
+    #[id = "mod_src_4"]
+    mod_src_4: EnumParam<ModSource>,
+    #[id = "mod_dst_4"]
+    mod_dst_4: EnumParam<ModDest>,
+    #[id = "mod_depth_4"]
+    mod_depth_4: FloatParam,
+    #[id = "mod_en_5"]
+    mod_en_5: BoolParam,
+    #[id = "mod_src_5"]
+    mod_src_5: EnumParam<ModSource>,
+    #[id = "mod_dst_5"]
+    mod_dst_5: EnumParam<ModDest>,
+    #[id = "mod_depth_5"]
+    mod_depth_5: FloatParam,
+    #[id = "mod_en_6"]
+    mod_en_6: BoolParam,
+    #[id = "mod_src_6"]
+    mod_src_6: EnumParam<ModSource>,
+    #[id = "mod_dst_6"]
+    mod_dst_6: EnumParam<ModDest>,
+    #[id = "mod_depth_6"]
+    mod_depth_6: FloatParam,
+    #[id = "mod_en_7"]
+    mod_en_7: BoolParam,
+    #[id = "mod_src_7"]
+    mod_src_7: EnumParam<ModSource>,
+    #[id = "mod_dst_7"]
+    mod_dst_7: EnumParam<ModDest>,
+    #[id = "mod_depth_7"]
+    mod_depth_7: FloatParam,
+
     // Oscillator A
     #[id = "a_on"]
     a_on: BoolParam,
@@ -175,6 +249,43 @@ impl Default for Controls {
             reverb_size: param("Reverb size", 0.5, 0., 1., ""),
             reverb_damp: param("Reverb damp", 0.5, 0., 1., ""),
             reverb_mix: param("Reverb mix", 0.3, 0., 1., ""),
+            macro_motion: param("Macro motion", 0., 0., 1., ""),
+            macro_tone: param("Macro tone", 0., 0., 1., ""),
+            macro_space: param("Macro space", 0., 0., 1., ""),
+            macro_texture: param("Macro texture", 0., 0., 1., ""),
+            mod_en_0: BoolParam::new("Mod 0 enable", false),
+            mod_src_0: EnumParam::new("Mod 0 source", ModSource::Lfo1),
+            mod_dst_0: EnumParam::new("Mod 0 dest", ModDest::Cutoff),
+            mod_depth_0: param("Mod 0 depth", 0., -1., 1., ""),
+            mod_en_1: BoolParam::new("Mod 1 enable", false),
+            mod_src_1: EnumParam::new("Mod 1 source", ModSource::Lfo1),
+            mod_dst_1: EnumParam::new("Mod 1 dest", ModDest::Cutoff),
+            mod_depth_1: param("Mod 1 depth", 0., -1., 1., ""),
+            mod_en_2: BoolParam::new("Mod 2 enable", false),
+            mod_src_2: EnumParam::new("Mod 2 source", ModSource::Lfo1),
+            mod_dst_2: EnumParam::new("Mod 2 dest", ModDest::Cutoff),
+            mod_depth_2: param("Mod 2 depth", 0., -1., 1., ""),
+            mod_en_3: BoolParam::new("Mod 3 enable", false),
+            mod_src_3: EnumParam::new("Mod 3 source", ModSource::Lfo1),
+            mod_dst_3: EnumParam::new("Mod 3 dest", ModDest::Cutoff),
+            mod_depth_3: param("Mod 3 depth", 0., -1., 1., ""),
+            mod_en_4: BoolParam::new("Mod 4 enable", false),
+            mod_src_4: EnumParam::new("Mod 4 source", ModSource::Lfo1),
+            mod_dst_4: EnumParam::new("Mod 4 dest", ModDest::Cutoff),
+            mod_depth_4: param("Mod 4 depth", 0., -1., 1., ""),
+            mod_en_5: BoolParam::new("Mod 5 enable", false),
+            mod_src_5: EnumParam::new("Mod 5 source", ModSource::Lfo1),
+            mod_dst_5: EnumParam::new("Mod 5 dest", ModDest::Cutoff),
+            mod_depth_5: param("Mod 5 depth", 0., -1., 1., ""),
+            mod_en_6: BoolParam::new("Mod 6 enable", false),
+            mod_src_6: EnumParam::new("Mod 6 source", ModSource::Lfo1),
+            mod_dst_6: EnumParam::new("Mod 6 dest", ModDest::Cutoff),
+            mod_depth_6: param("Mod 6 depth", 0., -1., 1., ""),
+            mod_en_7: BoolParam::new("Mod 7 enable", false),
+            mod_src_7: EnumParam::new("Mod 7 source", ModSource::Lfo1),
+            mod_dst_7: EnumParam::new("Mod 7 dest", ModDest::Cutoff),
+            mod_depth_7: param("Mod 7 depth", 0., -1., 1., ""),
+
             // Oscillator A
             a_on: BoolParam::new("Osc A on", true),
             a_oct: IntParam::new("Osc A octave", 0, IntRange::Linear { min: -2, max: 2 }),
@@ -460,6 +571,21 @@ impl Tide {
             reverb_size: p.reverb_size.value(),
             reverb_damp: p.reverb_damp.value(),
             reverb_mix: p.reverb_mix.value(),
+            macro_motion: p.macro_motion.value(),
+            macro_tone: p.macro_tone.value(),
+            macro_space: p.macro_space.value(),
+            macro_texture: p.macro_texture.value(),
+            mod_wheel: 0.0,
+            routes: [
+                ModRouteSample { enabled: p.mod_en_0.value(), source: p.mod_src_0.value(), dest: p.mod_dst_0.value(), depth: p.mod_depth_0.value() },
+                ModRouteSample { enabled: p.mod_en_1.value(), source: p.mod_src_1.value(), dest: p.mod_dst_1.value(), depth: p.mod_depth_1.value() },
+                ModRouteSample { enabled: p.mod_en_2.value(), source: p.mod_src_2.value(), dest: p.mod_dst_2.value(), depth: p.mod_depth_2.value() },
+                ModRouteSample { enabled: p.mod_en_3.value(), source: p.mod_src_3.value(), dest: p.mod_dst_3.value(), depth: p.mod_depth_3.value() },
+                ModRouteSample { enabled: p.mod_en_4.value(), source: p.mod_src_4.value(), dest: p.mod_dst_4.value(), depth: p.mod_depth_4.value() },
+                ModRouteSample { enabled: p.mod_en_5.value(), source: p.mod_src_5.value(), dest: p.mod_dst_5.value(), depth: p.mod_depth_5.value() },
+                ModRouteSample { enabled: p.mod_en_6.value(), source: p.mod_src_6.value(), dest: p.mod_dst_6.value(), depth: p.mod_depth_6.value() },
+                ModRouteSample { enabled: p.mod_en_7.value(), source: p.mod_src_7.value(), dest: p.mod_dst_7.value(), depth: p.mod_depth_7.value() },
+            ],
         }
     }
     fn event(&mut self, event: NoteEvent<()>) {

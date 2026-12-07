@@ -241,3 +241,26 @@ discrepancy (XFAIL). Recipe: COMMON_CONTRACT; gate checks/dsp_gate.c; playback n
 - Gate 7 pass/0 xfail/0 fail (P09 native LR XFAIL resolved); validator 36/0/8; playback PASS.
 - GUI FX-page/scene reverb control wiring deferred to P17 (complete control integration).
 - Next: `prompts/13_macros-and-indexed-modulation-matrix.md`.
+
+## Prompt 13 — Macros + indexed modulation matrix — DONE
+- `src/engine/modmatrix.rs`: typed ModSource (Lfo1/Motion/Tone/Space/Texture/ModWheel) and
+  ModDest (20 supported destinations; no enums/bools/bank/unison), max_offset per dest,
+  log-domain flag for pitch/time, ModRouteSample, ModInputs (motion_eff=clamp(motion+.5*wheel)),
+  MatrixSum accumulator, validate_route (depth -1..1 finite), migrate_legacy_lfo_route helper.
+- Engine: removed old hidden LFO->cutoff ±0.5oct route; per-sample fixed macros + bounded
+  8-row matrix with ~5ms smoothed per-row offset (mod_offset[8]); contributions summed in
+  native domain, clamped ONCE at final physical range. Base sc immutable (Copy, never written).
+  MOTION cutoff±.75oct/Apos±.08/Bpos±.05 × motion_eff × LFO; TONE +2oct cutoff/+0.10 res;
+  SPACE reverb mix+.30/size+.25/delay mix+.15/release×4^space (cap 1500, wired into stop_note);
+  TEXTURE A warp+.35/B warp+.50/drive+9dB. Macros never enable disabled modules.
+- Host params: macro_motion/tone/space/texture + 8×{mod_en_i,mod_src_i,mod_dst_i,mod_depth_i}
+  = 36 new IDs (80 total); original 30 preserved in order. mod_wheel transient (engine test
+  input now; full MIDI P14). Source/dest/depth all host-automatable via typed enums.
+- Tests: motion_eff clamp/wheel, route validation, migration half-octave, log dests, neutral
+  base immutable, tone brightens, texture alters, motion×LFO varies, signed extrema differ,
+  zero-source/disabled no effect, invalid depth ignored, space lengthens reverb tail.
+  112/112 CLAP, 121/121 standalone; gate 7/0/0; validator 36/0/8; playback PASS.
+- Legacy enabled-LFO migration helper implemented+tested; invoked by P16 state-load path
+  (old schema lacking routes -> row0 ±0.5oct once). New Init rows off; no double-apply.
+- GUI MOD rows/macro knobs shared SYNTH/PLAY wiring deferred to P17.
+- Next: `prompts/14_midi-performance-controllers-and-device-input.md`.

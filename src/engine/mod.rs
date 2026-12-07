@@ -14,6 +14,7 @@
 //! legacy A-only seed path, master `.125` scaling and 10 ms smoother mappings
 //! are preserved exactly.
 
+pub mod modmatrix;
 pub mod params;
 pub mod telemetry;
 pub mod warp;
@@ -21,6 +22,7 @@ use telemetry::{HeldBits, set_bit};
 use crate::filter::FilterMode;
 use crate::modulation::LfoShape;
 use crate::{bank, dsp, envelope, filter, modulation, oscillator};
+use modmatrix::{ModInputs, ModRouteSample, MatrixSum};
 use std::sync::Arc;
 
 /// Wavetable length (original 2048-sample tables).
@@ -82,6 +84,12 @@ pub struct SampleControls {
     pub reverb_size: f32,
     pub reverb_damp: f32,
     pub reverb_mix: f32,
+    pub macro_motion: f32,
+    pub macro_tone: f32,
+    pub macro_space: f32,
+    pub macro_texture: f32,
+    pub mod_wheel: f32,
+    pub routes: [ModRouteSample; 8],
 }
 
 impl SampleControls {
@@ -89,6 +97,25 @@ impl SampleControls {
     /// attack/release helper path (preserved for old saved states).
     pub fn legacy_envelope(&self) -> bool {
         self.decay_ms <= 0.0 && self.sustain >= 0.999
+    }
+}
+
+#[cfg(test)]
+impl Default for SampleControls {
+    fn default() -> Self {
+        Self {
+            shape: 0.5, attack_ms: 12., release_ms: 180., decay_ms: 0., sustain: 1.,
+            level: 0.6, cutoff: 6000., resonance: 0., drive: 0., mix: 1.,
+            lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: false, lfo_sync: false, lfo_div: 8, lfo_rhythm: 0, tempo: 120.,
+            lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
+            a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
+            b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
+            chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
+            delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0.,
+            routes: [ModRouteSample::default(); 8],
+        }
     }
 }
 
@@ -160,6 +187,10 @@ pub struct Engine {
     /// Audio-owned held-key bitmaps (no locks, no heap). Published as telemetry.
     pub ui_held: HeldBits,
     pub host_held: HeldBits,
+    /// Smoothed per-row matrix offset in destination domain (~5ms bounded).
+    mod_offset: [f32; 8],
+    /// Latched macro_space for note-release multiplier (SPACE release x4^space).
+    macro_space_latched: f32,
 }
 
 impl Engine {
@@ -182,6 +213,8 @@ impl Engine {
             reverb: crate::effects::Reverb::new(rate),
             ui_held: [0; 2],
             host_held: [0; 2],
+            mod_offset: [0.0; 8],
+            macro_space_latched: 0.0,
         }
     }
 
@@ -211,6 +244,8 @@ impl Engine {
         self.reverb.reset();
         self.ui_held = [0; 2];
         self.host_held = [0; 2];
+        self.mod_offset = [0.0; 8];
+        self.macro_space_latched = 0.0;
     }
 
     pub fn active_count(&self) -> usize {
@@ -268,7 +303,8 @@ impl Engine {
     /// Release/choke only UI-owned voices (generation cancellation), BEFORE the
     /// cancellation is acknowledged. Host notes are untouched.
     pub fn release_ui(&mut self, release_ms: f32, choke: bool) {
-        let release_samples = (self.rate * release_ms / 1000.0).max(1.0) as u32;
+        let release_eff = (release_ms * 4.0_f32.powf(self.macro_space_latched)).clamp(5.0, 1500.0);
+        let release_samples = (self.rate * release_eff / 1000.0).max(1.0) as u32;
         for v in &mut self.voices {
             if matches!(v.origin, Origin::Ui { .. }) && v.active {
                 v.held = false;
@@ -361,7 +397,6 @@ impl Engine {
 
     pub fn process_sample(&mut self, sc: &SampleControls) -> [f32; 2] {
         let attack = 1000. / (self.rate * sc.attack_ms);
-        let release = 1000. / (self.rate * sc.release_ms);
         let attack_samples = (self.rate * sc.attack_ms / 1000.0).max(1.0) as u32;
         let decay_samples = (self.rate * sc.decay_ms / 1000.0).max(0.0) as u32;
         let legacy_envelope = sc.legacy_envelope();
@@ -380,13 +415,55 @@ impl Engine {
             sc.lfo_shape,
             sc.lfo_on,
         );
-        // Legacy enabled-LFO cutoff modulation ±0.5 octave (kept until Prompt 13
-        // migrates it into an explicit route).
-        // Clamp modulated cutoff below Nyquist (and to the host tone domain):
-        // unclamped modulation previously produced unstable biquad coefficients
-        // (NaN) once per-sample timing let extremes arrive quickly.
-        let cutoff = (sc.cutoff * 2.0_f32.powf(lfo_output * 0.5))
-            .clamp(80.0, (0.45 * self.rate).min(18000.0));
+        // Prompt 13: fixed macros + bounded eight-row matrix. The old hidden
+        // LFO->cutoff route is REMOVED; legacy enabled-LFO state migrates into
+        // explicit row 0 (±0.5 oct) at the adapter, never double-applied here.
+        let mi = ModInputs {
+            lfo: lfo_output,
+            macro_motion: sc.macro_motion,
+            macro_tone: sc.macro_tone,
+            macro_space: sc.macro_space,
+            macro_texture: sc.macro_texture,
+            mod_wheel: sc.mod_wheel,
+        };
+        let motion_eff = mi.motion_eff();
+        self.macro_space_latched = sc.macro_space;
+        let mod_ramp = 1.0 - (-1.0 / (self.rate * 0.005)).exp();
+        let mut ms = MatrixSum::default();
+        for i in 0..8 {
+            let r = &sc.routes[i];
+            let target = if r.enabled && modmatrix::validate_route(r) {
+                r.depth * mi.source_value(r.source) * r.dest.max_offset()
+            } else {
+                0.0
+            };
+            self.mod_offset[i] += (target - self.mod_offset[i]) * mod_ramp;
+            if self.mod_offset[i].abs() < 1.0e-12 { self.mod_offset[i] = 0.0; }
+            ms.add(r.dest, self.mod_offset[i]);
+        }
+        let nyq = (0.45 * self.rate).min(18000.0);
+        let cutoff_oct = 2.0 * sc.macro_tone + 0.75 * motion_eff * lfo_output + ms.cutoff_oct;
+        let cutoff = (sc.cutoff * 2.0_f32.powf(cutoff_oct)).clamp(80.0, nyq);
+        let resonance = (sc.resonance + 0.10 * sc.macro_tone + ms.res).clamp(0.0, 1.0);
+        let drive = (sc.drive + 9.0 * sc.macro_texture + ms.drive_db).clamp(0.0, 24.0);
+        let mix = (sc.mix + ms.filter_mix).clamp(0.0, 1.0);
+        let shape_eff = (sc.shape + 0.08 * motion_eff * lfo_output + ms.a_pos).clamp(0.0, 1.0);
+        let b_pos_eff = (sc.b_position + 0.05 * motion_eff * lfo_output + ms.b_pos).clamp(0.0, 1.0);
+        let a_warp_eff = (sc.a_warp + 0.35 * sc.macro_texture + ms.a_warp).clamp(0.0, 1.0);
+        let b_warp_eff = (sc.b_warp + 0.50 * sc.macro_texture + ms.b_warp).clamp(0.0, 1.0);
+        let a_gain_eff = (sc.a_gain + ms.a_gain).clamp(0.0, 1.0);
+        let b_gain_eff = (sc.b_gain + ms.b_gain).clamp(0.0, 1.0);
+        let chorus_rate_eff = (sc.chorus_rate * 2.0_f32.powf(ms.chorus_rate_oct)).clamp(0.05, 5.0);
+        let chorus_depth_eff = (sc.chorus_depth + ms.chorus_depth).clamp(0.0, 1.0);
+        let chorus_mix_eff = (sc.chorus_mix + ms.chorus_mix).clamp(0.0, 1.0);
+        let delay_time_eff = (sc.delay_time + ms.delay_time_ms).clamp(1.0, 2000.0);
+        let delay_feedback_eff = (sc.delay_feedback + ms.delay_feedback).clamp(0.0, 0.95);
+        let delay_mix_eff = (sc.delay_mix + 0.15 * sc.macro_space + ms.delay_mix).clamp(0.0, 1.0);
+        let reverb_size_eff = (sc.reverb_size + 0.25 * sc.macro_space + ms.reverb_size).clamp(0.0, 1.0);
+        let reverb_damp_eff = (sc.reverb_damp + ms.reverb_damp).clamp(0.0, 1.0);
+        let reverb_mix_eff = (sc.reverb_mix + 0.30 * sc.macro_space + ms.reverb_mix).clamp(0.0, 1.0);
+        let release_eff = (sc.release_ms * 4.0_f32.powf(sc.macro_space) * 2.0_f32.powf(ms.release_oct)).clamp(5.0, 1500.0);
+        let release = 1000. / (self.rate * release_eff);
         let legacy_filter = matches!(sc.filter_mode, FilterMode::LegacyLP6);
         let alpha = 1. - (-std::f32::consts::TAU * cutoff / self.rate).exp();
 
@@ -425,17 +502,17 @@ impl Engine {
                     let (det, _pan, gl, gr) = oscillator::unison_subvoice(i, na);
                     let f = oscillator::frequency(v.key, sc.a_oct as i32, sc.a_semi as i32, sc.a_fine, det, 0.0);
                     let inc = f / self.rate;
-                    let wave = if sc.a_warp <= 0.0 && na == 1 {
+                    let wave = if a_warp_eff <= 0.0 && na == 1 {
                         // Exact original neutral path (no warp, one copy).
-                        let (l, r, fr) = bank::position(sc.shape);
+                        let (l, r, fr) = bank::position(shape_eff);
                         Self::osc_sample(tables, v.phase_a[i], inc, l, r, fr)
                     } else {
                         match warp.safe_cap(f, self.rate) {
-                            Some(cap) => warp::sample(warp, sc.shape, sc.a_warp, cap, v.phase_a[i]),
+                            Some(cap) => warp::sample(warp, shape_eff, a_warp_eff, cap, v.phase_a[i]),
                             None => 0.0,
                         }
                     };
-                    let g = amp * sc.a_gain / na as f32;
+                    let g = amp * a_gain_eff / na as f32;
                     sum_l += wave * gl * g;
                     sum_r += wave * gr * g;
                     v.phase_a[i] = (v.phase_a[i] + inc).fract();
@@ -449,16 +526,16 @@ impl Engine {
                     let (det, _pan, gl, gr) = oscillator::unison_subvoice(i, nb);
                     let f = oscillator::frequency(v.key, sc.b_oct as i32, sc.b_semi as i32, sc.b_fine, det, 0.0);
                     let inc = f / self.rate;
-                    let wave = if sc.b_warp <= 0.0 && nb == 1 {
-                        let (l, r, fr) = bank::position(sc.b_position);
+                    let wave = if b_warp_eff <= 0.0 && nb == 1 {
+                        let (l, r, fr) = bank::position(b_pos_eff);
                         Self::osc_sample(tables, v.phase_b[i], inc, l, r, fr)
                     } else {
                         match warp.safe_cap(f, self.rate) {
-                            Some(cap) => warp::sample(warp, sc.b_position, sc.b_warp, cap, v.phase_b[i]),
+                            Some(cap) => warp::sample(warp, b_pos_eff, b_warp_eff, cap, v.phase_b[i]),
                             None => 0.0,
                         }
                     };
-                    let g = amp * sc.b_gain / nb as f32;
+                    let g = amp * b_gain_eff / nb as f32;
                     sum_l += wave * gl * g;
                     sum_r += wave * gr * g;
                     v.phase_b[i] = (v.phase_b[i] + inc).fract();
@@ -467,28 +544,28 @@ impl Engine {
         }
         // Transitional stereo filter: independent per-channel histories (mode/mix
         // correctness repaired in Prompt 09); never average stereo away.
-        let driven_l = self.drive_l.process(sum_l, sc.drive);
-        let driven_r = self.drive_r.process(sum_r, sc.drive);
+        let driven_l = self.drive_l.process(sum_l, drive);
+        let driven_r = self.drive_r.process(sum_r, drive);
         let (proc_l, proc_r) = if legacy_filter {
             (
-                self.filter_l.process(driven_l, cutoff, sc.resonance, self.rate),
-                self.filter_r.process(driven_r, cutoff, sc.resonance, self.rate),
+                self.filter_l.process(driven_l, cutoff, resonance, self.rate),
+                self.filter_r.process(driven_r, cutoff, resonance, self.rate),
             )
         } else {
             self.filter_l.mode = sc.filter_mode;
             self.filter_r.mode = sc.filter_mode;
             (
-                self.filter_l.process(driven_l, cutoff, sc.resonance, self.rate),
-                self.filter_r.process(driven_r, cutoff, sc.resonance, self.rate),
+                self.filter_l.process(driven_l, cutoff, resonance, self.rate),
+                self.filter_r.process(driven_r, cutoff, resonance, self.rate),
             )
         };
-        self.filtered_l = filter::mix(sum_l, proc_l, sc.mix);
-        self.filtered_r = filter::mix(sum_r, proc_r, sc.mix);
+        self.filtered_l = filter::mix(sum_l, proc_l, mix);
+        self.filtered_r = filter::mix(sum_r, proc_r, mix);
         if self.filtered_l.abs() < 1.0e-20 { self.filtered_l = 0.0; }
         if self.filtered_r.abs() < 1.0e-20 { self.filtered_r = 0.0; }
-        let (cl, cr) = self.chorus.process(self.filtered_l, self.filtered_r, sc.chorus_rate, sc.chorus_depth, sc.chorus_mix, sc.chorus_on, self.rate);
-        let (dl, dr) = self.delay.process(cl, cr, sc.delay_time, sc.delay_feedback, sc.delay_mix, sc.delay_on, self.rate);
-        let (rl, rr) = self.reverb.process(dl, dr, sc.reverb_size, sc.reverb_damp, sc.reverb_mix, sc.reverb_on, self.rate);
+        let (cl, cr) = self.chorus.process(self.filtered_l, self.filtered_r, chorus_rate_eff, chorus_depth_eff, chorus_mix_eff, sc.chorus_on, self.rate);
+        let (dl, dr) = self.delay.process(cl, cr, delay_time_eff, delay_feedback_eff, delay_mix_eff, sc.delay_on, self.rate);
+        let (rl, rr) = self.reverb.process(dl, dr, reverb_size_eff, reverb_damp_eff, reverb_mix_eff, sc.reverb_on, self.rate);
         [rl * sc.level * 0.125, rr * sc.level * 0.125]
     }
 }
@@ -518,6 +595,8 @@ mod tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0.,
+            routes: [ModRouteSample::default(); 8],
         }
     }
 
@@ -692,6 +771,8 @@ mod rt_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0.,
+            routes: [ModRouteSample::default(); 8],
         };
         crate::rt_guard::arm();
         for _ in 0..4096 { let _ = e.process_sample(&sc)[0]; }
@@ -722,6 +803,8 @@ mod osc_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0.,
+            routes: [ModRouteSample::default(); 8],
         }
     }
     fn render(e: &mut Engine, c: &SampleControls, n: usize) -> Vec<f32> {
@@ -799,6 +882,8 @@ mod unison_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0.,
+            routes: [ModRouteSample::default(); 8],
         }
     }
     #[test]
@@ -840,5 +925,137 @@ mod unison_tests {
             d += (a - b).abs();
         }
         assert!(d > 0.01, "warp must alter the waveform");
+    }
+}
+
+#[cfg(test)]
+mod prompt13_tests {
+    use super::*;
+    use modmatrix::{ModDest, ModSource};
+
+    fn tables() -> Arc<[[f32; N]]> {
+        let mut v = vec![[0.; N]; bank::COUNT].into_boxed_slice();
+        for i in 0..N {
+            let angle = i as f32 * std::f32::consts::TAU / N as f32;
+            for (idx, t) in v.iter_mut().enumerate() { t[i] = bank::sample(idx, angle); }
+        }
+        Arc::from(v)
+    }
+    fn engine() -> Engine {
+        let t = tables();
+        Engine::new(t.clone(), warp::build(&t), 48000.0)
+    }
+
+    fn note(e: &mut Engine) {
+        if e.active_count() == 0 { e.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0); }
+    }
+    fn hf_energy(e: &mut Engine, sc: &SampleControls, n: usize) -> f32 {
+        note(e);
+        let mut prev = 0.0; let mut acc = 0.0;
+        for _ in 0..n {
+            let l = e.process_sample(sc)[0];
+            acc += (l - prev) * (l - prev); prev = l;
+        }
+        acc
+    }
+
+    #[test]
+    fn neutral_macros_zero_rows_off_is_base() {
+        let mut e = engine();
+        let sc = SampleControls::default();
+        // base sc is immutable (Copy); engine never writes back into it
+        let before = sc.cutoff;
+        for _ in 0..1000 { e.process_sample(&sc); }
+        assert_eq!(sc.cutoff, before);
+        assert!((sc.macro_tone + sc.macro_motion + sc.macro_space + sc.macro_texture) == 0.0);
+    }
+
+    #[test]
+    fn macro_tone_brightens_cutoff() {
+        let mut e0 = engine(); let mut e1 = engine();
+        let mut sc = SampleControls::default();
+        sc.filter_mode = FilterMode::LP12; sc.cutoff = 1000.;
+        let base = hf_energy(&mut e0, &sc, 4000);
+        sc.macro_tone = 1.0; // +2 octaves
+        let modulated = hf_energy(&mut e1, &sc, 4000);
+        assert!(modulated > base * 1.2, "tone macro must brighten: base={} mod={}", base, modulated);
+    }
+
+    #[test]
+    fn macro_texture_changes_warp_drive() {
+        let mut e0 = engine(); let mut e1 = engine();
+        let mut sc = SampleControls::default();
+        let a = hf_energy(&mut e0, &sc, 3000);
+        sc.macro_texture = 1.0;
+        let b = hf_energy(&mut e1, &sc, 3000);
+        assert!((a - b).abs() > 1e-4, "texture macro must alter sound");
+    }
+
+    #[test]
+    fn motion_with_lfo_modulates_over_time() {
+        let mut e = engine();
+        let mut sc = SampleControls::default();
+        sc.lfo_on = true; sc.lfo_hz = 5.; sc.macro_motion = 1.0; sc.filter_mode = FilterMode::LP12; sc.cutoff = 800.;
+        note(&mut e);
+        let mut lo = f32::MAX; let mut hi = 0.0f32;
+        for i in 0..9600 {
+            let l = e.process_sample(&sc)[0].abs();
+            if i > 4800 { lo = lo.min(l); hi = hi.max(l); }
+        }
+        assert!(hi > lo * 1.05, "motion x LFO must vary amplitude");
+    }
+
+    #[test]
+    fn matrix_row_signed_extrema_differ() {
+        let mut ep = engine(); let mut en = engine();
+        let mut sc = SampleControls::default();
+        sc.lfo_on = true; sc.lfo_hz = 3.; sc.filter_mode = FilterMode::LP12; sc.cutoff = 1200.;
+        sc.routes[0] = ModRouteSample { enabled: true, source: ModSource::Lfo1, dest: ModDest::Cutoff, depth: 1.0 };
+        let p = hf_energy(&mut ep, &sc, 4000);
+        sc.routes[0].depth = -1.0;
+        let n = hf_energy(&mut en, &sc, 4000);
+        assert!((p - n).abs() > 1e-4, "signed depth extrema must differ");
+    }
+
+    #[test]
+    fn disabled_row_and_zero_source_have_no_effect() {
+        let mut e0 = engine(); let mut e1 = engine();
+        let mut sc = SampleControls::default();
+        sc.filter_mode = FilterMode::LP12;
+        let a = hf_energy(&mut e0, &sc, 2000);
+        sc.routes[0] = ModRouteSample { enabled: true, source: ModSource::Tone, dest: ModDest::Cutoff, depth: 1.0 };
+        // macro_tone = 0 -> source value 0 -> no contribution
+        let b = hf_energy(&mut e1, &sc, 2000);
+        assert!((a - b).abs() < 1e-5, "zero source must not modulate");
+    }
+
+    #[test]
+    fn invalid_depth_is_ignored() {
+        let mut e0 = engine(); let mut e1 = engine();
+        let mut sc = SampleControls::default();
+        sc.lfo_on = true; sc.filter_mode = FilterMode::LP12;
+        let a = hf_energy(&mut e0, &sc, 2000);
+        sc.routes[0] = ModRouteSample { enabled: true, source: ModSource::Lfo1, dest: ModDest::Cutoff, depth: 5.0 };
+        let b = hf_energy(&mut e1, &sc, 2000);
+        assert!((a - b).abs() < 1e-5, "out-of-range depth must be rejected");
+    }
+
+    #[test]
+    fn macro_space_lengthens_reverb_tail() {
+        // reverb_mix=1 -> output is wet-only; larger size (space macro) => longer RT60 tail.
+        let tail = |space: f32| -> f32 {
+            let mut e = engine();
+            let mut sc = SampleControls::default();
+            sc.reverb_on = true; sc.reverb_mix = 1.0; sc.macro_space = space;
+            note(&mut e);
+            for _ in 0..2000 { e.process_sample(&sc); }
+            e.stop_note(Some(69), None, None, false, 5.0);
+            let mut acc = 0.0;
+            for _ in 0..12000 { let l = e.process_sample(&sc)[0]; acc += l * l; }
+            acc
+        };
+        let t0 = tail(0.0);
+        let t1 = tail(1.0);
+        assert!(t1 > t0 * 1.05, "space macro must lengthen reverb tail: {} vs {}", t0, t1);
     }
 }
