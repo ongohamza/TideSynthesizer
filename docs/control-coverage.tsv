@@ -1,0 +1,149 @@
+control_identity	type_units_range_default	target_state_id	stage	gui_behavior	host_or_dsp_test	availability_rule	verification
+ControlId::OscAPosition	control	shape	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::EnvAttack	control	attack	08	inert render-only (P01 baseline)	none yet	inert until stage 08	P01 inventory
+ControlId::EnvRelease	control	release	08	inert render-only (P01 baseline)	none yet	inert until stage 08	P01 inventory
+ControlId::FilterCutoff	control	tone	09	inert render-only (P01 baseline)	none yet	inert until stage 09	P01 inventory
+ControlId::MasterLevel	control	level	05	inert render-only (P01 baseline)	none yet	inert until stage 05	P01 inventory
+ControlId::EnvDecay	control	env_decay	08	inert render-only (P01 baseline)	none yet	inert until stage 08	P01 inventory
+ControlId::EnvSustain	control	env_sustain	08	inert render-only (P01 baseline)	none yet	inert until stage 08	P01 inventory
+ControlId::FilterRes	control	filter_resonance	09	inert render-only (P01 baseline)	none yet	inert until stage 09	P01 inventory
+ControlId::FilterDrive	control	filter_drive	09	inert render-only (P01 baseline)	none yet	inert until stage 09	P01 inventory
+ControlId::FilterMix	control	filter_mix	09	inert render-only (P01 baseline)	none yet	inert until stage 09	P01 inventory
+ControlId::FilterMode	control	filter_mode	09	inert render-only (P01 baseline)	none yet	inert until stage 09	P01 inventory
+ControlId::LfoOn	control	lfo_on	10	inert render-only (P01 baseline)	none yet	inert until stage 10	P01 inventory
+ControlId::LfoShape	control	lfo_shape	10	inert render-only (P01 baseline)	none yet	inert until stage 10	P01 inventory
+ControlId::LfoRate	control	lfo_hz	10	inert render-only (P01 baseline)	none yet	inert until stage 10	P01 inventory
+ControlId::LfoPhase	control	lfo_phase	10	inert render-only (P01 baseline)	none yet	inert until stage 10	P01 inventory
+ControlId::LfoSmooth	control	lfo_smooth	10	inert render-only (P01 baseline)	none yet	inert until stage 10	P01 inventory
+ControlId::OscAPower	control	a_on	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::OscABank	control	a_bank	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::OscAWave	control	ui:bank-view	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::OscAOct	control	a_oct	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::OscASemi	control	a_semi	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::OscAFine	control	a_fine	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::OscAWarp	control	a_warp	07	inert render-only (P01 baseline)	none yet	inert until stage 07	P01 inventory
+ControlId::OscAUnison	control	a_uni	07	inert render-only (P01 baseline)	none yet	inert until stage 07	P01 inventory
+ControlId::OscALevel	control	a_gain	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::OscBPower	control	b_on	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::OscBBank	control	b_bank	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::OscBWave	control	ui:bank-view	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::OscBOct	control	b_oct	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::OscBSemi	control	b_semi	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::OscBFine	control	b_fine	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::OscBWarp	control	b_warp	07	inert render-only (P01 baseline)	none yet	inert until stage 07	P01 inventory
+ControlId::OscBUnison	control	b_uni	07	inert render-only (P01 baseline)	none yet	inert until stage 07	P01 inventory
+ControlId::OscBLevel	control	b_gain	06	inert render-only (P01 baseline)	none yet	inert until stage 06	P01 inventory
+ControlId::FilterPower	control	filter_on	09	inert render-only (P01 baseline)	none yet	inert until stage 09	P01 inventory
+ControlId::FilterGraph	control	ui:filter-plot	09	inert render-only (P01 baseline)	none yet	inert until stage 09	P01 inventory
+ControlId::EnvPower	control	env_on	08	inert render-only (P01 baseline)	none yet	inert until stage 08	P01 inventory
+ControlId::EnvMenu	control	ui:env-scale	08	inert render-only (P01 baseline)	none yet	inert until stage 08	P01 inventory
+ControlId::EnvGraph	control	ui:env-plot	08	inert render-only (P01 baseline)	none yet	inert until stage 08	P01 inventory
+ControlId::LfoPower	control	lfo_on	10	inert render-only (P01 baseline)	none yet	inert until stage 10	P01 inventory
+ControlId::LfoMenu	control	lfo_shape	10	inert render-only (P01 baseline)	none yet	inert until stage 10	P01 inventory
+ControlId::LfoCurve	control	lfo_custom	10	inert render-only (P01 baseline)	none yet	inert until stage 10	P01 inventory
+ControlId::LfoSync	control	lfo_sync	10	inert render-only (P01 baseline)	none yet	inert until stage 10	P01 inventory
+ControlId::ChorusPower	control	chorus_on	11	inert render-only (P01 baseline)	none yet	inert until stage 11	P01 inventory
+ControlId::ChorusRate	control	chorus_rate	11	inert render-only (P01 baseline)	none yet	inert until stage 11	P01 inventory
+ControlId::ChorusDepth	control	chorus_depth	11	inert render-only (P01 baseline)	none yet	inert until stage 11	P01 inventory
+ControlId::ChorusMix	control	chorus_mix	11	inert render-only (P01 baseline)	none yet	inert until stage 11	P01 inventory
+ControlId::ChorusDetail	control	ui:fx-focus	11	inert render-only (P01 baseline)	none yet	inert until stage 11	P01 inventory
+ControlId::DelayPower	control	delay_on	11	inert render-only (P01 baseline)	none yet	inert until stage 11	P01 inventory
+ControlId::DelayTime	control	delay_time	11	inert render-only (P01 baseline)	none yet	inert until stage 11	P01 inventory
+ControlId::DelayFeedback	control	delay_feedback	11	inert render-only (P01 baseline)	none yet	inert until stage 11	P01 inventory
+ControlId::DelayMix	control	delay_mix	11	inert render-only (P01 baseline)	none yet	inert until stage 11	P01 inventory
+ControlId::DelayDetail	control	ui:fx-focus	11	inert render-only (P01 baseline)	none yet	inert until stage 11	P01 inventory
+ControlId::ReverbPower	control	reverb_on	12	inert render-only (P01 baseline)	none yet	inert until stage 12	P01 inventory
+ControlId::ReverbSize	control	reverb_size	12	inert render-only (P01 baseline)	none yet	inert until stage 12	P01 inventory
+ControlId::ReverbDamp	control	reverb_damp	12	inert render-only (P01 baseline)	none yet	inert until stage 12	P01 inventory
+ControlId::ReverbMix	control	reverb_mix	12	inert render-only (P01 baseline)	none yet	inert until stage 12	P01 inventory
+ControlId::ReverbDetail	control	ui:fx-focus	12	inert render-only (P01 baseline)	none yet	inert until stage 12	P01 inventory
+ControlId::MacroMotion	control	macro_motion	13	inert render-only (P01 baseline)	none yet	inert until stage 13	P01 inventory
+ControlId::MacroTone	control	macro_tone	13	inert render-only (P01 baseline)	none yet	inert until stage 13	P01 inventory
+ControlId::MacroSpace	control	macro_space	13	inert render-only (P01 baseline)	none yet	inert until stage 13	P01 inventory
+ControlId::MacroTexture	control	macro_texture	13	inert render-only (P01 baseline)	none yet	inert until stage 13	P01 inventory
+ControlId::ModEnable	control	mod_rows[row].enabled	13	inert render-only (P01 baseline)	none yet	inert until stage 13	P01 inventory
+ControlId::ModSource	control	mod_rows[row].source	13	inert render-only (P01 baseline)	none yet	inert until stage 13	P01 inventory
+ControlId::ModDest	control	mod_rows[row].dest	13	inert render-only (P01 baseline)	none yet	inert until stage 13	P01 inventory
+ControlId::ModDepth	control	mod_rows[row].depth	13	inert render-only (P01 baseline)	none yet	inert until stage 13	P01 inventory
+ControlId::ArpEnable	control	arp_on	15	inert render-only (P01 baseline)	none yet	inert until stage 15	P01 inventory
+ControlId::ArpDirection	control	arp_dir	15	inert render-only (P01 baseline)	none yet	inert until stage 15	P01 inventory
+ControlId::ArpRate	control	arp_div	15	inert render-only (P01 baseline)	none yet	inert until stage 15	P01 inventory
+ControlId::ArpOctaves	control	arp_oct	15	inert render-only (P01 baseline)	none yet	inert until stage 15	P01 inventory
+ControlId::ArpGate	control	arp_gate	15	inert render-only (P01 baseline)	none yet	inert until stage 15	P01 inventory
+ControlId::PresetPrev	control	ui:preset-nav	16	inert render-only (P01 baseline)	none yet	inert until stage 16	P01 inventory
+ControlId::PresetNext	control	ui:preset-nav	16	inert render-only (P01 baseline)	none yet	inert until stage 16	P01 inventory
+ControlId::Favorite	control	meta:favorite	16	inert render-only (P01 baseline)	none yet	inert until stage 16	P01 inventory
+ControlId::PresetRowInit	control	ui:preset-row	16	inert render-only (P01 baseline)	none yet	inert until stage 16	P01 inventory
+ControlId::BrowserSearch	control	ui:search	16	inert render-only (P01 baseline)	none yet	inert until stage 16	P01 inventory
+ControlId::BrowserInfo	control	ui:metadata	16	inert render-only (P01 baseline)	none yet	inert until stage 16	P01 inventory
+ControlId::BrowserCatAll	control	ui:tag-filter	16	inert render-only (P01 baseline)	none yet	inert until stage 16	P01 inventory
+ControlId::BrowserCatPads	control	ui:tag-filter	16	inert render-only (P01 baseline)	none yet	inert until stage 16	P01 inventory
+ControlId::BrowserCatKeys	control	ui:tag-filter	16	inert render-only (P01 baseline)	none yet	inert until stage 16	P01 inventory
+ControlId::BrowserCatBass	control	ui:tag-filter	16	inert render-only (P01 baseline)	none yet	inert until stage 16	P01 inventory
+ControlId::BrowserCatLeads	control	ui:tag-filter	16	inert render-only (P01 baseline)	none yet	inert until stage 16	P01 inventory
+ControlId::BrowserCatTextures	control	ui:tag-filter	16	inert render-only (P01 baseline)	none yet	inert until stage 16	P01 inventory
+ControlId::WheelPitch	control	perf:pitch-bend	14	inert render-only (P01 baseline)	none yet	inert until stage 14	P01 inventory
+ControlId::WheelMod	control	perf:cc1	14	inert render-only (P01 baseline)	none yet	inert until stage 14	P01 inventory
+ControlId::OscBPosition (MISSING)	control 0..1 default .5	b_position	06	B position currently aliased to OscAPosition (pages.rs)	none	add distinct id at 06	P01 known-pending
+ModRoute{row=0,field=enabled}	indexed record	mod_rows[0].enabled	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=0,field=source}	indexed record	mod_rows[0].source	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=0,field=dest}	indexed record	mod_rows[0].dest	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=0,field=depth}	indexed record	mod_rows[0].depth	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=1,field=enabled}	indexed record	mod_rows[1].enabled	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=1,field=source}	indexed record	mod_rows[1].source	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=1,field=dest}	indexed record	mod_rows[1].dest	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=1,field=depth}	indexed record	mod_rows[1].depth	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=2,field=enabled}	indexed record	mod_rows[2].enabled	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=2,field=source}	indexed record	mod_rows[2].source	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=2,field=dest}	indexed record	mod_rows[2].dest	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=2,field=depth}	indexed record	mod_rows[2].depth	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=3,field=enabled}	indexed record	mod_rows[3].enabled	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=3,field=source}	indexed record	mod_rows[3].source	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=3,field=dest}	indexed record	mod_rows[3].dest	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=3,field=depth}	indexed record	mod_rows[3].depth	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=4,field=enabled}	indexed record	mod_rows[4].enabled	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=4,field=source}	indexed record	mod_rows[4].source	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=4,field=dest}	indexed record	mod_rows[4].dest	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=4,field=depth}	indexed record	mod_rows[4].depth	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=5,field=enabled}	indexed record	mod_rows[5].enabled	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=5,field=source}	indexed record	mod_rows[5].source	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=5,field=dest}	indexed record	mod_rows[5].dest	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=5,field=depth}	indexed record	mod_rows[5].depth	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=6,field=enabled}	indexed record	mod_rows[6].enabled	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=6,field=source}	indexed record	mod_rows[6].source	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=6,field=dest}	indexed record	mod_rows[6].dest	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=6,field=depth}	indexed record	mod_rows[6].depth	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=7,field=enabled}	indexed record	mod_rows[7].enabled	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=7,field=source}	indexed record	mod_rows[7].source	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=7,field=dest}	indexed record	mod_rows[7].dest	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+ModRoute{row=7,field=depth}	indexed record	mod_rows[7].depth	13	MOD rows reuse unindexed ControlId	none	inert until 13	P01 known-pending
+host:shape	float/bool/enum 0..1 default 0.5	shape	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:attack	float/bool/enum 1..500ms default 12	attack	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:release	float/bool/enum 5..1500ms default 180	release	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:tone	float/bool/enum 80..18000Hz default 6000	tone	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:level	float/bool/enum 0..1 default 0.6	level	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:env_decay	float/bool/enum 0..2000ms default 0	env_decay	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:env_sustain	float/bool/enum 0..1 default 1	env_sustain	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:filter_mode	float/bool/enum enum5 default 0	filter_mode	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:filter_resonance	float/bool/enum 0..1 default 0	filter_resonance	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:filter_drive	float/bool/enum 0..24dB default 0	filter_drive	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:filter_mix	float/bool/enum 0..1 default 1	filter_mix	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:lfo_on	float/bool/enum bool default 0	lfo_on	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:lfo_shape	float/bool/enum enum5 default 0	lfo_shape	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:lfo_hz	float/bool/enum .01..20Hz default 1	lfo_hz	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:lfo_phase	float/bool/enum 0..360deg default 0	lfo_phase	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:lfo_smooth	float/bool/enum 0..1 default 0	lfo_smooth	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:a_on	float/bool/enum bool default 1	a_on	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:a_oct	float/bool/enum -2..2 default 0	a_oct	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:a_semi	float/bool/enum -12..12 default 0	a_semi	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:a_fine	float/bool/enum -100..100 default 0	a_fine	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:a_warp	float/bool/enum 0..1 default 0	a_warp	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:a_uni	float/bool/enum 1..8 default 1	a_uni	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:a_gain	float/bool/enum 0..1 default 1	a_gain	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:b_on	float/bool/enum bool default 0	b_on	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:b_oct	float/bool/enum -2..2 default 0	b_oct	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:b_semi	float/bool/enum -12..12 default 0	b_semi	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:b_fine	float/bool/enum -100..100 default 0	b_fine	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:b_warp	float/bool/enum 0..1 default 0	b_warp	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:b_uni	float/bool/enum 1..8 default 1	b_uni	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline
+host:b_gain	float/bool/enum 0..1 default 1	b_gain	05-10	host automatable; GUI inert at P01	param_probe + dsp_gate	ID/range/default preserved	P01 probe IDENTICAL to baseline

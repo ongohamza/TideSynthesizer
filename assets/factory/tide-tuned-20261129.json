@@ -1,0 +1,200 @@
+{
+  "bank_id": "tide-tuned-20261129",
+  "bank_name": "Tide Tuned",
+  "source": "latest/src/frames.rs @ runs/verified/build-00050-1796010705593601137 (verified against reference/FACTORY_RECOVERY.md)",
+  "frames": [
+    [
+      0.7878,
+      0.1608,
+      0.0305,
+      0.0103,
+      0.0106
+    ],
+    [
+      0.6141,
+      0.0499,
+      0.2526,
+      0.0205,
+      0.0629
+    ],
+    [
+      0.4547,
+      0.239,
+      0.1512,
+      0.0923,
+      0.0628
+    ],
+    [
+      0.5224,
+      0.0151,
+      0.3117,
+      0.0151,
+      0.1357
+    ],
+    [
+      0.5007,
+      0.0989,
+      0.1002,
+      0.0611,
+      0.2391
+    ]
+  ],
+  "presets": [
+    {
+      "name": "Init",
+      "tag": "Init",
+      "bank": "tide-tuned-20261129",
+      "physical": {
+        "shape": 0.5,
+        "attack_ms": 12,
+        "release_ms": 180,
+        "tone_hz": 6000,
+        "level": 0.6
+      }
+    },
+    {
+      "name": "Bass I",
+      "tag": "Bass",
+      "bank": "tide-tuned-20261129",
+      "physical": {
+        "shape": 0.22,
+        "attack_ms": 6,
+        "release_ms": 95,
+        "tone_hz": 1450,
+        "level": 0.78
+      }
+    },
+    {
+      "name": "Keys I",
+      "tag": "Keys",
+      "bank": "tide-tuned-20261129",
+      "physical": {
+        "shape": 0.84,
+        "attack_ms": 34,
+        "release_ms": 470,
+        "tone_hz": 3900,
+        "level": 0.62
+      }
+    },
+    {
+      "name": "Lead I",
+      "tag": "Lead",
+      "bank": "tide-tuned-20261129",
+      "physical": {
+        "shape": 0.64,
+        "attack_ms": 7,
+        "release_ms": 92,
+        "tone_hz": 15600,
+        "level": 0.82
+      }
+    },
+    {
+      "name": "Pad I",
+      "tag": "Pad",
+      "bank": "tide-tuned-20261129",
+      "physical": {
+        "shape": 0.16,
+        "attack_ms": 430,
+        "release_ms": 1380,
+        "tone_hz": 9800,
+        "level": 0.84
+      }
+    },
+    {
+      "name": "Bass II",
+      "tag": "Bass",
+      "bank": "tide-tuned-20261129",
+      "physical": {
+        "shape": 0.05,
+        "attack_ms": 1,
+        "release_ms": 25,
+        "tone_hz": 180,
+        "level": 0.55
+      }
+    },
+    {
+      "name": "Keys II",
+      "tag": "Keys",
+      "bank": "tide-tuned-20261129",
+      "physical": {
+        "shape": 0.91,
+        "attack_ms": 9,
+        "release_ms": 150,
+        "tone_hz": 1180,
+        "level": 0.74
+      }
+    },
+    {
+      "name": "Lead II",
+      "tag": "Lead",
+      "bank": "tide-tuned-20261129",
+      "physical": {
+        "shape": 0.82,
+        "attack_ms": 7,
+        "release_ms": 150,
+        "tone_hz": 13200,
+        "level": 0.76
+      }
+    },
+    {
+      "name": "Pad II",
+      "tag": "Pad",
+      "bank": "tide-tuned-20261129",
+      "physical": {
+        "shape": 0.34,
+        "attack_ms": 410,
+        "release_ms": 1380,
+        "tone_hz": 4700,
+        "level": 0.66
+      }
+    },
+    {
+      "name": "Bass III",
+      "tag": "Bass",
+      "bank": "tide-tuned-20261129",
+      "physical": {
+        "shape": 0.12,
+        "attack_ms": 3,
+        "release_ms": 58,
+        "tone_hz": 760,
+        "level": 0.88
+      }
+    },
+    {
+      "name": "Keys III",
+      "tag": "Keys",
+      "bank": "tide-tuned-20261129",
+      "physical": {
+        "shape": 0.72,
+        "attack_ms": 18,
+        "release_ms": 330,
+        "tone_hz": 6400,
+        "level": 0.7
+      }
+    },
+    {
+      "name": "Lead III",
+      "tag": "Lead",
+      "bank": "tide-tuned-20261129",
+      "physical": {
+        "shape": 0.91,
+        "attack_ms": 5,
+        "release_ms": 150,
+        "tone_hz": 13800,
+        "level": 0.8
+      }
+    },
+    {
+      "name": "Pad III",
+      "tag": "Pad",
+      "bank": "tide-tuned-20261129",
+      "physical": {
+        "shape": 0.47,
+        "attack_ms": 330,
+        "release_ms": 1120,
+        "tone_hz": 4300,
+        "level": 0.66
+      }
+    }
+  ]
+}
