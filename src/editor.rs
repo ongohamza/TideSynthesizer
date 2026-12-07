@@ -75,6 +75,9 @@ pub enum Message {
     Poke(ControlId),
     /// A continuous control gesture (drag/wheel/double-click) on a live knob.
     ParamGesture(ControlId, GestureAction),
+    /// A gesture on any host param by stable ID (covers indexed MOD rows, enums,
+    /// ints, bools — every live control).
+    ParamGestureById(String, GestureAction),
     Poll,
 }
 
@@ -85,6 +88,10 @@ pub enum GestureAction {
     Set(f32),
     End,
     Reset,
+    /// Bool toggle: flip 0<->1.
+    Toggle,
+    /// Discrete step (enum/int): +1 / -1 via the param's normalized step API.
+    Step(i32),
 }
 
 pub fn presets_name() -> &'static str {
@@ -537,20 +544,11 @@ impl Panel {
             // Musical controls are inert: a poke changes nothing.
             Message::ParamGesture(id, action) => {
                 if let Some(pid) = id.param_id() {
-                    match action {
-                        GestureAction::Begin => self.boundary.begin(pid),
-                        GestureAction::Set(v) => self.boundary.set_normalized(pid, v.clamp(0.0, 1.0)),
-                        GestureAction::End => self.boundary.end(pid),
-                        GestureAction::Reset => {
-                            // double-click restores the parameter default (normalized)
-                            if let Some(d) = self.default_normalized(pid) {
-                                self.boundary.begin(pid);
-                                self.boundary.set_normalized(pid, d);
-                                self.boundary.end(pid);
-                            }
-                        }
-                    }
+                    self.apply_gesture(pid, action);
                 }
+            }
+            Message::ParamGestureById(id, action) => {
+                self.apply_gesture(&id, action);
             }
             Message::Poke(_) => {}
             Message::Poll => {
@@ -752,6 +750,52 @@ impl Panel {
     }
 
     // --------------------------------------------------------------------- view
+
+    /// Resolve any host param by stable ID to its ParamPtr (covers all 86 params).
+    fn resolve_ptr(&self, id: &str) -> Option<nice_plug::params::internals::ParamPtr> {
+        self.controls.param_map().into_iter().find(|(pid, _, _)| pid == id).map(|(_, ptr, _)| ptr)
+    }
+
+    /// Unified live-control gesture dispatch through the host boundary. Works for
+    /// float (drag/set), bool (toggle), enum/int (step), and reset-to-default.
+    /// The standalone setter path is a lock-free queue (no audio-callback lock).
+    fn apply_gesture(&mut self, id: &str, action: GestureAction) {
+        match action {
+            GestureAction::Begin => self.boundary.begin(id),
+            GestureAction::Set(v) => self.boundary.set_normalized(id, v.clamp(0.0, 1.0)),
+            GestureAction::End => self.boundary.end(id),
+            GestureAction::Reset => {
+                if let Some(ptr) = self.resolve_ptr(id) {
+                    let d = unsafe { ptr.default_normalized_value() };
+                    self.boundary.begin(id);
+                    self.boundary.set_normalized(id, d);
+                    self.boundary.end(id);
+                }
+            }
+            GestureAction::Toggle => {
+                if let Some(ptr) = self.resolve_ptr(id) {
+                    let cur = unsafe { ptr.unmodulated_normalized_value() };
+                    let next = if cur > 0.5 { 0.0 } else { 1.0 };
+                    self.boundary.begin(id);
+                    self.boundary.set_normalized(id, next);
+                    self.boundary.end(id);
+                }
+            }
+            GestureAction::Step(delta) => {
+                if let Some(ptr) = self.resolve_ptr(id) {
+                    let cur = unsafe { ptr.unmodulated_normalized_value() };
+                    let next = if delta >= 0 {
+                        unsafe { ptr.next_normalized_step(cur, false) }
+                    } else {
+                        unsafe { ptr.previous_normalized_step(cur, false) }
+                    };
+                    self.boundary.begin(id);
+                    self.boundary.set_normalized(id, next);
+                    self.boundary.end(id);
+                }
+            }
+        }
+    }
 
     /// Default normalized value for a continuous param ID (for double-click reset).
     fn default_normalized(&self, id: &str) -> Option<f32> {

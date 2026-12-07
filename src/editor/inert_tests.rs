@@ -522,3 +522,44 @@ fn discrete_control_gesture_is_noop_on_float_boundary() {
     let _ = panel.update(Message::ParamGesture(ControlId::ChorusPower, super::GestureAction::Set(1.0)));
     assert_eq!(calls.lock().unwrap().len(), 0);
 }
+
+/// Prompt 17 sweep: generic gesture dispatch works for bool/enum/int params by ID.
+#[test]
+fn toggle_bool_param_by_id() {
+    let (mut panel, calls, _rx) = make_panel(Spy::default());
+    // reverb_on default false (0) -> toggle to 1
+    let _ = panel.update(Message::ParamGestureById("reverb_on".into(), super::GestureAction::Toggle));
+    let c = calls.lock().unwrap();
+    assert_eq!(c[0], "begin:reverb_on");
+    assert!(c[1].starts_with("set:reverb_on:1"));
+    assert_eq!(c[2], "end:reverb_on");
+}
+
+#[test]
+fn step_enum_and_int_param_by_id() {
+    let (mut panel, calls, _rx) = make_panel(Spy::default());
+    let _ = panel.update(Message::ParamGestureById("filter_mode".into(), super::GestureAction::Step(1)));
+    let _ = panel.update(Message::ParamGestureById("a_uni".into(), super::GestureAction::Step(1)));
+    let c = calls.lock().unwrap();
+    assert!(c.iter().any(|x| x.starts_with("set:filter_mode:")));
+    assert!(c.iter().any(|x| x.starts_with("set:a_uni:")));
+}
+
+#[test]
+fn reset_indexed_mod_row_depth_by_id() {
+    let (mut panel, calls, _rx) = make_panel(Spy::default());
+    let _ = panel.update(Message::ParamGestureById("mod_depth_3".into(), super::GestureAction::Reset));
+    let c = calls.lock().unwrap();
+    assert_eq!(c[0], "begin:mod_depth_3");
+    assert!(c[1].starts_with("set:mod_depth_3:"));
+    assert_eq!(c[2], "end:mod_depth_3");
+}
+
+#[test]
+fn indexed_mod_row_enable_toggle() {
+    let (mut panel, calls, _rx) = make_panel(Spy::default());
+    let _ = panel.update(Message::ParamGestureById("mod_en_5".into(), super::GestureAction::Toggle));
+    let c = calls.lock().unwrap();
+    assert!(c.iter().any(|x| x == "begin:mod_en_5"));
+    assert!(c.iter().any(|x| x.starts_with("set:mod_en_5:1")));
+}
