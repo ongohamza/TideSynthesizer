@@ -132,3 +132,11 @@ These are recorded as the P04 gate blocker; P05+ GUI bulk gestures remain disabl
 Engine-level DSP (pure Engine, already RT-safe/owner-local) may proceed independently.
 - Next: `prompts/05_typed-parameter-registry-and-reusable-live-controls.md` (registry engine-side;
   GUI gestures deferred pending the wrapper blocker).
+
+## Prompt 05 — Typed parameter registry — DONE (engine-side; GUI gestures gated)
+
+- `src/engine/params.rs`: typed `ParamDesc`/`Domain` registry of the original 30 host IDs
+  (exact numeric IDs/ranges/defaults/units), `lookup`, `normalize`/`denormalize`. tone stays
+  cutoff, level stays master. Tests: 30 IDs preserved + roundtrip (half-step tolerance for
+  stepped domains). GUI bulk gestures remain disabled pending the P04 wrapper blocker.
+- Next: `prompts/06_oscillator-a-and-b-banks-pitch-and-gain.md`.

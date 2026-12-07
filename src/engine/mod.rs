@@ -14,6 +14,7 @@
 //! legacy A-only seed path, master `.125` scaling and 10 ms smoother mappings
 //! are preserved exactly.
 
+pub mod params;
 pub mod telemetry;
 use telemetry::{HeldBits, set_bit};
 use crate::filter::FilterMode;
