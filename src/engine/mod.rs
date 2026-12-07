@@ -14,6 +14,8 @@
 //! legacy A-only seed path, master `.125` scaling and 10 ms smoother mappings
 //! are preserved exactly.
 
+pub mod telemetry;
+use telemetry::{HeldBits, set_bit};
 use crate::filter::FilterMode;
 use crate::modulation::LfoShape;
 use crate::{bank, dsp, envelope, filter, modulation};
@@ -57,8 +59,9 @@ impl SampleControls {
 
 /// Note origin. Carried for Prompt 03 cancellation; the engine currently treats
 /// all origins with the existing (temporary) same-key behaviour.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Origin {
+    #[default]
     Host,
     Ui { generation: u64, token: u64 },
     Device,
@@ -94,6 +97,8 @@ pub struct Voice {
     pub increment: f32,
     pub level: f32,
     pub envelope: envelope::Envelope,
+    pub origin: Origin,
+    pub ui_token: u64,
 }
 
 /// The shared sample-accurate engine. All live mutable DSP state lives here,
@@ -107,6 +112,9 @@ pub struct Engine {
     filtered: f32,
     lfo: modulation::Lfo,
     filter: filter::Filter,
+    /// Audio-owned held-key bitmaps (no locks, no heap). Published as telemetry.
+    pub ui_held: HeldBits,
+    pub host_held: HeldBits,
 }
 
 impl Engine {
@@ -119,6 +127,8 @@ impl Engine {
             filtered: 0.,
             lfo: modulation::Lfo::default(),
             filter: filter::Filter::default(),
+            ui_held: [0; 2],
+            host_held: [0; 2],
         }
     }
 
@@ -139,6 +149,8 @@ impl Engine {
         self.filtered = 0.;
         self.lfo = modulation::Lfo::default();
         self.filter = filter::Filter::default();
+        self.ui_held = [0; 2];
+        self.host_held = [0; 2];
     }
 
     pub fn active_count(&self) -> usize {
@@ -153,6 +165,8 @@ impl Engine {
         velocity: f32,
         attack_ms: f32,
         sustain: f32,
+        origin: Origin,
+        ui_token: u64,
     ) {
         let i = self
             .voices
@@ -168,11 +182,56 @@ impl Engine {
             id,
             velocity,
             increment: 440. * 2f32.powf((key as f32 - 69.) / 12.) / self.rate,
+            origin,
+            ui_token,
             ..Voice::default()
         };
         let attack_samples = (self.rate * attack_ms / 1000.0).max(1.0) as u32;
         voice.envelope.trigger(attack_samples, sustain);
         self.voices[i] = voice;
+        self.refresh_held();
+    }
+
+    /// Recompute held bitmaps from the live voices (bounded scan, no alloc).
+    fn refresh_held(&mut self) {
+        self.ui_held = [0; 2];
+        self.host_held = [0; 2];
+        for v in &self.voices {
+            if v.active && v.held {
+                match v.origin {
+                    Origin::Ui { .. } => set_bit(&mut self.ui_held, v.key, true),
+                    _ => set_bit(&mut self.host_held, v.key, true),
+                }
+            }
+        }
+    }
+
+    /// Release/choke only UI-owned voices (generation cancellation), BEFORE the
+    /// cancellation is acknowledged. Host notes are untouched.
+    pub fn release_ui(&mut self, release_ms: f32, choke: bool) {
+        let release_samples = (self.rate * release_ms / 1000.0).max(1.0) as u32;
+        for v in &mut self.voices {
+            if matches!(v.origin, Origin::Ui { .. }) && v.active {
+                v.held = false;
+                v.envelope.note_off(release_samples);
+                if choke {
+                    v.active = false;
+                }
+            }
+        }
+        self.refresh_held();
+    }
+
+    /// Release a single UI note by its unique token (never key/channel wildcard).
+    pub fn stop_ui(&mut self, token: u64, release_ms: f32) {
+        let release_samples = (self.rate * release_ms / 1000.0).max(1.0) as u32;
+        for v in &mut self.voices {
+            if matches!(v.origin, Origin::Ui { .. }) && v.ui_token == token && v.active {
+                v.held = false;
+                v.envelope.note_off(release_samples);
+            }
+        }
+        self.refresh_held();
     }
 
     pub fn stop_note(
@@ -183,6 +242,7 @@ impl Engine {
         choke: bool,
         release_ms: f32,
     ) {
+        // Host wildcard/ID semantics; never releases UI-owned tokens.
         let release_samples = (self.rate * release_ms / 1000.0).max(1.0) as u32;
         for v in &mut self.voices {
             if key.is_none_or(|k| k == v.key)
@@ -196,6 +256,7 @@ impl Engine {
                 }
             }
         }
+        self.refresh_held();
     }
 
     /// Apply a typed note event (already positioned at its sample offset by the
@@ -204,10 +265,13 @@ impl Engine {
         let _ = ev.origin; // origin cancellation lands in Prompt 03
         match ev.action {
             NoteAction::On { key, channel, id, velocity } => {
-                self.start_note(key, channel, id, velocity, attack_ms, sustain);
+                self.start_note(key, channel, id, velocity, attack_ms, sustain, ev.origin, match ev.origin { Origin::Ui { token, .. } => token, _ => 0 });
             }
             NoteAction::Off { key, channel, id } => {
-                self.stop_note(key, channel, id, false, release_ms);
+                match ev.origin {
+                    Origin::Ui { token, .. } => self.stop_ui(token, release_ms),
+                    _ => self.stop_note(key, channel, id, false, release_ms),
+                }
             }
             NoteAction::Choke => {
                 self.stop_note(None, None, None, true, release_ms);
@@ -410,5 +474,57 @@ mod tests {
         e.reset();
         assert_eq!(e.active_count(), 0);
         assert_eq!(e.process_sample(&sc()), 0.);
+    }
+}
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::*;
+
+    fn tables() -> Arc<[[f32; N]]> {
+        let mut v = vec![[0.; N]; bank::COUNT].into_boxed_slice();
+        for i in 0..N {
+            let a = i as f32 * std::f32::consts::TAU / N as f32;
+            for (idx, t) in v.iter_mut().enumerate() { t[i] = bank::sample(idx, a); }
+        }
+        Arc::from(v)
+    }
+
+    #[test]
+    fn ui_and_host_same_key_are_independent() {
+        let mut e = Engine::new(tables(), 48000.);
+        e.start_note(60, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        e.start_note(60, 0, None, 1.0, 12., 1., Origin::Ui { generation: 1, token: 7 }, 7);
+        assert!(telemetry::held_bit(&e.host_held, 60));
+        assert!(telemetry::held_bit(&e.ui_held, 60));
+        // UI release by token must NOT release the host note on the same key.
+        e.stop_ui(7, 180.);
+        assert!(!telemetry::held_bit(&e.ui_held, 60));
+        assert!(telemetry::held_bit(&e.host_held, 60));
+        // Host wildcard releases host only.
+        e.stop_note(Some(60), Some(0), None, false, 180.);
+        assert!(!telemetry::held_bit(&e.host_held, 60));
+    }
+
+    #[test]
+    fn generation_cancel_releases_only_ui() {
+        let mut e = Engine::new(tables(), 48000.);
+        e.start_note(60, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        e.start_note(64, 0, None, 1.0, 12., 1., Origin::Ui { generation: 1, token: 1 }, 1);
+        e.release_ui(180., false);
+        assert!(!telemetry::held_bit(&e.ui_held, 64));
+        assert!(telemetry::held_bit(&e.host_held, 60));
+    }
+
+    #[test]
+    fn telemetry_seqlock_roundtrip() {
+        let t = telemetry::Telemetry::new();
+        let mut ui = [0u64; 2];
+        telemetry::set_bit(&mut ui, 69, true);
+        t.publish(&ui, &[0, 0], 3, 0.5, 0.5, 0.1, 0.1);
+        let (rui, _, v) = t.read_held();
+        assert!(telemetry::held_bit(&rui, 69));
+        assert_eq!(v, 3);
+        assert!((t.peak_l() - 0.5).abs() < 1e-6);
     }
 }

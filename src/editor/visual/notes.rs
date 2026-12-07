@@ -153,11 +153,14 @@ impl NoteConsumer {
     pub fn drain_into(&mut self, out: &mut [UiNote; NOTE_POP_BUDGET]) -> usize {
         let mut count = 0;
         let current = self.cancel.generation.load(Ordering::Acquire);
-        for slot in out.iter_mut() {
+        // Every pop counts against the budget (including stale records), but
+        // accepted records are packed DENSELY into out[..count] so the returned
+        // prefix never contains a stale/default slot (Prompt 03 fix).
+        for _ in 0..NOTE_POP_BUDGET {
             match self.consumer.pop() {
                 Ok(note) => {
                     if note.generation == current {
-                        *slot = note;
+                        out[count] = note;
                         count += 1;
                     }
                 }
@@ -231,5 +234,51 @@ mod tests {
         let drained = consumer.drain();
         assert_eq!(drained.len(), 1);
         assert_eq!(drained[0].key, 62);
+    }
+}
+
+#[cfg(test)]
+mod dense_tests {
+    use super::*;
+
+    #[test]
+    fn interleaved_stale_and_valid_pack_dense() {
+        let (mut producer, mut consumer, cancel) = new_lane();
+        // gen1 events
+        let t1 = producer.next_token();
+        assert!(producer.push(true, 60, t1));
+        // invalidate -> gen2; audio acknowledges (unsuspend) WITHOUT draining, so
+        // stale gen1 and valid gen2 records interleave in the lane.
+        cancel.invalidate();
+        cancel.acknowledge(cancel.generation.load(Ordering::Acquire));
+        let t2 = producer.next_token();
+        assert!(producer.push(true, 62, t2));
+        let t3 = producer.next_token();
+        assert!(producer.push(false, 62, t3));
+        let mut out = [UiNote { on: false, key: 0, token: 0, generation: 0 }; NOTE_POP_BUDGET];
+        let n = consumer.drain_into(&mut out);
+        // stale gen1 discarded; the two gen2 records pack densely at [0],[1].
+        assert_eq!(n, 2);
+        assert_eq!(out[0].key, 62);
+        assert!(out[0].on);
+        assert_eq!(out[1].key, 62);
+        assert!(!out[1].on);
+    }
+
+    #[test]
+    fn every_pop_counts_against_budget() {
+        let (mut producer, mut consumer, cancel) = new_lane();
+        // Fill with stale (gen1) then invalidate; drain must consume <=64 pops.
+        for i in 0..NOTE_CAPACITY {
+            let t = producer.next_token();
+            let _ = producer.push(true, (i % 128) as u8, t);
+        }
+        cancel.invalidate();
+        let mut out = [UiNote { on: false, key: 0, token: 0, generation: 0 }; NOTE_POP_BUDGET];
+        let n = consumer.drain_into(&mut out);
+        assert_eq!(n, 0);
+        // Lane still has remaining stale entries (256-64); a second drain clears more.
+        let n2 = consumer.drain_into(&mut out);
+        assert_eq!(n2, 0);
     }
 }

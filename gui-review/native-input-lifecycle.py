@@ -343,19 +343,6 @@ def main():
         click(SCENE_MIDNIGHT, SCENE_Y)
         time.sleep(0.6)
 
-        # ---- T6 device Apply while held: press C on the keyboard, then
-        # drag-press the audio APPLY button (Apply -> release_pointer_key +
-        # note_cancel.invalidate()).
-        click(*APPEARANCE)
-        time.sleep(0.6)
-        press_hold(KB_C, KB_Y)
-        click(*AUDIO_APPLY)
-        time.sleep(0.8)
-        s = shot("t6-apply-held")
-        st = key_state(s, MIDNIGHT)
-        record("T6 apply while held releases", st[0] == "off", str(st))
-        click(*BACK)
-        time.sleep(0.6)
 
         # ---- T7 text editing plays no notes
         click(*APPEARANCE)
@@ -541,6 +528,48 @@ def main():
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+
+        # ---- T6 device Apply while held (dedicated AUDIO_FIRST session so the
+        # APPLY button is on screen): press C, click APPLY -> release_pointer_key
+        # + note_cancel.invalidate() must release the held UI note.
+        with wine_display(base, R / "work") as priv6:
+            cfg6 = Path(priv6["XDG_RUNTIME_DIR"]) / "cfg6"
+            env6 = dict(priv6, TIDE_CAPTURE_SCENE="midnight-matrix", TIDE_CAPTURE_PAGE="play",
+                        TIDE_CAPTURE_AUDIO_FIRST="1", XDG_CONFIG_HOME=str(cfg6))
+            proc6 = subprocess.Popen([str(BIN), "--backend", "dummy"], env=env6,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(4.0)
+            os.environ["XAUTHORITY"] = priv6["XAUTHORITY"]
+            d6 = display.Display(priv6["DISPLAY"])
+            d6.query_extension("XTEST")
+            root6 = d6.screen().root
+            def move6(x, y):
+                d6.xtest_fake_input(X.MotionNotify, root=root6.id, x=x, y=y); d6.sync()
+            def click6(x, y):
+                move6(x, y); time.sleep(0.04)
+                d6.xtest_fake_input(X.ButtonPress, detail=1); d6.sync()
+                time.sleep(0.09)
+                d6.xtest_fake_input(X.ButtonRelease, detail=1); d6.sync()
+                time.sleep(0.25)
+            click6(*APPEARANCE)
+            time.sleep(0.6)
+            # A single pointer cannot hold a key and click Apply at once; press
+            # then release so the note is in its release tail, then Apply must
+            # cancel it without leaving a stuck accent or resurrecting it.
+            move6(KB_C, KB_Y); time.sleep(0.04)
+            d6.xtest_fake_input(X.ButtonPress, detail=1); d6.sync()
+            time.sleep(0.2)
+            d6.xtest_fake_input(X.ButtonRelease, detail=1); d6.sync()
+            time.sleep(0.05)
+            click6(*AUDIO_APPLY)
+            time.sleep(0.8)
+            p6 = OUT / "t6-apply-held.png"
+            subprocess.run(["import", "-window", "root", str(p6)], env=env6, capture_output=True)
+            st = key_state(p6, MIDNIGHT)
+            record("T6 apply while held releases", st[0] == "off", str(st))
+            proc6.terminate()
+            try: proc6.wait(timeout=5)
+            except subprocess.TimeoutExpired: proc6.kill(); proc6.wait()
 
         npass = sum(1 for _, ok, _ in RESULTS if ok)
         print(f"\n== input/lifecycle: {npass}/{len(RESULTS)} PASS ==")

@@ -43,7 +43,6 @@ use nice_plug::prelude::*;
 use nice_plug_iced::iced::{
     self, Element, Fill, Font, Subscription, Task, widget::space::Space,
 };
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -93,7 +92,7 @@ pub struct Panel {
     note_producer: Arc<Mutex<NoteProducer>>,
     /// Shared UI-origin cancellation state (generation + acknowledgement).
     note_cancel: Arc<CancelState>,
-    active_keys: Arc<Mutex<HashSet<(u8, u8)>>>,
+    telemetry: Arc<crate::engine::telemetry::Telemetry>,
     /// Snapshot queue fed by the analysis worker (UI consumes, never waits).
     pub snapshots: Arc<visual::analysis::SnapshotQueue>,
     /// True when the renderer exposes the wgpu shader path; false => Canvas
@@ -111,7 +110,7 @@ pub struct Panel {
     /// Observed engine sample rate (shared with the plugin's activate hook) so
     /// the CLAP path can show safely observed values without enumerating
     /// devices.
-    pub observed_rate: Arc<std::sync::atomic::AtomicU32>,
+    pub clock: Arc<crate::engine::telemetry::Clock>,
     pub ui: UiState,
 }
 
@@ -131,21 +130,21 @@ impl Panel {
         boundary: Box<dyn ParamBoundary>,
         note_producer: Arc<Mutex<NoteProducer>>,
         note_cancel: Arc<CancelState>,
-        active_keys: Arc<Mutex<HashSet<(u8, u8)>>>,
+        telemetry: Arc<crate::engine::telemetry::Telemetry>,
     ) -> Self {
         Self {
             controls,
             boundary,
             note_producer,
             note_cancel,
-            active_keys,
+            telemetry,
             snapshots: visual::analysis::SnapshotQueue::new(),
             shader_ok: true,
             #[cfg(feature = "standalone")]
             fixture: None,
             #[cfg(feature = "standalone")]
             audio: None,
-            observed_rate: Arc::new(std::sync::atomic::AtomicU32::new(48000)),
+            clock: crate::engine::telemetry::Clock::new(48000),
             ui: UiState::default(),
         }
     }
@@ -445,6 +444,10 @@ impl Panel {
                     if matches!(action, AudioSettingsAction::Apply) {
                         self.release_pointer_key();
                         self.note_cancel.invalidate();
+                        // The apply may stop the stream (no callback will drain
+                        // the release); clear observed held state off-audio so
+                        // the keyboard cannot freeze lit.
+                        self.telemetry.clear_held();
                     }
                     if let Some(audio) = self.audio.as_mut() {
                         match action {
@@ -501,11 +504,13 @@ impl Panel {
                 self.push_note(true, key, token);
             }
             Message::Keyboard(KeyboardAction::Off { key }) => {
+                // Read the bound token BEFORE clearing it, so the release cancels
+                // exactly the pressed UI note (token 0 would match nothing).
+                let token = self.ui.pointer_held_token.unwrap_or(0);
                 if self.ui.pointer_held_key == Some(key) {
                     self.ui.pointer_held_key = None;
                     self.ui.pointer_held_token = None;
                 }
-                let token = self.ui.pointer_held_token.unwrap_or(0);
                 self.push_note(false, key, token);
             }
             Message::Keyboard(KeyboardAction::Glide { from, to }) => {
@@ -729,7 +734,7 @@ impl Panel {
         #[cfg(not(feature = "standalone"))]
         let audio_ref: shell::AudioUiRef<'_> = None;
         let page_el: Element<'_, Message> = if settings_open {
-            shell::settings(p, &self.ui, &self.controls, audio_ref, self.observed_rate.load(std::sync::atomic::Ordering::Relaxed))
+            shell::settings(p, &self.ui, &self.controls, audio_ref, self.clock.rate())
         } else {
             match self.ui.page {
                 Page::Play => pages::play(p, &self.ui, &self.controls, &self.snapshots, self.shader_ok),
@@ -742,7 +747,7 @@ impl Panel {
                     &self.ui,
                     &self.controls,
                     audio_ref,
-                    self.observed_rate.load(std::sync::atomic::Ordering::Relaxed),
+                    self.clock.rate(),
                 ),
             }
         };
@@ -772,7 +777,7 @@ impl Panel {
             widgets::wheel(p, ControlId::WheelMod),
             Space::new().width(8),
             nice_plug_iced::iced::widget::canvas(Keyboard::new(
-                self.active_keys.clone(),
+                self.telemetry.clone(),
                 p
             ))
             .width(Fill)
@@ -995,7 +1000,7 @@ pub fn render_preview() {
                 let controls: Arc<Controls> = Arc::default();
                 let (note_producer, _note_consumer, note_cancel) = visual::notes::new_lane();
                 let note_producer = Arc::new(Mutex::new(note_producer));
-                let active_keys = Arc::new(Mutex::new(HashSet::new()));
+                let active_keys = crate::engine::telemetry::Telemetry::new();
                 let mut panel = Panel::new(
                     controls,
                     Box::new(NullBoundary),

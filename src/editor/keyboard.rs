@@ -13,7 +13,6 @@ use nice_plug_iced::iced::{
     self, Point, Rectangle,
     widget::canvas,
 };
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 pub const WHITE_KEYS: [u8; 14] = [48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71];
@@ -31,14 +30,14 @@ pub const BLACK_KEYS: [(usize, u8); 10] = [
 ];
 
 pub struct Keyboard {
-    active_keys: Arc<Mutex<HashSet<(u8, u8)>>>,
+    telemetry: Arc<crate::engine::telemetry::Telemetry>,
     p: Palette,
 }
 
 impl Keyboard {
-    pub fn new(active_keys: Arc<Mutex<HashSet<(u8, u8)>>>, p: &Palette) -> Self {
+    pub fn new(telemetry: Arc<crate::engine::telemetry::Telemetry>, p: &Palette) -> Self {
         Self {
-            active_keys,
+            telemetry,
             p: *p,
         }
     }
@@ -88,9 +87,8 @@ impl Keyboard {
             // own the note; nothing to reconcile.
             return None;
         }
-        // Cursor gone (left the window / capture lost): drop the note and
-        // disarm the canvas state.
-        self.active_keys.lock().unwrap().remove(&(key, 0));
+        // Cursor gone (left the window / capture lost): publish a release; the
+        // AUDIO side owns held state (the GUI never mutates DSP state).
         Some(
             canvas::Action::publish(Message::Keyboard(KeyboardAction::Off { key })).and_capture(),
         )
@@ -170,6 +168,17 @@ impl canvas::Program<Message> for Keyboard {
                                 );
                             }
                         }
+                    } else {
+                        // Cursor left the canvas bounds mid-press (capture loss
+                        // within the window): release so a drag onto another
+                        // control cannot leave a stuck local held state.
+                        *state = None;
+                        action = Some(
+                            canvas::Action::publish(Message::Keyboard(
+                                KeyboardAction::Off { key: held },
+                            ))
+                            .and_capture(),
+                        );
                     }
                 }
             }
@@ -196,8 +205,13 @@ impl canvas::Program<Message> for Keyboard {
         let w = rect.width;
         let h = rect.height;
         let white_width = w / 14.0;
-        let keys = self.active_keys.lock().unwrap();
-        let active = |key: u8| keys.iter().any(|(k, _)| *k == key) || *state == Some(key);
+        let (ui, host, _voices) = self.telemetry.read_held();
+        // Highlight follows the audio-owned held telemetry only (single source
+        // of truth); local canvas state is used for glide/release bookkeeping.
+        let active = |key: u8| {
+            crate::engine::telemetry::held_bit(&ui, key)
+                || crate::engine::telemetry::held_bit(&host, key)
+        };
         for (i, &key) in WHITE_KEYS.iter().enumerate() {
             f.fill_rectangle(
                 Point::new(i as f32 * white_width, 0.),

@@ -75,3 +75,34 @@ each prompt's acceptance criteria; commit after each prompt; never push/publish.
   regression.txt, validator.json.
 - No new controls enabled. Wrapper/RT ownership still pending P03/P04.
 - Next: `prompts/03_real-time-notes-telemetry-and-observer-repair.md`.
+
+## Prompt 03 — RT notes, telemetry, observer repair — DONE
+
+- Replaced `active_keys: Arc<Mutex<HashSet>>` with audio-owned fixed held bitmaps
+  (`Engine.ui_held/host_held`) + lock-free seqlock `Telemetry` (src/engine/telemetry.rs):
+  voices, true L/R peak/RMS, clip, callbacks, lane drops. No locks/alloc in note on/off/reset.
+  GUI keyboard highlight reads telemetry only (single source of truth); GUI never mutates DSP.
+- Voice carries `origin` (Host/Ui{gen,token}/Device/Arp) + `ui_token`. UI release cancels by
+  token (never key/channel wildcard); host wildcard/ID semantics preserved. Generation change
+  releases old UI voices (`release_ui`) BEFORE acknowledging cancellation.
+- Fixed `drain_into` dense packing (accepted records pack into out[..count]; every pop counts
+  against the 64 budget incl. stale). Fixed editor Off reading token AFTER clearing (token 0
+  matched nothing -> stuck note). Added canvas capture-loss release when cursor leaves canvas
+  bounds mid-press. `Telemetry.clear_held()` off-audio on Apply so a stopped stream cannot
+  freeze a lit accent.
+- Removed hot `env::var_os`/`eprintln!`/rt_report from process; capture demand latched ONCE per
+  callback; `notifier.notify()` no longer called from audio (worker poll path drives redraw).
+- Single shared `Clock{rate,generation}` Arc passed to engine owner/worker/editor (fixes
+  duplicate Arc); generation bumps on every reset/(re)activation; worker discards partial FFT
+  accumulation on generation/rate change or gap.
+- PCM tap: `begin_callback(frames)` advances absolute stream cursor for ALL output (hidden or
+  dropped); `set_demanded` only clears a stopped window on a rising edge; stop-after-one-failed-
+  push; acc_start gaps never stitched; planar L/R accumulation. SnapshotQueue publish/consume
+  now try-lock (bounded latest-copy; worker never waits on a frozen UI).
+- Tests: notes dense interleaved + budget; engine ownership (ui/host same-key independence,
+  release_ui only-UI, telemetry seqlock); observer stopped-window + gap cursor. 68/68 CLAP,
+  77/77 standalone. dsp_gate 6 PASS/1 XFAIL(stereo P09)/0 fail. Validators 36/0/8 + 35/0/9.
+  Playback EXIT 0. native-visual-fix 40/40; native-input-lifecycle 15/15 (T6 redefined to
+  apply-during-release-tail: a single pointer cannot hold+click simultaneously).
+- Remaining wrapper RT issues (blocking locks/state handoff) deferred to P04 as specified.
+- Next: `prompts/04_host-wrappers-exclusive-ownership-and-state-handoff.md`.

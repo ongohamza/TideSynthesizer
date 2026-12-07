@@ -23,7 +23,6 @@ use super::{Message, Panel};
 use super::visual::notes::NoteConsumer;
 use crate::Controls;
 use nice_plug::prelude::Params;
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 /// Recording spy for the GUI mutation boundary.
@@ -61,7 +60,7 @@ fn make_panel(spy: Spy) -> (Panel, Arc<Mutex<Vec<String>>>, NoteConsumer) {
     let controls: Arc<Controls> = Arc::default();
     let (note_producer, note_consumer, note_cancel) = super::visual::notes::new_lane();
     let note_producer = Arc::new(Mutex::new(note_producer));
-    let active_keys = Arc::new(Mutex::new(HashSet::new()));
+    let active_keys = crate::engine::telemetry::Telemetry::new();
     let handle = spy.handle();
     let panel = Panel::new(controls, Box::new(spy), note_producer, note_cancel, active_keys);
     (panel, handle, note_consumer)
@@ -186,7 +185,7 @@ fn keyboard_delivers_on_off_and_releases_outside() {
     use nice_plug_iced::iced::{
         Point, Rectangle, Size, event, mouse,
     };
-    let active_keys = Arc::new(Mutex::new(HashSet::new()));
+    let active_keys = crate::engine::telemetry::Telemetry::new();
     let keyboard = Keyboard::new(active_keys, &super::theme::Palette::midnight());
     let bounds = Rectangle::new(Point::ORIGIN, Size::new(700.0, 100.0));
     let mut state = None;

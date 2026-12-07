@@ -373,9 +373,12 @@ impl SnapshotQueue {
         })
     }
 
-    /// Worker publishes; drops the snapshot if full (never waits).
+    /// Worker publishes; drops the snapshot if full OR contended (never waits on
+    /// a frozen UI). Bounded latest-copy handoff (Prompt 03).
     pub fn publish(&self, snapshot: VisualSnapshot) -> bool {
-        let mut q = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(mut q) = self.inner.try_lock() else {
+            return false;
+        };
         if q.len() >= SNAPSHOT_DEPTH {
             return false;
         }
@@ -384,9 +387,12 @@ impl SnapshotQueue {
         true
     }
 
-    /// UI consumes at most four per tick, keeping the newest.
+    /// UI consumes at most four per tick, keeping the newest. Returns empty if
+    /// contended (never blocks the UI on the worker).
     pub fn consume(&self) -> Vec<VisualSnapshot> {
-        let mut q = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(mut q) = self.inner.try_lock() else {
+            return Vec::new();
+        };
         let mut out: Vec<VisualSnapshot> = Vec::new();
         while q.len() > 1 && out.len() < 4 {
             out.push(q.remove(0));

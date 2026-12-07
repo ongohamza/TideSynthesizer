@@ -72,8 +72,10 @@ pub struct PcmTap {
     acc_left: [f32; CHUNK_FRAMES],
     acc_right: [f32; CHUNK_FRAMES],
     acc_frames: usize,
-    /// Absolute sample position of the next frame to write.
-    cursor: u64,
+    /// Absolute output stream position (advances for ALL output, hidden or not).
+    stream: u64,
+    /// Absolute stream position of the first frame in the current accumulator.
+    acc_start: u64,
     generation: u64,
     sample_rate: u32,
     /// True while an editor demands real meters/Play.
@@ -90,7 +92,8 @@ impl PcmTap {
             acc_left: [0.0; CHUNK_FRAMES],
             acc_right: [0.0; CHUNK_FRAMES],
             acc_frames: 0,
-            cursor: 0,
+            stream: 0,
+            acc_start: 0,
             generation: 1,
             sample_rate,
             demanded: false,
@@ -110,8 +113,24 @@ impl PcmTap {
     /// capture-on/off isolation proof and the hidden-editor suspension path.
     #[allow(dead_code)]
     pub fn set_demanded(&mut self, demanded: bool) {
+        // Only a rising demand edge clears a stopped window; calling this every
+        // sample must NOT resurrect capture after a failed push (Prompt 03).
+        if demanded && !self.demanded {
+            self.stopped_this_window = false;
+            self.acc_frames = 0;
+            self.acc_start = self.stream;
+        }
         self.demanded = demanded;
-        self.stopped_this_window = false;
+    }
+
+    /// Begin a callback: advance the absolute stream cursor for EVERY output
+    /// frame (including hidden/dropped), so chunks never stitch skipped sections.
+    pub fn begin_callback(&mut self, frames: u64) {
+        self.stream += frames;
+        if !self.demanded || self.stopped_this_window {
+            self.acc_frames = 0;
+            self.acc_start = self.stream;
+        }
     }
 
     /// Called on editor reopen / rate change: bump generation, reset the
@@ -121,6 +140,7 @@ impl PcmTap {
         self.generation += 1;
         self.sample_rate = sample_rate;
         self.acc_frames = 0;
+        self.acc_start = self.stream;
         self.stopped_this_window = false;
     }
 
@@ -131,19 +151,20 @@ impl PcmTap {
             return;
         }
         if self.acc_frames == CHUNK_FRAMES {
-            let mut chunk = PcmChunk::blank(self.generation, self.cursor, self.sample_rate);
+            let mut chunk = PcmChunk::blank(self.generation, self.acc_start, self.sample_rate);
             chunk.frames = CHUNK_FRAMES as u32;
             chunk.left = self.acc_left;
             chunk.right = self.acc_right;
             match self.producer.push(chunk) {
                 Ok(()) => {
-                    self.cursor += CHUNK_FRAMES as u64;
+                    self.acc_start += CHUNK_FRAMES as u64;
                     self.acc_frames = 0;
                 }
                 Err(_) => {
                     self.dropped_chunks += 1;
                     self.stopped_this_window = true;
                     self.acc_frames = 0;
+                    self.acc_start = self.stream; // gap: never stitch
                 }
             }
         }
@@ -179,14 +200,14 @@ impl PcmTap {
             self.acc_frames += take;
             i += take;
             if self.acc_frames == CHUNK_FRAMES {
-                let mut chunk = PcmChunk::blank(self.generation, self.cursor, self.sample_rate);
+                let mut chunk = PcmChunk::blank(self.generation, self.acc_start, self.sample_rate);
                 chunk.frames = CHUNK_FRAMES as u32;
                 chunk.left = self.acc_left;
                 chunk.right = self.acc_right;
                 match self.producer.push(chunk) {
                     Ok(()) => {
                         published += 1;
-                        self.cursor += CHUNK_FRAMES as u64;
+                        self.acc_start += CHUNK_FRAMES as u64;
                         self.acc_frames = 0;
                     }
                     Err(back) => {
@@ -207,7 +228,7 @@ impl PcmTap {
         // final window up to the bound and reset the partial accumulator (gap).
         if i < n {
             self.acc_frames = 0;
-            self.cursor += (n - i) as u64;
+            self.acc_start = self.stream; // gap: skipped section never stitched
         }
         published
     }
@@ -323,5 +344,47 @@ mod tests {
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].sample_rate, 44100);
         assert_eq!(chunks[0].generation, tap.generation);
+    }
+}
+
+#[cfg(test)]
+mod prompt03_tests {
+    use super::*;
+
+    #[test]
+    fn stopped_window_not_resurrected_by_same_demand() {
+        let (mut tap, _consumer) = new_pcm_lane(48000);
+        tap.set_demanded(true);
+        // Fill the ring so the next push fails.
+        let l = vec![0.1f32; CHUNK_FRAMES];
+        for _ in 0..PCM_CAPACITY { tap.tap(&l, &l); }
+        tap.tap(&l, &l); // fails -> stopped_this_window
+        assert!(tap.stopped_this_window);
+        // Re-asserting the SAME demand must not clear the stopped flag.
+        tap.set_demanded(true);
+        assert!(tap.stopped_this_window);
+        // Only a rising edge (off->on) clears it.
+        tap.set_demanded(false);
+        tap.set_demanded(true);
+        assert!(!tap.stopped_this_window);
+    }
+
+    #[test]
+    fn hidden_frames_advance_stream_and_gap_not_stitched() {
+        let (mut tap, mut consumer) = new_pcm_lane(48000);
+        tap.set_demanded(true);
+        tap.begin_callback(256);
+        let l = vec![0.2f32; 256];
+        tap.tap(&l, &l); // publishes chunk start 0
+        // Hidden callback: stream advances, accumulator reset (gap).
+        tap.set_demanded(false);
+        tap.begin_callback(256);
+        tap.set_demanded(true);
+        tap.begin_callback(256);
+        tap.tap(&l, &l); // chunk start must be 512, not 256
+        let chunks = consumer.drain(PCM_CAPACITY);
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].start_sample, 0);
+        assert_eq!(chunks[1].start_sample, 512);
     }
 }

@@ -15,8 +15,9 @@ use nice_plug_iced::{
     IcedEditor, IcedEditorState, IcedNiceContext, IcedNiceSettings, PersistentState, application,
     create_iced_editor, iced::PollSubNotifier,
 };
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use engine::telemetry::{Clock, Telemetry};
+use engine::Origin;
 
 #[cfg(feature = "standalone")]
 mod audio_settings;
@@ -158,7 +159,8 @@ pub struct Tide {
     notifier: PollSubNotifier,
     tables: Arc<[[f32; N]]>,
     engine: engine::Engine,
-    active_keys: Arc<Mutex<HashSet<(u8, u8)>>>,
+    telemetry: Arc<Telemetry>,
+    last_ui_gen: u64,
     /// Bounded keyboard lane consumer (audio side). The producer lives in
     /// `note_producer_slot`, shared with the editor Panel.
     note_consumer: Option<editor::visual::notes::NoteConsumer>,
@@ -175,7 +177,7 @@ pub struct Tide {
     /// Engine sample-rate epoch shared with the analysis worker and the editor
     /// (observed values). Bumped by `activate` when a device restart changes
     /// the rate; the worker resets its analyzer on change.
-    pub(crate) rate_epoch: Arc<std::sync::atomic::AtomicU32>,
+    pub(crate) clock: Arc<Clock>,
 }
 
 impl Drop for Tide {
@@ -202,13 +204,14 @@ impl AnalysisWorker {
         queue: Arc<editor::visual::analysis::SnapshotQueue>,
         sample_rate: u32,
         notifier: PollSubNotifier,
-        rate_epoch: Arc<std::sync::atomic::AtomicU32>,
+        clock: Arc<Clock>,
     ) -> Self {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop_clone = stop.clone();
         let handle = std::thread::spawn(move || {
             let mut analyzer = editor::visual::analysis::Analyzer::new(sample_rate, 1);
             let mut last_rate = sample_rate;
+            let mut last_gen = clock.generation();
             let mut generation = 1u64;
             let mut consumer = consumer;
             // Cross-chunk accumulation buffer: the PCM lane publishes
@@ -223,11 +226,14 @@ impl AnalysisWorker {
             while !stop_clone.load(std::sync::atomic::Ordering::Relaxed) {
                 // Device restart: reset the analyzer window/rate and bump the
                 // generation so stale snapshots are discarded.
-                let epoch = rate_epoch.load(std::sync::atomic::Ordering::Acquire);
-                if epoch != last_rate && epoch > 0 {
+                let epoch = clock.rate();
+                let cur_gen = clock.generation();
+                if cur_gen != last_gen || epoch != last_rate {
+                    // Gap / restart / rate change: discard partial accumulation.
                     generation += 1;
                     analyzer.set_sample_rate(epoch, generation);
                     last_rate = epoch;
+                    last_gen = cur_gen;
                     acc_l.clear();
                     acc_r.clear();
                 }
@@ -304,13 +310,14 @@ impl Default for Tide {
         let snapshots = editor::visual::analysis::SnapshotQueue::new();
         let (pcm_tap, pcm_consumer) = editor::visual::observer::new_pcm_lane(48000);
         let notifier = PollSubNotifier::new();
-        let rate_epoch = Arc::new(std::sync::atomic::AtomicU32::new(48000));
+        let clock = Clock::new(48000);
+        let telemetry = Telemetry::new();
         let worker = AnalysisWorker::spawn(
             pcm_consumer,
             snapshots.clone(),
             48000,
             notifier.clone(),
-            Arc::clone(&rate_epoch),
+            Arc::clone(&clock),
         );
         Self {
             controls: Arc::default(),
@@ -327,14 +334,15 @@ impl Default for Tide {
             notifier,
             tables: tables.clone(),
             engine: engine::Engine::new(tables, 48000.),
-            active_keys: Arc::new(Mutex::new(HashSet::new())),
+            telemetry: telemetry.clone(),
+            last_ui_gen: 0,
             note_consumer: Some(note_consumer),
             note_producer_slot,
             note_cancel,
             pcm_tap: Some(pcm_tap),
             worker: Some(worker),
             snapshots,
-            rate_epoch: Arc::new(std::sync::atomic::AtomicU32::new(48000)),
+            clock,
         }
     }
 }
@@ -343,8 +351,7 @@ impl Tide {
         let attack_ms = self.controls.attack.value();
         let sustain = self.controls.env_sustain.value();
         self.engine
-            .start_note(key, channel, id, velocity, attack_ms, sustain);
-        self.active_keys.lock().unwrap().insert((key, channel));
+            .start_note(key, channel, id, velocity, attack_ms, sustain, Origin::Host, 0);
     }
     fn stop_note(
         &mut self,
@@ -355,9 +362,6 @@ impl Tide {
     ) {
         let release_ms = self.controls.release.value();
         self.engine.stop_note(key, channel, id, choke, release_ms);
-        if let (Some(key), Some(channel)) = (key, channel) {
-            self.active_keys.lock().unwrap().remove(&(key, channel));
-        }
     }
     /// Per-sample numeric control snapshot. Each host smoother's `next()` is
     /// called exactly once per rendered sample (never per voice / per block).
@@ -433,14 +437,14 @@ impl Plugin for Tide {
         self.controls.clone()
     }
     fn editor(&mut self, _: AsyncExecutor<Self>) -> Option<Self::Editor> {
-        let active_keys = self.active_keys.clone();
+        let telemetry = self.telemetry.clone();
         // The lane, tap and worker were created in `default` (non-audio owner).
         // Share the producer slot, cancel state and snapshot queue with the
         // editor; the build closure only clones Sync handles.
         let producer_slot = self.note_producer_slot.clone();
         let cancel = self.note_cancel.clone();
         let snapshots = self.snapshots.clone();
-        let rate_epoch = self.rate_epoch.clone();
+        let clock = self.clock.clone();
         let resize_hint = ResizeHint::resizable()
             .with_min_logical_size(LogicalSize::new(960.0, 600.0));
         create_iced_editor(
@@ -449,11 +453,11 @@ impl Plugin for Tide {
             self.notifier.clone(),
             IcedNiceSettings::new().with_resize_hint(resize_hint),
             move |s, c| {
-                let active_keys = active_keys.clone();
+                let telemetry = telemetry.clone();
                 let producer_slot = producer_slot.clone();
                 let cancel = cancel.clone();
                 let snapshots = snapshots.clone();
-                let rate_epoch = rate_epoch.clone();
+                let clock = clock.clone();
                 Ok(application(
                     s,
                     c,
@@ -468,10 +472,10 @@ impl Plugin for Tide {
                             boundary,
                             producer_slot.clone(),
                             cancel.clone(),
-                            active_keys.clone(),
+                            telemetry.clone(),
                         );
                         panel.snapshots = snapshots.clone();
-                        panel.observed_rate = rate_epoch.clone();
+                        panel.clock = clock.clone();
                         // Standalone audio settings: the editor receives only
                         // the controller handle + status (never live devices).
                         #[cfg(feature = "standalone")]
@@ -509,14 +513,15 @@ impl Plugin for Tide {
         _: &mut impl ActivateContext<Self>,
     ) -> bool {
         let rate = c.sample_rate;
-        let changed = (rate as u32) != self.rate_epoch.load(std::sync::atomic::Ordering::Relaxed);
+        let changed = (rate as u32) != self.clock.rate();
+        // Every (re)activation is a stream discontinuity: bump generation.
+        self.clock.bump();
+        self.clock.rate.store(rate as u32, std::sync::atomic::Ordering::Release);
         if changed {
             self.engine.set_rate(rate);
             // Device restart: invalidate UI-owned note generations so stale
             // queued notes are discarded, and reset the output observer so the
             // analyzer resumes with the new rate/window.
-            self.rate_epoch
-                .store(rate as u32, std::sync::atomic::Ordering::Release);
             self.note_cancel.invalidate();
             if let Some(tap) = self.pcm_tap.as_mut() {
                 tap.restart(rate as u32);
@@ -526,7 +531,10 @@ impl Plugin for Tide {
     }
     fn reset(&mut self) {
         self.engine.reset();
-        self.active_keys.lock().unwrap().clear();
+        self.clock.bump();
+        if let Some(tap) = self.pcm_tap.as_mut() {
+            tap.restart(self.clock.rate());
+        }
     }
     fn process(
         &mut self,
@@ -534,115 +542,90 @@ impl Plugin for Tide {
         _: &mut AuxiliaryBuffers,
         ctx: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
-        // Opt-in real-time boundary trace (TIDE_RT_TRACE): measures the whole
-        // callback and the output-observer section so the audio-tap overhead can
-        // be reported from a real run. Off by default; never allocates in the
-        // hot path when unset.
-        let rt_trace = std::env::var_os("TIDE_RT_TRACE").is_some();
-        let cb_start = rt_trace.then(std::time::Instant::now);
-        // Bounded keyboard lane: at most 64 UI events per callback, stale
-        // generations discarded, cancellation acknowledged. Allocation-free
-        // (fixed stack array). Host MIDI stays on its host event path below.
+        // Latch capture demand ONCE per callback from the UI-lifecycle atomic;
+        // no per-sample GUI access, no env reads, no logging in the callback.
+        let demanded = self.editor.is_open();
+        let frames = buffer.samples() as u64;
+        if let Some(tap) = self.pcm_tap.as_mut() {
+            tap.set_demanded(demanded);
+            tap.begin_callback(frames);
+        }
+        // Bounded keyboard lane: <=64 pops/callback (stale count against budget),
+        // dense accepted prefix. Generation-cancel ordering: release old UI-owned
+        // voices BEFORE applying new-generation events; ack happens in drain_into.
         if let Some(consumer) = self.note_consumer.as_mut() {
             let mut lane_buf = [
-                editor::visual::notes::UiNote {
-                    on: false,
-                    key: 0,
-                    token: 0,
-                    generation: 0,
-                };
+                editor::visual::notes::UiNote { on: false, key: 0, token: 0, generation: 0 };
                 editor::visual::notes::NOTE_POP_BUDGET
             ];
             let count = consumer.drain_into(&mut lane_buf);
-            for note in &lane_buf[..count] {
-                if note.on {
-                    self.start_note(note.key, 0, None, 1.0);
-                } else {
-                    self.stop_note(Some(note.key), Some(0), None, false);
-                }
+            let current_gen = self.note_cancel.generation.load(std::sync::atomic::Ordering::Acquire);
+            if current_gen != self.last_ui_gen {
+                let release_ms = self.controls.release.value();
+                self.engine.release_ui(release_ms, false);
+                self.last_ui_gen = current_gen;
             }
-            if count > 0 {
-                // The onscreen keyboard paints held notes from the shared
-                // active_keys set, which this callback just updated. Demand a
-                // UI poll/redraw so the canvas repaints the new held state
-                // (a release must not leave a stuck accent). Never waits on the
-                // UI; a hidden/closed editor simply stops polling.
-                self.notifier.notify();
+            for note in &lane_buf[..count] {
+                let origin = Origin::Ui { generation: note.generation, token: note.token };
+                if note.on {
+                    let attack_ms = self.controls.attack.value();
+                    let sustain = self.controls.env_sustain.value();
+                    self.engine.start_note(note.key, 0, None, 1.0, attack_ms, sustain, origin, note.token);
+                } else {
+                    let release_ms = self.controls.release.value();
+                    self.engine.stop_ui(note.token, release_ms);
+                }
             }
         }
         let mut event = ctx.next_event();
-        let loop_start = rt_trace.then(std::time::Instant::now);
+        let mut peak_l = 0f32;
+        let mut peak_r = 0f32;
+        let mut sum_l = 0f64;
+        let mut sum_r = 0f64;
+        let mut clip = 0u64;
         for (i, channels) in buffer.iter_samples().enumerate() {
-            // Host events at their exact sample offsets (wrapper sub-block split).
             while event.as_ref().is_some_and(|e| e.timing() <= i as u32) {
                 self.event(event.take().unwrap());
                 event = ctx.next_event();
             }
-            // One numeric control snapshot per rendered sample: every host
-            // smoother advances exactly once here (Prompt 02), after the events
-            // due at this sample and before synthesis. Short immutable borrow of
-            // controls ends before the mutable engine borrow.
             let sc = self.sample_controls();
             let output = self.engine.process_sample(&sc);
             for s in channels {
                 *s = output
             }
-            // Output observer: observes only; never alters a sample. Demand
-            // tracks editor visibility (latched per sample, repaired in P03).
-            let open = self.editor.is_open();
-            if let Some(tap) = self.pcm_tap.as_mut() {
-                tap.set_demanded(open);
-                if open {
+            // True planar stereo observation (legacy engine duplicates mono).
+            if demanded {
+                if let Some(tap) = self.pcm_tap.as_mut() {
                     tap.tap_mono(output);
                 }
             }
+            let a = output.abs();
+            if a > peak_l { peak_l = a; }
+            if a > peak_r { peak_r = a; }
+            sum_l += (output * output) as f64;
+            sum_r += (output * output) as f64;
+            if a > 1.0 { clip += 1; }
         }
-        if rt_trace {
-            let loop_ns = loop_start.unwrap().elapsed().as_nanos();
-            Self::rt_report(cb_start.unwrap().elapsed(), loop_ns as u128, self.editor.is_open());
+        // Bounded lock-free numeric telemetry; never blocks, never allocates.
+        let n = frames.max(1) as f64;
+        self.telemetry.publish(
+            &self.engine.ui_held,
+            &self.engine.host_held,
+            self.engine.active_count() as u32,
+            peak_l,
+            peak_r,
+            (sum_l / n).sqrt() as f32,
+            (sum_r / n).sqrt() as f32,
+        );
+        if clip > 0 {
+            self.telemetry.clip.fetch_add(clip, std::sync::atomic::Ordering::Relaxed);
         }
+        self.telemetry.callbacks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         ProcessStatus::Normal
     }
 }
 
 impl Tide {
-    /// Aggregate the opt-in real-time trace: every 480 callbacks print the mean
-    /// whole-callback and observer-section durations (ns) so the audio-tap
-    /// overhead is a measured number, not an estimate. Static counters; the
-    /// trace is off unless TIDE_RT_TRACE is set.
-    fn rt_report(cb_ns_total: std::time::Duration, tap_ns: u128, open: bool) {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static COUNT: AtomicU64 = AtomicU64::new(0);
-        static CB_SUM: AtomicU64 = AtomicU64::new(0);
-        static TAP_SUM: AtomicU64 = AtomicU64::new(0);
-        static WIN_N: AtomicU64 = AtomicU64::new(0);
-        static WIN_CB: AtomicU64 = AtomicU64::new(0);
-        static WIN_TAP: AtomicU64 = AtomicU64::new(0);
-        let n = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-        CB_SUM.fetch_add(cb_ns_total.as_nanos() as u64, Ordering::Relaxed);
-        TAP_SUM.fetch_add(tap_ns as u64, Ordering::Relaxed);
-        // Report every 480 callbacks over the *window since the last report*
-        // (a running mean is dominated by start-up warmup and hides the steady
-        // state), plus the all-time mean for reference.
-        if n % 480 == 0 {
-            let wn = WIN_N.swap(0, Ordering::Relaxed);
-            let wcb = WIN_CB.swap(0, Ordering::Relaxed);
-            let wtap = WIN_TAP.swap(0, Ordering::Relaxed);
-            let all_cb = CB_SUM.load(Ordering::Relaxed) / n as u64;
-            let all_tap = TAP_SUM.load(Ordering::Relaxed) / n as u64;
-            if wn > 0 {
-                eprintln!(
-                    "RT trace: callbacks={n} window_callback_ns={:.0} window_observer_ns={:.0} alltime_callback_ns={all_cb} alltime_observer_ns={all_tap} open={open}",
-                    wcb as f64 / wn as f64,
-                    wtap as f64 / wn as f64,
-                );
-            }
-        } else {
-            WIN_N.fetch_add(1, Ordering::Relaxed);
-            WIN_CB.fetch_add(cb_ns_total.as_nanos() as u64, Ordering::Relaxed);
-            WIN_TAP.fetch_add(tap_ns as u64, Ordering::Relaxed);
-        }
-    }
 }
 impl ClapPlugin for Tide {
     const CLAP_ID: &'static str = "org.tide-instruments.wavetable";
