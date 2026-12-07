@@ -48,6 +48,10 @@ pub struct SampleControls {
     pub lfo_smooth: f32,
     pub lfo_on: bool,
     pub lfo_shape: LfoShape,
+    pub lfo_sync: bool,
+    pub lfo_div: u32,
+    pub lfo_rhythm: u8,
+    pub tempo: f32,
     pub filter_mode: FilterMode,
     // Oscillator A (shape is A position).
     pub a_on: bool,
@@ -337,8 +341,13 @@ impl Engine {
         let legacy_envelope = sc.legacy_envelope();
 
         // Global LFO: one tick per sample (was once per block before Prompt 02).
+        let lfo_hz = if sc.lfo_sync {
+            modulation::synced_frequency(sc.tempo, sc.lfo_div, sc.lfo_rhythm)
+        } else {
+            sc.lfo_hz
+        };
         let lfo_output = self.lfo.tick(
-            sc.lfo_hz,
+            lfo_hz,
             sc.lfo_smooth,
             self.rate,
             sc.lfo_phase,
@@ -473,7 +482,7 @@ mod tests {
         SampleControls {
             shape: 0.5, attack_ms: 12., release_ms: 180., decay_ms: 0., sustain: 1.,
             level: 0.6, cutoff: 6000., resonance: 0., drive: 0., mix: 1.,
-            lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: false,
+            lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: false, lfo_sync: false, lfo_div: 8, lfo_rhythm: 0, tempo: 120.,
             lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
             a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
             b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
@@ -644,7 +653,7 @@ mod rt_tests {
         let sc = SampleControls {
             shape: 0.5, attack_ms: 12., release_ms: 180., decay_ms: 0., sustain: 1.,
             level: 0.6, cutoff: 6000., resonance: 0., drive: 0., mix: 1.,
-            lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: true,
+            lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: true, lfo_sync: false, lfo_div: 8, lfo_rhythm: 0, tempo: 120.,
             lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
             a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
             b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
@@ -671,7 +680,7 @@ mod osc_tests {
         SampleControls {
             shape: 0.0, attack_ms: 1., release_ms: 5., decay_ms: 0., sustain: 1.,
             level: 1., cutoff: 18000., resonance: 0., drive: 0., mix: 1.,
-            lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: false,
+            lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: false, lfo_sync: false, lfo_div: 8, lfo_rhythm: 0, tempo: 120.,
             lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
             a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
             b_on: false, b_position: 0.7, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
@@ -745,7 +754,7 @@ mod unison_tests {
         SampleControls {
             shape: 0.3, attack_ms: 1., release_ms: 5., decay_ms: 0., sustain: 1.,
             level: 1., cutoff: 18000., resonance: 0., drive: 0., mix: 1.,
-            lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: false,
+            lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: false, lfo_sync: false, lfo_div: 8, lfo_rhythm: 0, tempo: 120.,
             lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
             a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
             b_on: false, b_position: 0.7, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,

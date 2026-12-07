@@ -63,6 +63,10 @@ struct Controls {
     lfo_phase: FloatParam,
     #[id = "lfo_smooth"]
     lfo_smooth: FloatParam,
+    #[id = "lfo_sync"]
+    lfo_sync: BoolParam,
+    #[id = "lfo_div"]
+    lfo_div: IntParam,
     // Oscillator A
     #[id = "a_on"]
     a_on: BoolParam,
@@ -132,6 +136,8 @@ impl Default for Controls {
             lfo_hz: param("LFO rate", 1., 0.01, 20., " Hz"),
             lfo_phase: param("LFO phase", 0., 0., 360., " deg"),
             lfo_smooth: param("LFO smooth", 0., 0., 1., ""),
+            lfo_sync: BoolParam::new("LFO sync", false),
+            lfo_div: IntParam::new("LFO division", 3, IntRange::Linear { min: 0, max: 6 }),
             // Oscillator A
             a_on: BoolParam::new("Osc A on", true),
             a_oct: IntParam::new("Osc A octave", 0, IntRange::Linear { min: -2, max: 2 }),
@@ -385,6 +391,10 @@ impl Tide {
             lfo_smooth: p.lfo_smooth.smoothed.next(),
             lfo_on: p.lfo_on.value(),
             lfo_shape: p.lfo_shape.value(),
+            lfo_sync: p.lfo_sync.value(),
+            lfo_div: [1u32,2,4,8,16,32,64][p.lfo_div.value().clamp(0,6) as usize],
+            lfo_rhythm: 0,
+            tempo: 120.,
             filter_mode: p.filter_mode.value(),
             a_on: p.a_on.value(),
             a_oct: p.a_oct.value() as f32,
@@ -605,7 +615,8 @@ impl Plugin for Tide {
                 self.event(event.take().unwrap());
                 event = ctx.next_event();
             }
-            let sc = self.sample_controls();
+            let mut sc = self.sample_controls();
+            sc.tempo = ctx.transport().tempo.unwrap_or(120.0) as f32;
             let [out_l, out_r] = self.engine.process_sample(&sc);
             let mut ci = 0;
             for s in channels {

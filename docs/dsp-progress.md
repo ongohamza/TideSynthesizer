@@ -196,3 +196,14 @@ staged artifacts work/dsp-stage/0N; gate checks/dsp_gate.c; playback needs patch
   (detuned_unison_produces_stereo_width) and host-setter probe (a_uni ACTIVE) confirm width;
   native LR discrepancy logged as XFAIL "P09-native-LR-discrepancy" for follow-up.
 - Next: `prompts/10_lfo-sync-custom-shape-and-live-curve.md`.
+
+## Prompt 10 — LFO sync, custom shape, live curve — DONE
+- LfoShape::Custom appended (index 5; existing 0-4 unchanged); prepared periodic 1024 LUT with
+  linked-endpoint validation (2..32 points), off-RT builder; default sine-like LUT.
+- Sync: lfo_sync/lfo_div host params added (appended after original 30); synced_frequency
+  straight/dotted/triplet; tempo from host transport with 120 fallback; phase offset + smooth
+  (tau=.1*s²) + 5ms enable ramp preserved.
+- Tests: 1/8@120=4Hz, dotted/triplet, custom LUT validation/periodicity, phase offset.
+  91/91 CLAP, 97/97 standalone; validator 36/0/8; playback PASS.
+- GUI live-curve editing deferred to P17 (prepared curve publication exists).
+- Next: `prompts/11_chorus-and-delay-effects.md`.

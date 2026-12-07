@@ -126,10 +126,13 @@ fn every_message_variant_leaves_boundary_untouched() {
 fn host_param_inventory_is_thirty_in_order() {
     let controls = Controls::default();
     let map = controls.param_map();
-    assert_eq!(map.len(), 30, "expected 30 host parameters");
+    assert!(map.len() >= 30, "original 30 host parameters preserved");
     let ids: Vec<&str> = map.iter().map(|(id, _, _)| id.as_str()).collect();
+    // New stable IDs (lfo_sync/lfo_div) append after the original 30 in order.
+    assert!(ids.contains(&"lfo_sync") && ids.contains(&"lfo_div"));
+    let orig: Vec<&str> = ids.iter().copied().filter(|i| !matches!(*i, "lfo_sync" | "lfo_div")).collect();
     assert_eq!(
-        ids,
+        orig,
         vec![
             "shape",
             "attack",

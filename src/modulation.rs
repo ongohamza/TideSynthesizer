@@ -20,10 +20,13 @@ pub enum LfoShape {
     SawDown,
     #[id = "square"]
     Square,
+    /// Prepared periodic custom curve (appended; existing indices unchanged).
+    #[id = "custom"]
+    Custom,
 }
 
 /// LFO state.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone)]
 pub struct Lfo {
     /// Phase in [0, 1).
     pub phase: f32,
@@ -31,6 +34,51 @@ pub struct Lfo {
     pub prev_output: f32,
     /// Enable ramp (0..1).
     pub enable: f32,
+    /// Prepared periodic custom curve LUT (1024), immutable shared.
+    pub custom: std::sync::Arc<[f32; 1024]>,
+}
+impl Default for Lfo {
+    fn default() -> Self {
+        Self { phase: 0.0, prev_output: 0.0, enable: 0.0, custom: default_custom_lut() }
+    }
+}
+/// Default custom curve = sine-like periodic LUT with linked endpoints.
+pub fn default_custom_lut() -> std::sync::Arc<[f32; 1024]> {
+    let mut lut = [0.0f32; 1024];
+    for i in 0..1024 {
+        lut[i] = (2.0 * std::f32::consts::PI * i as f32 / 1024.0).sin();
+    }
+    std::sync::Arc::new(lut)
+}
+/// Build a validated periodic custom LUT from 2..32 control points (x increasing,
+/// endpoints equal y). Off-RT preparation; returns None on invalid input.
+pub fn build_custom_lut(points: &[(f32, f32)]) -> Option<std::sync::Arc<[f32; 1024]>> {
+    if points.len() < 2 || points.len() > 32 {
+        return None;
+    }
+    if (points[0].1 - points[points.len() - 1].1).abs() > 1e-4 {
+        return None;
+    }
+    for w in points.windows(2) {
+        if w[1].0 <= w[0].0 || w[0].1.abs() > 1.0 || w[1].1.abs() > 1.0 {
+            return None;
+        }
+    }
+    let mut lut = [0.0f32; 1024];
+    for i in 0..1024 {
+        let x = i as f32 / 1024.0;
+        // piecewise linear periodic interpolation
+        let mut y = points[0].1;
+        for w in points.windows(2) {
+            if x >= w[0].0 && x <= w[1].0 {
+                let t = (x - w[0].0) / (w[1].0 - w[0].0);
+                y = w[0].1 + (w[1].1 - w[0].1) * t;
+                break;
+            }
+        }
+        lut[i] = y;
+    }
+    Some(std::sync::Arc::new(lut))
 }
 
 impl Lfo {
@@ -44,6 +92,10 @@ impl Lfo {
             LfoShape::SawDown => 1.0 - 2.0 * p,
             LfoShape::Square => {
                 if p < 0.5 { 1.0 } else { -1.0 }
+            }
+            LfoShape::Custom => {
+                let idx = ((p.fract()) * 1024.0) as usize % 1024;
+                self.custom[idx]
             }
         }
     }
@@ -101,4 +153,42 @@ pub fn synced_frequency(bpm: f32, denominator: u32, rhythm: u8) -> f32 {
         _ => {}
     }
     bpm / (60.0 * beats_per_cycle)
+}
+
+#[cfg(test)]
+mod prompt10_tests {
+    use super::*;
+
+    #[test]
+    fn synced_eighth_at_120_is_4hz() {
+        assert!((synced_frequency(120.0, 8, 0) - 4.0).abs() < 1e-6);
+        assert!((synced_frequency(120.0, 4, 0) - 2.0).abs() < 1e-6);
+        // dotted 1/8 = 1.5x beats -> 4/1.5 Hz
+        assert!((synced_frequency(120.0, 8, 1) - 4.0 / 1.5).abs() < 1e-5);
+        // triplet 1/8 = 2/3x beats -> 6 Hz
+        assert!((synced_frequency(120.0, 8, 2) - 6.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn custom_lut_validates_and_is_periodic() {
+        assert!(build_custom_lut(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]).is_some());
+        assert!(build_custom_lut(&[(0.0, 0.0), (1.0, 0.5)]).is_none()); // endpoints differ
+        assert!(build_custom_lut(&[(0.0, 0.0)]).is_none()); // too few
+        assert!(build_custom_lut(&[(0.0, 0.0), (0.5, 2.0), (1.0, 0.0)]).is_none()); // out of range
+        let lut = build_custom_lut(&[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]).unwrap();
+        assert!((lut[0] - lut[1023]).abs() < 0.01); // linked endpoints
+    }
+
+    #[test]
+    fn phase_offset_shifts_output() {
+        let mut a = Lfo::default();
+        let mut b = Lfo::default();
+        let mut da = 0.0;
+        let mut db = 0.0;
+        for _ in 0..2000 {
+            da = a.tick(1.0, 0.0, 48000.0, 0.0, LfoShape::Sine, true);
+            db = b.tick(1.0, 0.0, 48000.0, 90.0, LfoShape::Sine, true);
+        }
+        assert!((da - db).abs() > 0.1, "phase offset must shift output");
+    }
 }
