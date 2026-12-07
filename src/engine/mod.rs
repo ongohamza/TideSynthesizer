@@ -528,3 +528,28 @@ mod ownership_tests {
         assert!((t.peak_l() - 0.5).abs() < 1e-6);
     }
 }
+
+#[cfg(test)]
+mod rt_tests {
+    use super::*;
+    #[test]
+    fn engine_callback_does_no_heap_work() {
+        let mut v = vec![[0.; N]; bank::COUNT].into_boxed_slice();
+        for i in 0..N {
+            let a = i as f32 * std::f32::consts::TAU / N as f32;
+            for (idx, t) in v.iter_mut().enumerate() { t[i] = bank::sample(idx, a); }
+        }
+        let mut e = Engine::new(Arc::from(v), 48000.);
+        e.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        let sc = SampleControls {
+            shape: 0.5, attack_ms: 12., release_ms: 180., decay_ms: 0., sustain: 1.,
+            level: 0.6, cutoff: 6000., resonance: 0., drive: 0., mix: 1.,
+            lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: true,
+            lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
+        };
+        crate::rt_guard::arm();
+        for _ in 0..4096 { let _ = e.process_sample(&sc); }
+        let n = crate::rt_guard::disarm_and_count();
+        assert_eq!(n, 0, "engine callback performed {} heap ops", n);
+    }
+}

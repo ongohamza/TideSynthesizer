@@ -106,3 +106,29 @@ each prompt's acceptance criteria; commit after each prompt; never push/publish.
   apply-during-release-tail: a single pointer cannot hold+click simultaneously).
 - Remaining wrapper RT issues (blocking locks/state handoff) deferred to P04 as specified.
 - Next: `prompts/04_host-wrappers-exclusive-ownership-and-state-handoff.md`.
+
+## Prompt 04 — Host wrappers ownership/state handoff — PARTIAL (vendor ownership BLOCKED)
+
+Safe narrow repairs implemented + verified:
+- Standalone audio callback no longer locks buffer_config: lock-free `audio_sample_rate`
+  AtomicU32 mirror (updated off-audio in update_buffer_config/init).
+- RT process-error path publishes a numeric code (`process_error` AtomicU32); logging moved
+  off-RT to after backend run (manager). No `nice_error!` in the callback.
+- Test-only counting-allocator RT guard (`src/lib.rs rt_guard`, cfg(test) global_allocator)
+  proves the engine callback does 0 heap ops (alloc/dealloc/realloc) over 4096 samples.
+- Verified: 69/69 CLAP, 78/78 standalone; validators linux 36/0/8, Wine 35/0/9; playback EXIT 0.
+
+BLOCKED (exact source, not safely refactorable/verifiable this session; bulk controls stay gated):
+- `vendor/nice-plug/src/wrapper/standalone/wrapper.rs:609` per-callback `this.plugin.lock()`
+  (contended Mutex) and `:313/:398/:526/:742` manager/GUI plugin locks; requires exclusive
+  ownership transfer (move plugin into audio thread, return after stop+join) — invasive to the
+  working device controller; not attempted to avoid regressing verified device lifecycle.
+- `wrapper.rs:~650-667` zero-capacity `updated_state_receiver.try_recv()` under `permit_alloc`
+  (RT alloc) + blocking `updated_state_sender.send(state)` (RT wait) + `set_state_inner` on audio;
+  needs coherent prepared revision slots + non-RT retire owner.
+- CLAP `wrapper.rs` `TryLock` plugin access (silently skips audio under contention) needs the
+  same exclusive-owner treatment against host concurrency guarantees.
+These are recorded as the P04 gate blocker; P05+ GUI bulk gestures remain disabled until resolved.
+Engine-level DSP (pure Engine, already RT-safe/owner-local) may proceed independently.
+- Next: `prompts/05_typed-parameter-registry-and-reusable-live-controls.md` (registry engine-side;
+  GUI gestures deferred pending the wrapper blocker).

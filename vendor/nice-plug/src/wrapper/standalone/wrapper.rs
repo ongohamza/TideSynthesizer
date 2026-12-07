@@ -87,6 +87,10 @@ pub struct Wrapper<P: Plugin, B: Backend<P>> {
     audio_stop: Arc<AtomicBool>,
     /// Set when the audio thread should terminate for good.
     audio_terminate: Arc<AtomicBool>,
+    /// Lock-free sample-rate mirror for the audio callback (Prompt 04).
+    audio_sample_rate: Arc<std::sync::atomic::AtomicU32>,
+    /// Numeric process-error code published from RT; logged by the manager only.
+    process_error: Arc<std::sync::atomic::AtomicU32>,
     /// The running audio thread handle, joined outside the callback.
     audio_thread: Mutex<Option<thread::JoinHandle<()>>>,
     /// Bounded numeric observation path shared with backend callbacks. The
@@ -248,6 +252,8 @@ impl<P: Plugin, B: Backend<P> + IntoAnyBackend<P>> Wrapper<P, B> {
             }),
             audio_stop: Arc::new(AtomicBool::new(false)),
             audio_terminate: Arc::new(AtomicBool::new(false)),
+            audio_sample_rate: Arc::new(std::sync::atomic::AtomicU32::new(48000)),
+            process_error: Arc::new(std::sync::atomic::AtomicU32::new(0)),
             audio_thread: Mutex::new(None),
             observed: Mutex::new(ObservedCounters::new()),
             config,
@@ -305,6 +311,7 @@ impl<P: Plugin, B: Backend<P> + IntoAnyBackend<P>> Wrapper<P, B> {
 
         // Before initializing the plugin, make sure all smoothers are set the the default values
         let smoother_rate = wrapper.buffer_config.lock().sample_rate;
+        wrapper.audio_sample_rate.store(smoother_rate as u32, Ordering::Release);
         for param in wrapper.param_id_to_ptr.values() {
             unsafe { param._internal_update_smoother(smoother_rate, true) };
         }
@@ -511,6 +518,7 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
 
     /// Replace the buffer config (off-audio, after quiescence).
     pub fn update_buffer_config(&self, config: BufferConfig) {
+        self.audio_sample_rate.store(config.sample_rate as u32, Ordering::Release);
         *self.buffer_config.lock() = config;
     }
 
@@ -579,6 +587,11 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
         }
     }
 
+    /// Stable numeric code for a process error (RT publishes code only).
+    fn err_code(err: &str) -> u32 {
+        err.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32))
+    }
+
     /// The audio thread. This should be called from another thread, and it will run until
     /// `should_terminate` is `true`.
     fn run_audio_thread(
@@ -604,7 +617,7 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
                         return false;
                     }
 
-                    let sample_rate = this.buffer_config.lock().sample_rate;
+                    let sample_rate = this.audio_sample_rate.load(Ordering::Acquire);
                     {
                         let mut plugin = this.plugin.lock();
                         if let ProcessStatus::Error(err) = plugin.process(
@@ -612,11 +625,9 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
                             aux,
                             &mut this.make_process_context(transport, input_events, output_events),
                         ) {
-                            crate::nice_error!("The plugin returned an error while processing:");
-                            crate::nice_error!("{}", err);
-
+                            // RT: publish a numeric code only; the manager logs it.
+                            this.process_error.store(Self::err_code(err), Ordering::Release);
                             close_gui_requested.store(true, Ordering::Relaxed);
-
                             return false;
                         }
                     }
@@ -630,7 +641,7 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
                         this.unprocessed_param_changes.pop()
                     {
                         if unsafe { param_ptr._internal_set_normalized_value(normalized_value) } {
-                            unsafe { param_ptr._internal_update_smoother(sample_rate, false) };
+                            unsafe { param_ptr._internal_update_smoother(sample_rate as f32, false) };
 
                             #[cfg(feature = "editor")]
                             {
@@ -671,6 +682,11 @@ impl<P: Plugin, B: Backend<P>> Wrapper<P, B> {
             };
         let mut backend = self.backend.borrow_mut();
         <AnyBackend as Backend<P>>::run(&mut backend, process);
+        // Off-RT: report any numeric process error published by the callback.
+        let code = self.process_error.load(Ordering::Acquire);
+        if code != 0 {
+            crate::nice_error!("The plugin returned an error while processing (code {})", code);
+        }
     }
 
     #[cfg(feature = "editor")]

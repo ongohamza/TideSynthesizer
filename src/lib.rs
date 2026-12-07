@@ -640,3 +640,36 @@ impl ClapPlugin for Tide {
     ];
 }
 nice_export_clap!(Tide);
+
+/// Test-only RT allocation guard (Prompt 04). Counts alloc/dealloc/realloc on the
+/// armed thread so engine-callback tests can prove no heap work in the DSP path.
+#[cfg(test)]
+pub mod rt_guard {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+    thread_local! {
+        pub static ARMED: Cell<bool> = const { Cell::new(false) };
+        pub static COUNT: Cell<usize> = const { Cell::new(0) };
+    }
+    pub struct Counting;
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            if ARMED.with(|a| a.get()) { COUNT.with(|c| c.set(c.get() + 1)); }
+            System.alloc(l)
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            if ARMED.with(|a| a.get()) { COUNT.with(|c| c.set(c.get() + 1)); }
+            System.dealloc(p, l)
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+            if ARMED.with(|a| a.get()) { COUNT.with(|c| c.set(c.get() + 1)); }
+            System.realloc(p, l, n)
+        }
+    }
+    pub fn arm() { COUNT.with(|c| c.set(0)); ARMED.with(|a| a.set(true)); }
+    pub fn disarm_and_count() -> usize { ARMED.with(|a| a.set(false)); COUNT.with(|c| c.get()) }
+}
+
+#[cfg(test)]
+#[global_allocator]
+static RT_ALLOC: rt_guard::Counting = rt_guard::Counting;
