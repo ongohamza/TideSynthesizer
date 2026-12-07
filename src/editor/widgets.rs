@@ -11,7 +11,7 @@
 use super::catalog::ControlId;
 use super::model::{NavigationAction, Page};
 use super::theme::Palette;
-use super::Message;
+use super::{GestureAction, Message};
 use nice_plug_iced::iced::{
     self, Border, Color, Element, Fill, Point, Rectangle, Size,
     widget::{button, canvas, column, container, row, text, tooltip},
@@ -131,6 +131,102 @@ pub fn hint_tooltip(
 }
 
 /// An inert rotary knob: face + ring + pointer, tooltip only.
+/// A live, gesture-capable knob bound to a real host float parameter (Prompt 17).
+/// Drag vertically (fine with shift), wheel, or double-click to reset. Emits
+/// `Message::ParamGesture` through the editor boundary; never writes audio state
+/// directly. `fraction` is the current normalized value [0,1].
+pub fn knob_live(
+    p: &Palette,
+    id: ControlId,
+    fraction: f32,
+    readout: String,
+    diameter: f32,
+) -> Element<'static, Message> {
+    let face = canvas(KnobLive { id, fraction: fraction.clamp(0.0, 1.0), p: *p })
+        .width(diameter)
+        .height(diameter);
+    let col = column![
+        face,
+        mono(id.label(), p.font_small as u32, p.muted),
+        mono(readout, p.font_small as u32, p.accent),
+    ]
+    .spacing(2);
+    hint_tooltip(p, col, format!("{} — drag / wheel / double-click reset", id.label()))
+}
+
+struct KnobLive {
+    id: ControlId,
+    fraction: f32,
+    p: Palette,
+}
+
+#[derive(Default)]
+struct KnobLiveState {
+    drag_start: Option<(f32, f32)>, // (cursor_y, start_fraction)
+    last_press: Option<std::time::Instant>,
+}
+
+impl canvas::Program<Message> for KnobLive {
+    type State = KnobLiveState;
+    fn draw(
+        &self,
+        _: &KnobLiveState,
+        renderer: &iced::Renderer,
+        theme: &iced::Theme,
+        rect: Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let face = KnobFace { fraction: self.fraction, p: self.p };
+        face.draw(&(), renderer, theme, rect, cursor)
+    }
+    fn update(
+        &self,
+        state: &mut KnobLiveState,
+        event: &canvas::Event,
+        rect: Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Option<canvas::Action<Message>> {
+        use nice_plug_iced::iced::mouse;
+        let pos = cursor.position_in(rect)?;
+        let publish = |m: Message| Some(canvas::Action::publish(m).and_capture());
+        match event {
+            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let now = std::time::Instant::now();
+                if let Some(prev) = state.last_press {
+                    if now.duration_since(prev).as_millis() < 350 {
+                        state.last_press = None;
+                        state.drag_start = None;
+                        return publish(Message::ParamGesture(self.id, GestureAction::Reset));
+                    }
+                }
+                state.last_press = Some(now);
+                state.drag_start = Some((pos.y, self.fraction));
+                publish(Message::ParamGesture(self.id, GestureAction::Begin))
+            }
+            canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                if let Some((start_y, start_f)) = state.drag_start {
+                    let dy = start_y - pos.y;
+                    let nf = (start_f + dy / 200.0).clamp(0.0, 1.0);
+                    return publish(Message::ParamGesture(self.id, GestureAction::Set(nf)));
+                }
+                None
+            }
+            canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if state.drag_start.take().is_some() {
+                    return publish(Message::ParamGesture(self.id, GestureAction::End));
+                }
+                None
+            }
+            canvas::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                let d = match delta { mouse::ScrollDelta::Lines { y, .. } => *y, mouse::ScrollDelta::Pixels { y, .. } => *y / 20.0 };
+                let nf = (self.fraction + d * 0.03).clamp(0.0, 1.0);
+                publish(Message::ParamGesture(self.id, GestureAction::Set(nf)))
+            }
+            _ => None,
+        }
+    }
+}
+
 pub fn knob(p: &Palette, id: ControlId) -> Element<'static, Message> {
     knob_observed(p, id, id.readout(), p.knob_diameter)
 }

@@ -73,7 +73,18 @@ pub enum Message {
     Keyboard(KeyboardAction),
     #[allow(dead_code)]
     Poke(ControlId),
+    /// A continuous control gesture (drag/wheel/double-click) on a live knob.
+    ParamGesture(ControlId, GestureAction),
     Poll,
+}
+
+/// Continuous-control gesture phase. Set carries a normalized [0,1] target.
+#[derive(Debug, Clone, Copy)]
+pub enum GestureAction {
+    Begin,
+    Set(f32),
+    End,
+    Reset,
 }
 
 pub fn presets_name() -> &'static str {
@@ -524,6 +535,23 @@ impl Panel {
                 self.push_note(true, to, to_token);
             }
             // Musical controls are inert: a poke changes nothing.
+            Message::ParamGesture(id, action) => {
+                if let Some(pid) = id.param_id() {
+                    match action {
+                        GestureAction::Begin => self.boundary.begin(pid),
+                        GestureAction::Set(v) => self.boundary.set_normalized(pid, v.clamp(0.0, 1.0)),
+                        GestureAction::End => self.boundary.end(pid),
+                        GestureAction::Reset => {
+                            // double-click restores the parameter default (normalized)
+                            if let Some(d) = self.default_normalized(pid) {
+                                self.boundary.begin(pid);
+                                self.boundary.set_normalized(pid, d);
+                                self.boundary.end(pid);
+                            }
+                        }
+                    }
+                }
+            }
             Message::Poke(_) => {}
             Message::Poll => {
                 #[cfg(feature = "standalone")]
@@ -725,6 +753,27 @@ impl Panel {
 
     // --------------------------------------------------------------------- view
 
+    /// Default normalized value for a continuous param ID (for double-click reset).
+    fn default_normalized(&self, id: &str) -> Option<f32> {
+        use nice_plug::params::Param;
+        let c = &self.controls;
+        let f: &nice_plug::params::FloatParam = match id {
+            "shape" => &c.shape, "attack" => &c.attack, "release" => &c.release,
+            "tone" => &c.tone, "level" => &c.level, "env_decay" => &c.env_decay,
+            "env_sustain" => &c.env_sustain, "filter_resonance" => &c.filter_resonance,
+            "filter_drive" => &c.filter_drive, "filter_mix" => &c.filter_mix,
+            "lfo_hz" => &c.lfo_hz, "lfo_phase" => &c.lfo_phase, "lfo_smooth" => &c.lfo_smooth,
+            "a_warp" => &c.a_warp, "a_gain" => &c.a_gain, "b_warp" => &c.b_warp, "b_gain" => &c.b_gain,
+            "chorus_rate" => &c.chorus_rate, "chorus_depth" => &c.chorus_depth, "chorus_mix" => &c.chorus_mix,
+            "delay_time" => &c.delay_time, "delay_feedback" => &c.delay_feedback, "delay_mix" => &c.delay_mix,
+            "reverb_size" => &c.reverb_size, "reverb_damp" => &c.reverb_damp, "reverb_mix" => &c.reverb_mix,
+            "macro_motion" => &c.macro_motion, "macro_tone" => &c.macro_tone,
+            "macro_space" => &c.macro_space, "macro_texture" => &c.macro_texture,
+            _ => return None,
+        };
+        Some(f.default_normalized_value())
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
         let p = &self.ui.palette;
         let layout = self.ui.scene.layout();
@@ -739,7 +788,7 @@ impl Panel {
             match self.ui.page {
                 Page::Play => pages::play(p, &self.ui, &self.controls, &self.snapshots, self.shader_ok),
                 Page::Synth => pages::synth(p, &self.controls, layout.synth),
-                Page::Fx => pages::fx(p),
+                Page::Fx => pages::fx(p, &self.controls),
                 Page::Mod => pages::mod_page(p),
                 Page::Arp => pages::arp(p),
                 Page::Settings => shell::settings(
@@ -791,7 +840,10 @@ impl Panel {
                 shell::nav(p, &self.ui),
                 body,
                 keyboard_row,
-                shell::footer(p, &self.ui),
+                shell::footer(p, &self.ui, {
+                    let (voices, peak_l, peak_r, rms_l, rms_r, clip, cpu) = self.telemetry.read_metrics();
+                    shell::FooterData { voices, peak_l, peak_r, rms_l, rms_r, cpu, clip, tempo: self.clock.tempo() }
+                }),
             ]
             .spacing(p.panel_gap),
         )

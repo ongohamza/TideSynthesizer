@@ -256,7 +256,20 @@ pub fn browser(placement: BrowserPlacement, p: &Palette) -> Element<'static, Mes
     }
 }
 
-pub fn footer(p: &Palette, ui: &UiState) -> Element<'static, Message> {
+/// Real footer telemetry snapshot (read from the engine seqlock/atomics off-RT).
+#[derive(Clone, Copy, Default)]
+pub struct FooterData {
+    pub voices: u32,
+    pub peak_l: f32,
+    pub peak_r: f32,
+    pub rms_l: f32,
+    pub rms_r: f32,
+    pub cpu: f32,
+    pub clip: u64,
+    pub tempo: f32,
+}
+
+pub fn footer(p: &Palette, ui: &UiState, d: FooterData) -> Element<'static, Message> {
     let gear = body("⚙", 15, if ui.settings_open { p.accent } else { p.muted });
     let gear_btn: Element<'static, Message> = button(gear)
         .style(|_, _| button::Style::default())
@@ -266,14 +279,25 @@ pub fn footer(p: &Palette, ui: &UiState) -> Element<'static, Message> {
             Message::Navigate(NavigationAction::SettingsOpen)
         })
         .into();
+    let voices = format!("VOICES {}/8", d.voices.min(8));
+    let tempo = if d.tempo > 0.0 { format!("TEMPO {:.0}", d.tempo) } else { "TEMPO —".to_string() };
+    let cpu = format!("CPU {:.0}%", (d.cpu * 100.0).min(999.0));
+    let meters = format!("L {:.0} / R {:.0} dB",
+        20.0 * d.peak_l.max(1e-6).log10(), 20.0 * d.peak_r.max(1e-6).log10());
+    let clip = if d.clip > 0 { format!("CLIP {}", d.clip) } else { "NO CLIP".to_string() };
+    let clip_color = if d.clip > 0 { p.accent } else { p.muted };
     row![
         gear_btn,
         Space::new().width(10),
-        mono("VOICES 8", 11, p.muted),
+        mono(&voices, 11, p.muted),
         Space::new().width(14),
-        mono("TEMPO —", 11, p.muted),
+        mono(&tempo, 11, p.muted),
         Space::new().width(14),
-        mono("CPU —", 11, p.muted),
+        mono(&cpu, 11, p.muted),
+        Space::new().width(14),
+        mono(&meters, 11, p.muted),
+        Space::new().width(14),
+        mono(&clip, 11, clip_color),
         Space::new().width(Fill),
         inactive_notice(p),
     ]

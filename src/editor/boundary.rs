@@ -8,6 +8,7 @@
 
 use super::param_key::ParamKey;
 use crate::Controls;
+use nice_plug::params::FloatParam;
 use nice_plug::context::gui::GuiContext;
 use nice_plug::prelude::ParamSetter;
 use std::sync::Arc;
@@ -49,25 +50,45 @@ impl HostBoundary {
             _ => None,
         }
     }
+
+    /// Resolve any continuous host float param by stable ID (Prompt 17 extends
+    /// the seam beyond the original five to all live float controls).
+    fn resolve_float(&self, id: &str) -> Option<&FloatParam> {
+        let c = &self.controls;
+        Some(match id {
+            "shape" => &c.shape, "attack" => &c.attack, "release" => &c.release,
+            "tone" => &c.tone, "level" => &c.level, "env_decay" => &c.env_decay,
+            "env_sustain" => &c.env_sustain, "filter_resonance" => &c.filter_resonance,
+            "filter_drive" => &c.filter_drive, "filter_mix" => &c.filter_mix,
+            "lfo_hz" => &c.lfo_hz, "lfo_phase" => &c.lfo_phase, "lfo_smooth" => &c.lfo_smooth,
+            "a_warp" => &c.a_warp, "a_gain" => &c.a_gain, "b_warp" => &c.b_warp, "b_gain" => &c.b_gain,
+            "chorus_rate" => &c.chorus_rate, "chorus_depth" => &c.chorus_depth, "chorus_mix" => &c.chorus_mix,
+            "delay_time" => &c.delay_time, "delay_feedback" => &c.delay_feedback, "delay_mix" => &c.delay_mix,
+            "reverb_size" => &c.reverb_size, "reverb_damp" => &c.reverb_damp, "reverb_mix" => &c.reverb_mix,
+            "macro_motion" => &c.macro_motion, "macro_tone" => &c.macro_tone,
+            "macro_space" => &c.macro_space, "macro_texture" => &c.macro_texture,
+            _ => return None,
+        })
+    }
 }
 
 impl ParamBoundary for HostBoundary {
     fn begin(&self, id: &str) {
-        if let Some(key) = self.resolve(id) {
+        if let Some(f) = self.resolve_float(id) {
             let setter: ParamSetter<'_> = self.context.param_setter();
-            setter.begin_set_parameter(key.resolve(&self.controls));
+            setter.begin_set_parameter(f);
         }
     }
     fn set_normalized(&self, id: &str, value: f32) {
-        if let Some(key) = self.resolve(id) {
+        if let Some(f) = self.resolve_float(id) {
             let setter: ParamSetter<'_> = self.context.param_setter();
-            setter.set_parameter_normalized(key.resolve(&self.controls), value);
+            setter.set_parameter_normalized(f, value);
         }
     }
     fn end(&self, id: &str) {
-        if let Some(key) = self.resolve(id) {
+        if let Some(f) = self.resolve_float(id) {
             let setter: ParamSetter<'_> = self.context.param_setter();
-            setter.end_set_parameter(key.resolve(&self.controls));
+            setter.end_set_parameter(f);
         }
     }
 }

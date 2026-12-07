@@ -119,6 +119,43 @@ pub enum ControlId {
 }
 
 impl ControlId {
+    /// Stable host param ID for a continuous (float) control, if it binds to one.
+    /// Discrete/enum/bool/structural controls return None here (handled separately).
+    pub fn param_id(self) -> Option<&'static str> {
+        Some(match self {
+            ControlId::OscAPosition => "shape",
+            ControlId::EnvAttack => "attack",
+            ControlId::EnvRelease => "release",
+            ControlId::FilterCutoff => "tone",
+            ControlId::MasterLevel => "level",
+            ControlId::EnvDecay => "env_decay",
+            ControlId::EnvSustain => "env_sustain",
+            ControlId::FilterRes => "filter_resonance",
+            ControlId::FilterDrive => "filter_drive",
+            ControlId::FilterMix => "filter_mix",
+            ControlId::LfoRate => "lfo_hz",
+            ControlId::LfoPhase => "lfo_phase",
+            ControlId::LfoSmooth => "lfo_smooth",
+            ControlId::OscAWarp => "a_warp",
+            ControlId::OscALevel => "a_gain",
+            ControlId::OscBWarp => "b_warp",
+            ControlId::OscBLevel => "b_gain",
+            ControlId::ChorusRate => "chorus_rate",
+            ControlId::ChorusDepth => "chorus_depth",
+            ControlId::ChorusMix => "chorus_mix",
+            ControlId::DelayTime => "delay_time",
+            ControlId::DelayFeedback => "delay_feedback",
+            ControlId::DelayMix => "delay_mix",
+            ControlId::ReverbSize => "reverb_size",
+            ControlId::ReverbDamp => "reverb_damp",
+            ControlId::ReverbMix => "reverb_mix",
+            ControlId::MacroMotion => "macro_motion",
+            ControlId::MacroTone => "macro_tone",
+            ControlId::MacroSpace => "macro_space",
+            ControlId::MacroTexture => "macro_texture",
+            _ => return None,
+        })
+    }
     /// Every render-only control in the shell.
     #[allow(dead_code)]
     pub const ALL: &'static [ControlId] = &[

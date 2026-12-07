@@ -27,6 +27,8 @@ pub struct Telemetry {
     pub clip: AtomicU64,
     pub ui_lane_drops: AtomicU64,
     pub callbacks: AtomicU64,
+    /// Smoothed callback CPU load fraction (elapsed/budget), f32 bits.
+    pub cpu_load: AtomicU32,
 }
 
 impl Telemetry {
@@ -46,6 +48,25 @@ impl Telemetry {
         self.rms_l.store(rl.to_bits(), Ordering::Relaxed);
         self.rms_r.store(rr.to_bits(), Ordering::Relaxed);
         self.seq.fetch_add(1, Ordering::Release);
+    }
+
+    /// UI-side read of footer metrics (voices, L/R peak/RMS, clip, cpu). Relaxed
+    /// loads of independently-published atomics; bounded, no locks, no heap.
+    pub fn read_metrics(&self) -> (u32, f32, f32, f32, f32, u64, f32) {
+        (
+            self.voices.load(Ordering::Relaxed),
+            f32::from_bits(self.peak_l.load(Ordering::Relaxed)),
+            f32::from_bits(self.peak_r.load(Ordering::Relaxed)),
+            f32::from_bits(self.rms_l.load(Ordering::Relaxed)),
+            f32::from_bits(self.rms_r.load(Ordering::Relaxed)),
+            self.clip.load(Ordering::Relaxed),
+            f32::from_bits(self.cpu_load.load(Ordering::Relaxed)),
+        )
+    }
+
+    /// Audio-side publish of smoothed callback CPU load (elapsed/budget).
+    pub fn publish_cpu(&self, load: f32) {
+        self.cpu_load.store(load.to_bits(), Ordering::Relaxed);
     }
 
     /// UI-side bounded seqlock read of the held bitmaps + voice count.
@@ -116,6 +137,8 @@ pub fn set_bit(bits: &mut HeldBits, key: u8, on: bool) {
 pub struct Clock {
     pub rate: AtomicU32,
     pub generation: AtomicU64,
+    /// Active tempo (host transport when valid, else fallback), f32 bits.
+    pub tempo: AtomicU32,
 }
 
 impl Clock {
@@ -123,6 +146,7 @@ impl Clock {
         Arc::new(Self {
             rate: AtomicU32::new(rate),
             generation: AtomicU64::new(1),
+            tempo: AtomicU32::new(120f32.to_bits()),
         })
     }
     pub fn bump(&self) -> u64 {
@@ -133,6 +157,12 @@ impl Clock {
     }
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
+    }
+    pub fn set_tempo(&self, bpm: f32) {
+        self.tempo.store(bpm.to_bits(), Ordering::Relaxed);
+    }
+    pub fn tempo(&self) -> f32 {
+        f32::from_bits(self.tempo.load(Ordering::Relaxed))
     }
 }
 

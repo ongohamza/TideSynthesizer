@@ -469,14 +469,24 @@ pub fn play(
     .into()
 }
 
-pub fn fx(p: &Palette) -> Element<'static, Message> {
+pub fn fx(p: &Palette, controls: &crate::Controls) -> Element<'static, Message> {
+    let live = |id: ControlId, d: f32| -> Element<'static, Message> {
+        if let Some(f) = resolve_float(controls, id) {
+            use nice_plug::params::Param;
+            let frac = f.modulated_normalized_value();
+            let readout = format!("{:.2}{}", f.value(), f.unit());
+            widgets::knob_live(p, id, frac, readout, d)
+        } else {
+            knob_d(p, id, d)
+        }
+    };
     let detail = |power: ControlId, knobs: [ControlId; 3]| {
         let d = p.knob_diameter;
         row![
             toggle(p, power, false),
-            knob_d(p, knobs[0], d),
-            knob_d(p, knobs[1], d),
-            knob_d(p, knobs[2], d),
+            live(knobs[0], d),
+            live(knobs[1], d),
+            live(knobs[2], d),
         ]
         .spacing(12)
         .into()
@@ -576,4 +586,24 @@ pub fn arp(p: &Palette) -> Element<'static, Message> {
         .padding(p.panel_padding as u16),
     )
     .into()
+}
+
+/// Resolve a continuous ControlId to its live host float parameter (Prompt 17).
+fn resolve_float<'a>(controls: &'a crate::Controls, id: ControlId) -> Option<&'a nice_plug::params::FloatParam> {
+    let pid = id.param_id()?;
+    let c = controls;
+    Some(match pid {
+        "shape" => &c.shape, "attack" => &c.attack, "release" => &c.release,
+        "tone" => &c.tone, "level" => &c.level, "env_decay" => &c.env_decay,
+        "env_sustain" => &c.env_sustain, "filter_resonance" => &c.filter_resonance,
+        "filter_drive" => &c.filter_drive, "filter_mix" => &c.filter_mix,
+        "lfo_hz" => &c.lfo_hz, "lfo_phase" => &c.lfo_phase, "lfo_smooth" => &c.lfo_smooth,
+        "a_warp" => &c.a_warp, "a_gain" => &c.a_gain, "b_warp" => &c.b_warp, "b_gain" => &c.b_gain,
+        "chorus_rate" => &c.chorus_rate, "chorus_depth" => &c.chorus_depth, "chorus_mix" => &c.chorus_mix,
+        "delay_time" => &c.delay_time, "delay_feedback" => &c.delay_feedback, "delay_mix" => &c.delay_mix,
+        "reverb_size" => &c.reverb_size, "reverb_damp" => &c.reverb_damp, "reverb_mix" => &c.reverb_mix,
+        "macro_motion" => &c.macro_motion, "macro_tone" => &c.macro_tone,
+        "macro_space" => &c.macro_space, "macro_texture" => &c.macro_texture,
+        _ => return None,
+    })
 }

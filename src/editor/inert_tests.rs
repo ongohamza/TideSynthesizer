@@ -481,3 +481,44 @@ fn cancelled_dialog_changes_nothing() {
     assert!(panel.ui.draft.diagnostics.is_empty());
     assert!(panel.ui.draft.preview.is_none());
 }
+
+/// Prompt 17: a live FX knob gesture drives the mutation boundary with a correct
+/// begin/set/end automation gesture; double-click reset restores the default.
+#[test]
+fn param_gesture_drives_boundary_for_live_fx_knob() {
+    let (mut panel, calls, _rx) = make_panel(Spy::default());
+    let id = ControlId::ChorusMix;
+    let _ = panel.update(Message::ParamGesture(id, super::GestureAction::Begin));
+    let _ = panel.update(Message::ParamGesture(id, super::GestureAction::Set(0.75)));
+    let _ = panel.update(Message::ParamGesture(id, super::GestureAction::End));
+    let c = calls.lock().unwrap();
+    assert_eq!(c.len(), 3);
+    assert_eq!(c[0], "begin:chorus_mix");
+    assert!(c[1].starts_with("set:chorus_mix:0.75"));
+    assert_eq!(c[2], "end:chorus_mix");
+}
+
+#[test]
+fn param_gesture_reset_uses_default_and_clamps() {
+    let (mut panel, calls, _rx) = make_panel(Spy::default());
+    let id = ControlId::ReverbSize;
+    let _ = panel.update(Message::ParamGesture(id, super::GestureAction::Reset));
+    let c = calls.lock().unwrap();
+    assert_eq!(c.len(), 3); // begin/set/end
+    assert_eq!(c[0], "begin:reverb_size");
+    assert_eq!(c[2], "end:reverb_size");
+    // out-of-range set is clamped to [0,1]
+    drop(c);
+    calls.lock().unwrap().clear();
+    let _ = panel.update(Message::ParamGesture(id, super::GestureAction::Set(5.0)));
+    let c = calls.lock().unwrap();
+    assert!(c[0].starts_with("set:reverb_size:1"));
+}
+
+#[test]
+fn discrete_control_gesture_is_noop_on_float_boundary() {
+    let (mut panel, calls, _rx) = make_panel(Spy::default());
+    // ChorusPower is a bool toggle, not a float param -> no float boundary call
+    let _ = panel.update(Message::ParamGesture(ControlId::ChorusPower, super::GestureAction::Set(1.0)));
+    assert_eq!(calls.lock().unwrap().len(), 0);
+}

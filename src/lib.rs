@@ -911,6 +911,7 @@ impl Plugin for Tide {
                 }
             }
         }
+        let cb_start = std::time::Instant::now();
         let mut event = ctx.next_event();
         let mut peak_l = 0f32;
         let mut peak_r = 0f32;
@@ -924,6 +925,7 @@ impl Plugin for Tide {
             }
             let mut sc = self.sample_controls();
             sc.tempo = ctx.transport().tempo.unwrap_or(120.0) as f32;
+            self.clock.set_tempo(sc.tempo);
             let [out_l, out_r] = self.engine.process_sample(&sc);
             let mut ci = 0;
             for s in channels {
@@ -959,6 +961,12 @@ impl Plugin for Tide {
             self.telemetry.clip.fetch_add(clip, std::sync::atomic::Ordering::Relaxed);
         }
         self.telemetry.callbacks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // Measured callback CPU load = elapsed / budget, smoothed (worker reads it).
+        let elapsed = cb_start.elapsed().as_secs_f32();
+        let budget = frames as f32 / self.engine.rate().max(1.0);
+        let raw = if budget > 0.0 { (elapsed / budget).min(4.0) } else { 0.0 };
+        let prev = f32::from_bits(self.telemetry.cpu_load.load(std::sync::atomic::Ordering::Relaxed));
+        self.telemetry.publish_cpu(prev + (raw - prev) * 0.1);
         // Real finite-tail semantics: report remaining effect tail when no voices sound.
         if self.engine.active_count() == 0 {
             let tail = self.engine.effect_tail_samples();

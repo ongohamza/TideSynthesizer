@@ -335,3 +335,32 @@ discrepancy (XFAIL). Recipe: COMMON_CONTRACT; gate checks/dsp_gate.c; playback n
   favorites/save-dialog rendering + header prev/next/favorite/dirty wiring, Save/Save As/import
   native actions. CLAP host param state roundtrip already verified by validator.
 - Next: `prompts/17_settings-telemetry-and-complete-control-integration.md`.
+
+## Prompt 17 — Settings telemetry + control integration — PARTIAL (vertical slice; sweep continues)
+DONE this stage:
+- Telemetry: engine measures callback CPU load (elapsed/budget, smoothed) -> Telemetry.cpu_load;
+  Clock.tempo published from host transport (fallback 120). Footer now renders REAL VOICES n/8,
+  TEMPO, CPU%, L/R peak dB, CLIP count (was static "VOICES 8 / TEMPO — / CPU —"). read_metrics()
+  bounded relaxed atomic read off-RT.
+- audio_settings.rs fixes: buffer_duration_ms uses ACTUAL observed.latest / active.sample_rate
+  (never max(latest,reported)); None when unknown; separate reported_buffer_duration_ms.
+  Apply pending tracked from SUBMISSION (pending_op), not just manager phase; stale responses
+  (op_id<pending) ignored; request enqueue failure + draft validation errors visible (last_error);
+  overlapping Apply coalesced; validate_draft checks backend/rate/channels against caps.
+- Control seam: HostBoundary.resolve_float extended from 5 to ALL live float params (30+);
+  ControlId::param_id() mapping; Message::ParamGesture + GestureAction{Begin,Set,End,Reset};
+  knob_live canvas widget with vertical drag (200px full-scale), wheel, double-click default
+  reset; editor update routes gestures through the boundary (begin/set/end automation gesture).
+- FX page (Chorus/Delay/Reverb) 9 float knobs now LIVE: real normalized fraction + physical
+  readout from controls, gesture-capable. Host automation changes display without echo
+  (reads modulated_normalized_value).
+- Tests: gesture drives boundary begin/set/end (ChorusMix), reset uses default + clamps (ReverbSize),
+  discrete control no-op on float boundary; audio_settings buffer-unknown/apply-validation/pending/
+  stale/enqueue-failure. 169/169 standalone; gate 7/0/0; validator 36/0/8; playback PASS;
+  native visual 40/40 PASS.
+REMAINING (honest, not fake-complete): MOD/ARP page knob/toggle/enum gestures, macro knobs live,
+  power toggles (bool boundary), browser GUI rows/search/categories/favorites/save-dialog + header
+  prev/next wiring to the P16 Browser model, live patch APPLY/bank-switch, full device-lifecycle
+  native test (disconnect/reconnect/observed), exhaustive 10-scene control inventory sweep +
+  coverage TSV per-item tests. Protected engine mode pending P19-20. ASIO still build-blocked.
+- Next: `prompts/18_multi-instance-memory-and-lifecycle-optimization.md`.
