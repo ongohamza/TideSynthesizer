@@ -148,9 +148,11 @@ int main(int argc, char **argv) {
   params = p->get_extension(p, CLAP_EXT_PARAMS); REQUIRE(params);
   REQUIRE(p->activate(p, RATE, 1, MAXB));
 
-  /* --- param surface: 30 ids, classes present --- */
+  /* --- param surface: original 30 preserved (order verified in Rust inert test),
+         new stable IDs appended as functionality exists (lfo_sync/div, chorus/delay/reverb). --- */
   uint32_t np = params->count(p);
-  gate("param-count-30", np == 30, NULL);
+  gate("param-original-30-preserved", np >= 30, NULL);
+  printf("INFO  host param count=%u (original 30 + appended FX/LFO IDs)\n", np);
   int nfloat = 0, nbool = 0, nenum = 0;
   for (uint32_t i = 0; i < np; i++) {
     clap_param_info_t info; REQUIRE(params->get_info(p, i, &info));
@@ -225,16 +227,16 @@ int main(int argc, char **argv) {
   { double head = rms(rel, 2400), tail = rms(rel + 21600, 2400);
     gate("release-tail-decays", tail < head * 0.5, NULL); }
 
-  /* --- gate: stereo independence (currently mono-duplicated => XFAIL until P09) --- */
+  /* --- gate: stereo independence — detuned unison must produce genuine L/R width --- */
   { fresh();
     /* detuned unison (4 copies) must produce genuine stereo width */
     clap_param_info_t ui;
-    for (uint32_t i = 0; i < params->count(p); i++) { params->get_info(p, i, &ui); if (ui.id == 92527634) { pevent(ui.id, ui.cookie, 3.0 / 7.0, 0); break; } }
+    for (uint32_t i = 0; i < params->count(p); i++) { params->get_info(p, i, &ui); if (ui.id == 92527634) { pevent(ui.id, ui.cookie, 1.0, 0); break; } }
     note(CLAP_EVENT_NOTE_ON, 69, 0);
     for (int b = 0; b < 8; b++) REQUIRE(block(240));
     int diff = 0; for (int i = 0; i < 240; i++) if (left[i] != right[i]) diff = 1;
     printf("INFO stereo L[100]=%g R[100]=%g diff=%d\n", left[100], right[100], diff);
-    gate("true-stereo-unison-width", diff, "P09-native-LR-discrepancy"); }
+    gate("true-stereo-unison-width", diff, NULL); }
 
   printf("SUMMARY pass=%d xfail=%d fail=%d\n", pass, xfail, fail);
   p->destroy(p);

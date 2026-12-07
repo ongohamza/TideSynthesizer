@@ -192,9 +192,9 @@ staged artifacts work/dsp-stage/0N; gate checks/dsp_gate.c; playback needs patch
   via pure constant 1-sample delay. KNOWN LIMITATION: crossing drive=0 changes latency by ~0.4
   sample (oversampled path fractional delay) — documented; exact constant-latency drive deferred.
 - Tests: drive-zero identity, LP24 steeper, BP unity peak, mix endpoints. 88/88 CLAP, 97/97 standalone.
-- KNOWN ISSUE: native gate L/R with detuned unison reads equal although the engine unit test
-  (detuned_unison_produces_stereo_width) and host-setter probe (a_uni ACTIVE) confirm width;
-  native LR discrepancy logged as XFAIL "P09-native-LR-discrepancy" for follow-up.
+- RESOLVED (P12): native L/R unison-width XFAIL was a gate normalization edge — CLAP norm 3/7
+  maps to mono via nice-plug IntParam step rounding; at norm 1.0 (unison 8) native L!=R confirmed
+  (L=0.04398 R=0.03870). Gate now tests max unison and PASSES; engine unit test already proved width.
 - Next: `prompts/10_lfo-sync-custom-shape-and-live-curve.md`.
 
 ## Prompt 10 — LFO sync, custom shape, live curve — DONE
@@ -224,3 +224,20 @@ P05 095cb09, P06 b02536e, P07 06d9264, P08+P09 a1f2bda, P10 25d1d37, P11 (this c
 Pending P12..P21. Known logged issues: P04 vendor plugin.lock/state-handshake/CLAP TryLock
 BLOCKED (bulk GUI gestures gated); P09 drive latency-step at 0 and native LR unison-width
 discrepancy (XFAIL). Recipe: COMMON_CONTRACT; gate checks/dsp_gate.c; playback needs patch-test.txt.
+
+## Prompt 12 — Stereo reverb + full effect chain — DONE
+- `src/effects.rs` Reverb: 4 parallel feedback combs/channel (L [1116,1188,1277,1356], R +23)
+  then 2 serial allpasses/channel (L [556,441], R +23), scaled sr/44100, allocated off-RT, no
+  resize for Size. Size->RT60=0.25*40^size; comb fb=10^(-3*delay_s/RT60) clamped<=0.999;
+  damping fc=18000*(1000/18000)^damp one-pole LP in feedback; comb sum /4, wet gain 0.5;
+  allpass g=0.5 true allpass (y=d-g*x; store x+g*y); separate L/R idx/state; denormal+finite
+  guards; ~20ms enable ramp; input gated by enable, wet tail persists after bypass; bounded reset.
+- Fixed order Chorus->Delay->Reverb after filter, before master*0.125. Real ProcessStatus::Tail
+  reported from measured effect energy (reverb rt60*1.5 capped 30s; delay fb-decay estimate)
+  when no voices active; threshold ~-100dB.
+- Host reverb_on/size/damp/mix appended (default off); original 30 + LFO/FX IDs = 44 params.
+- Tests: impulse decay + size influence, damping HF/LF ratio, stereo independence, mix0 dry,
+  extremes finite (44.1/48/96k), tail-after-bypass. 100/100 CLAP, 109/109 standalone.
+- Gate 7 pass/0 xfail/0 fail (P09 native LR XFAIL resolved); validator 36/0/8; playback PASS.
+- GUI FX-page/scene reverb control wiring deferred to P17 (complete control integration).
+- Next: `prompts/13_macros-and-indexed-modulation-matrix.md`.

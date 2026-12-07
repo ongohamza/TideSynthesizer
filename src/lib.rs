@@ -84,6 +84,14 @@ struct Controls {
     delay_feedback: FloatParam,
     #[id = "delay_mix"]
     delay_mix: FloatParam,
+    #[id = "reverb_on"]
+    reverb_on: BoolParam,
+    #[id = "reverb_size"]
+    reverb_size: FloatParam,
+    #[id = "reverb_damp"]
+    reverb_damp: FloatParam,
+    #[id = "reverb_mix"]
+    reverb_mix: FloatParam,
     // Oscillator A
     #[id = "a_on"]
     a_on: BoolParam,
@@ -163,6 +171,10 @@ impl Default for Controls {
             delay_time: param("Delay time", 375., 1., 2000., " ms"),
             delay_feedback: param("Delay feedback", 0.4, 0., 0.95, ""),
             delay_mix: param("Delay mix", 0.3, 0., 1., ""),
+            reverb_on: BoolParam::new("Reverb on", false),
+            reverb_size: param("Reverb size", 0.5, 0., 1., ""),
+            reverb_damp: param("Reverb damp", 0.5, 0., 1., ""),
+            reverb_mix: param("Reverb mix", 0.3, 0., 1., ""),
             // Oscillator A
             a_on: BoolParam::new("Osc A on", true),
             a_oct: IntParam::new("Osc A octave", 0, IntRange::Linear { min: -2, max: 2 }),
@@ -444,6 +456,10 @@ impl Tide {
             delay_time: p.delay_time.value(),
             delay_feedback: p.delay_feedback.value(),
             delay_mix: p.delay_mix.value(),
+            reverb_on: p.reverb_on.value(),
+            reverb_size: p.reverb_size.value(),
+            reverb_damp: p.reverb_damp.value(),
+            reverb_mix: p.reverb_mix.value(),
         }
     }
     fn event(&mut self, event: NoteEvent<()>) {
@@ -685,6 +701,13 @@ impl Plugin for Tide {
             self.telemetry.clip.fetch_add(clip, std::sync::atomic::Ordering::Relaxed);
         }
         self.telemetry.callbacks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // Real finite-tail semantics: report remaining effect tail when no voices sound.
+        if self.engine.active_count() == 0 {
+            let tail = self.engine.effect_tail_samples();
+            if tail > 0 {
+                return ProcessStatus::Tail(tail);
+            }
+        }
         ProcessStatus::Normal
     }
 }

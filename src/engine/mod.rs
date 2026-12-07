@@ -78,6 +78,10 @@ pub struct SampleControls {
     pub delay_time: f32,
     pub delay_feedback: f32,
     pub delay_mix: f32,
+    pub reverb_on: bool,
+    pub reverb_size: f32,
+    pub reverb_damp: f32,
+    pub reverb_mix: f32,
 }
 
 impl SampleControls {
@@ -151,6 +155,7 @@ pub struct Engine {
     drive_r: filter::DriveState,
     chorus: crate::effects::Chorus,
     delay: crate::effects::Delay,
+    reverb: crate::effects::Reverb,
     pub warp: Arc<warp::WarpTables>,
     /// Audio-owned held-key bitmaps (no locks, no heap). Published as telemetry.
     pub ui_held: HeldBits,
@@ -174,6 +179,7 @@ impl Engine {
             drive_r: filter::DriveState::default(),
             chorus: crate::effects::Chorus::new(rate),
             delay: crate::effects::Delay::new(rate),
+            reverb: crate::effects::Reverb::new(rate),
             ui_held: [0; 2],
             host_held: [0; 2],
         }
@@ -202,6 +208,7 @@ impl Engine {
         self.drive_r = filter::DriveState::default();
         self.chorus.reset();
         self.delay.reset();
+        self.reverb.reset();
         self.ui_held = [0; 2];
         self.host_held = [0; 2];
     }
@@ -347,6 +354,11 @@ impl Engine {
     /// Render exactly one sample. The global LFO ticks once here (sample clock),
     /// and cutoff modulation is applied in the same domain. No allocation, no
     /// locks, no per-voice smoother calls.
+    /// Estimated finite effect tail in samples (0 when no tail). Pure numeric.
+    pub fn effect_tail_samples(&self) -> u32 {
+        self.reverb.tail_samples().max(self.delay.tail_samples())
+    }
+
     pub fn process_sample(&mut self, sc: &SampleControls) -> [f32; 2] {
         let attack = 1000. / (self.rate * sc.attack_ms);
         let release = 1000. / (self.rate * sc.release_ms);
@@ -476,7 +488,8 @@ impl Engine {
         if self.filtered_r.abs() < 1.0e-20 { self.filtered_r = 0.0; }
         let (cl, cr) = self.chorus.process(self.filtered_l, self.filtered_r, sc.chorus_rate, sc.chorus_depth, sc.chorus_mix, sc.chorus_on, self.rate);
         let (dl, dr) = self.delay.process(cl, cr, sc.delay_time, sc.delay_feedback, sc.delay_mix, sc.delay_on, self.rate);
-        [dl * sc.level * 0.125, dr * sc.level * 0.125]
+        let (rl, rr) = self.reverb.process(dl, dr, sc.reverb_size, sc.reverb_damp, sc.reverb_mix, sc.reverb_on, self.rate);
+        [rl * sc.level * 0.125, rr * sc.level * 0.125]
     }
 }
 #[cfg(test)]
@@ -504,6 +517,7 @@ mod tests {
             b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
         }
     }
 
@@ -677,6 +691,7 @@ mod rt_tests {
             b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
         };
         crate::rt_guard::arm();
         for _ in 0..4096 { let _ = e.process_sample(&sc)[0]; }
@@ -706,6 +721,7 @@ mod osc_tests {
             b_on: false, b_position: 0.7, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
         }
     }
     fn render(e: &mut Engine, c: &SampleControls, n: usize) -> Vec<f32> {
@@ -782,6 +798,7 @@ mod unison_tests {
             b_on: false, b_position: 0.7, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
         }
     }
     #[test]
