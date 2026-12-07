@@ -163,8 +163,12 @@ struct KnobLive {
 
 #[derive(Default)]
 struct KnobLiveState {
-    drag_start: Option<(f32, f32)>, // (cursor_y, start_fraction)
+    /// (absolute cursor y at press, fraction at press). Absolute so the drag keeps
+    /// tracking and, crucially, RELEASE is honoured even when the cursor leaves the
+    /// knob bounds (the old position_in early-return swallowed the release).
+    drag_start: Option<(f32, f32)>,
     last_press: Option<std::time::Instant>,
+    shift: bool,
 }
 
 impl canvas::Program<Message> for KnobLive {
@@ -180,6 +184,18 @@ impl canvas::Program<Message> for KnobLive {
         let face = KnobFace { fraction: self.fraction, p: self.p };
         face.draw(&(), renderer, theme, rect, cursor)
     }
+    fn mouse_interaction(
+        &self,
+        state: &KnobLiveState,
+        _bounds: Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> iced::mouse::Interaction {
+        if state.drag_start.is_some() {
+            iced::mouse::Interaction::Grabbing
+        } else {
+            iced::mouse::Interaction::Pointer
+        }
+    }
     fn update(
         &self,
         state: &mut KnobLiveState,
@@ -187,11 +203,16 @@ impl canvas::Program<Message> for KnobLive {
         rect: Rectangle,
         cursor: iced::mouse::Cursor,
     ) -> Option<canvas::Action<Message>> {
-        use nice_plug_iced::iced::mouse;
-        let pos = cursor.position_in(rect)?;
+        use nice_plug_iced::iced::{keyboard, mouse};
         let publish = |m: Message| Some(canvas::Action::publish(m).and_capture());
         match event {
+            canvas::Event::Keyboard(keyboard::Event::ModifiersChanged(mods)) => {
+                state.shift = mods.shift();
+                None
+            }
             canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                // Only start a drag when the press lands on the knob itself.
+                cursor.position_in(rect)?;
                 let now = std::time::Instant::now();
                 if let Some(prev) = state.last_press {
                     if now.duration_since(prev).as_millis() < 350 {
@@ -201,26 +222,34 @@ impl canvas::Program<Message> for KnobLive {
                     }
                 }
                 state.last_press = Some(now);
-                state.drag_start = Some((pos.y, self.fraction));
+                let abs_y = cursor.position().map(|p| p.y).unwrap_or(0.0);
+                state.drag_start = Some((abs_y, self.fraction));
                 publish(Message::ParamGestureById(self.id.clone(), GestureAction::Begin))
             }
             canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 if let Some((start_y, start_f)) = state.drag_start {
-                    let dy = start_y - pos.y;
-                    let nf = (start_f + dy / 200.0).clamp(0.0, 1.0);
+                    let abs_y = cursor.position().map(|p| p.y).unwrap_or(start_y);
+                    let dy = start_y - abs_y;
+                    // 500px = full scale; Shift = extra-fine (~2000px).
+                    let denom = if state.shift { 2000.0 } else { 500.0 };
+                    let nf = (start_f + dy / denom).clamp(0.0, 1.0);
                     return publish(Message::ParamGestureById(self.id.clone(), GestureAction::Set(nf)));
                 }
                 None
             }
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                // Unconditional: end the gesture the instant the button is released,
+                // even if the cursor is far outside the knob.
                 if state.drag_start.take().is_some() {
                     return publish(Message::ParamGestureById(self.id.clone(), GestureAction::End));
                 }
                 None
             }
             canvas::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                cursor.position_in(rect)?;
                 let d = match delta { mouse::ScrollDelta::Lines { y, .. } => *y, mouse::ScrollDelta::Pixels { y, .. } => *y / 20.0 };
-                let nf = (self.fraction + d * 0.03).clamp(0.0, 1.0);
+                let step = if state.shift { 0.005 } else { 0.03 };
+                let nf = (self.fraction + d * step).clamp(0.0, 1.0);
                 publish(Message::ParamGestureById(self.id.clone(), GestureAction::Set(nf)))
             }
             _ => None,
@@ -536,27 +565,35 @@ impl canvas::Program<Message> for WheelBar {
         f.fill_rectangle(Point::new(0., y - 3.), Size::new(rect.width, 6.), color(self.p.accent));
         vec![f.into_geometry()]
     }
+    fn mouse_interaction(&self, state: &WheelState, _b: Rectangle, _c: iced::mouse::Cursor) -> iced::mouse::Interaction {
+        if state.dragging { iced::mouse::Interaction::Grabbing } else { iced::mouse::Interaction::Pointer }
+    }
     fn update(&self, state: &mut WheelState, event: &canvas::Event, rect: Rectangle, cursor: iced::mouse::Cursor) -> Option<canvas::Action<Message>> {
         use nice_plug_iced::iced::mouse;
-        let pos = cursor.position_in(rect)?;
         let publish = |m: Message| Some(canvas::Action::publish(m).and_capture());
+        // Absolute cursor y mapped into the wheel rect, so drag/release work even
+        // when the cursor leaves the narrow wheel bounds.
+        let rel_y = cursor.position().map(|p| p.y - rect.y);
         let value_at = |y: f32| -> f32 {
             let frac = (1.0 - y / rect.height).clamp(0.0, 1.0);
             if self.kind == 0 { frac * 2.0 - 1.0 } else { frac }
         };
         match event {
             canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                cursor.position_in(rect)?;
                 state.dragging = true;
-                publish(Message::Wheel { kind: self.kind, value: value_at(pos.y), released: false })
+                publish(Message::Wheel { kind: self.kind, value: value_at(rel_y.unwrap_or(0.0)), released: false })
             }
             canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) if state.dragging =>
-                publish(Message::Wheel { kind: self.kind, value: value_at(pos.y), released: false }),
+                publish(Message::Wheel { kind: self.kind, value: value_at(rel_y.unwrap_or(0.0)), released: false }),
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if !state.dragging { return None; }
                 state.dragging = false;
                 // pitch springs to center; mod latches at current value
-                publish(Message::Wheel { kind: self.kind, value: value_at(pos.y), released: self.kind == 0 })
+                publish(Message::Wheel { kind: self.kind, value: value_at(rel_y.unwrap_or(0.0)), released: self.kind == 0 })
             }
             canvas::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                cursor.position_in(rect)?;
                 let d = match delta { mouse::ScrollDelta::Lines { y, .. } => *y, mouse::ScrollDelta::Pixels { y, .. } => *y / 20.0 };
                 let nv = (self.value + d * 0.05).clamp(if self.kind == 0 { -1.0 } else { 0.0 }, 1.0);
                 publish(Message::Wheel { kind: self.kind, value: nv, released: false })
