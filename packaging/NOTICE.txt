@@ -1,0 +1,32 @@
+Tide — Third-Party Notices
+==========================
+
+Tide itself is licensed under the MIT License (see LICENSE.txt).
+
+This product bundles or is built with the following third-party components.
+Their full license texts are included in the "licenses" folder next to this
+file and are also embedded in the application where noted.
+
+Fonts (embedded in the application via include_bytes!):
+  * Barlow (Regular, Bold) — Copyright 2017 The Barlow Project Authors
+    https://github.com/jpt/barlow
+    Licensed under the SIL Open Font License, Version 1.1 (Barlow-OFL.txt).
+  * IBM Plex Mono (Regular) — Copyright 2017 IBM Corp. with Reserved Font Name "Plex"
+    https://github.com/IBM/plex
+    Licensed under the SIL Open Font License, Version 1.1 (IBMPlexMono-OFL.txt).
+
+CLAP SDK:
+  * CLAP (Clever Audio Plugin) SDK — Copyright (c) 2021 Alexandre Bique
+    https://github.com/free-audio/clap
+    Licensed under the MIT License (CLAP-SDK-MIT.txt). The CLAP interface
+    headers are used to build the Tide.clap plugin.
+
+Rust crates (compiled into the binaries; respective licenses apply):
+  nice-plug (MIT), iced / iced_widget / iced_graphics (MIT), wgpu (MIT/Apache-2.0),
+  rustfft (MIT/Apache-2.0), rtrb (MIT/Apache-2.0), bytemuck (Zlib/MIT/Apache-2.0),
+  memmap2 (MIT/Apache-2.0), serde / serde_json (MIT/Apache-2.0),
+  lightningcss (MPL-2.0), rfd (MIT), cpal (Apache-2.0), and their transitive
+  dependencies. See the Cargo.lock and each crate's repository for exact terms.
+
+The SIL Open Font License permits bundling the fonts with software; the fonts
+are not sold separately and remain under the OFL.

@@ -9,3 +9,6 @@ __pycache__/
 /visual-checks.json
 /dist/
 /.qwen/
+
+# Generated installer payload (staged by build-windows-installer.sh)
+packaging/payload/
