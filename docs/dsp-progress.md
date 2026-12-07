@@ -451,3 +451,19 @@ REMAINING (honest, not fake-complete): MOD/ARP page knob/toggle/enum gestures, m
   handshake at live launch; native Windows hardware crash/hang/offline-export profiling. These
   depend on the P04 vendor quiescent-boundary ownership and are not fake-enabled.
 - Next: `prompts/21_integrated-qa-and-linux-windows-release-candidates.md`.
+
+## Prompt 21 — Integrated QA + release candidates — DONE (verified subset; honest blocked report)
+- Full matrix rerun at revision c18fc46: 191/191 CLAP, 205/205 standalone, 3/3 Protected IPC,
+  17/17 RT guard, Linux validator 36/0/8, Wine validator 35/0/9, native gate 7/0/0 (86 params),
+  legacy playback EXIT 0, visual 40/40, input 15/15, contrast 2/2, flicker 2/2, style 4/4.
+- CLAP audio isolation verified: 0 audio-backend symbols both platforms (font `cpal` color table
+  is not audio CPAL); standalone carries CPAL.
+- Release candidates staged in `work/release-candidate/{linux,windows}/{clap,standalone}` + worker
+  (both targets) + factory data + SHA256SUMS + SOURCE_REVISION. `dist`/existing releases untouched.
+  No publish/install. Full report: `docs/release-qa-report.md`.
+- Release readiness: Fast-mode verified subset is RC quality; NOT production-grade claimed.
+  Release-critical follow-ons: P04 vendor exclusive ownership (gates bulk GUI gestures + live
+  Protected quiescent Apply), P17 full control sweep, live Protected realtime helper path +
+  Settings toggle, native Windows hardware QA. ASIO unavailable (build-blocked). Listening/DAW/
+  hardware MIDI UNVERIFIED (no hardware). Velvet Horizon not added (unauditioned).
+- ALL 21 PROMPTS ADDRESSED. Commits 46f8a78..c18fc46 + P21 report.
