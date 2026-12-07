@@ -283,7 +283,7 @@ pub fn toggle_live(p: &Palette, id: &str, label: &str, on: bool) -> Element<'sta
 /// A live discrete selector (enum/int): click steps +1, wheel steps ±, right-click -1.
 pub fn cycle_live(p: &Palette, id: &str, label: &str, value: String) -> Element<'static, Message> {
     let p = *p;
-    let face = canvas(ClickCycle { id: id.to_string(), p }).width(64).height(20);
+    let face = canvas(ClickCycle { id: id.to_string(), p }).width(64).height(16);
     let col = column![
         mono(label.to_string(), p.font_small as u32, p.muted),
         row![face, mono(value, p.font_small as u32, p.display_text)].spacing(4),

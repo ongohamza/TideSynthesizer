@@ -22,6 +22,20 @@ use nice_plug_iced::iced::{
     widget::{button, canvas, column, container, row, scrollable, space::Space},
 };
 
+/// Compact density for the dense control pages (SYNTH/FX/MOD/ARP) so all
+/// oscillators/envelopes/routes fit the window without scrolling at normal sizes.
+/// Colors are untouched; only layout density is reduced. PLAY keeps full density.
+fn compact(p: &Palette) -> Palette {
+    let mut c = *p;
+    c.knob_diameter = c.knob_diameter.min(30.0);
+    c.macro_diameter = c.macro_diameter.min(42.0);
+    c.panel_padding = c.panel_padding.min(6.0);
+    c.panel_gap = c.panel_gap.min(5.0);
+    c.font_small = c.font_small.min(10.0);
+    c.control_height = c.control_height.min(26.0);
+    c
+}
+
 fn field_text(p: &Palette, id: ControlId, value: &str) -> Element<'static, Message> {
     widgets::field(p, id, value)
 }
@@ -99,19 +113,19 @@ fn osc_panel(p: &Palette, controls: &Controls, which: char, bank_sel: u32, wave_
                 Space::new().width(Fill),
                 live_control(p, controls, oct, d),
                 live_control(p, controls, semi, d),
-                live_control(p, controls, fine, d),
             ]
             .spacing(6),
-            scope_box(p, 90.0),
+            scope_box(p, 30.0),
             row![
                 live_control(p, controls, position, d),
                 live_control(p, controls, warp, d),
                 live_control(p, controls, uni, d),
                 live_control(p, controls, level, d),
+                live_control(p, controls, fine, d),
             ]
-            .spacing(10),
+            .spacing(8),
         ]
-        .spacing(6)
+        .spacing(4)
         .into(),
     )
 }
@@ -128,7 +142,7 @@ fn filter_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
                 Space::new().width(Fill),
             ]
             .spacing(6),
-            scope_box(p, 70.0),
+            scope_box(p, 22.0),
             row![
                 live_control(p, controls, ControlId::FilterCutoff, d),
                 live_control(p, controls, ControlId::FilterRes, d),
@@ -161,7 +175,7 @@ fn env_panel(p: &Palette, controls: &Controls, env_scale: u8) -> Element<'static
                 }
             ]
             .spacing(6),
-            scope_box(p, 70.0),
+            scope_box(p, 22.0),
             row![
                 live_control(p, controls, ControlId::EnvAttack, d),
                 live_control(p, controls, ControlId::EnvDecay, d),
@@ -187,7 +201,7 @@ fn lfo_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
                 live_control(p, controls, ControlId::LfoSync, d)
             ]
             .spacing(6),
-            scope_box(p, 70.0),
+            scope_box(p, 22.0),
             row![
                 live_control(p, controls, ControlId::LfoRate, d),
                 live_control(p, controls, ControlId::LfoPhase, d),
@@ -297,24 +311,24 @@ fn fx_stack(p: &Palette, controls: &Controls) -> Element<'static, Message> {
 fn macro_row(p: &Palette, controls: &Controls) -> Element<'static, Message> {
     let d = p.macro_diameter;
     row![
-        live_control(p, controls, ControlId::MacroMotion, d),
-        live_control(p, controls, ControlId::MacroTone, d),
-        live_control(p, controls, ControlId::MacroSpace, d),
-        live_control(p, controls, ControlId::MacroTexture, d),
+        macro_knob(p, controls, ControlId::MacroMotion, d),
+        macro_knob(p, controls, ControlId::MacroTone, d),
+        macro_knob(p, controls, ControlId::MacroSpace, d),
+        macro_knob(p, controls, ControlId::MacroTexture, d),
     ]
-    .spacing(14)
+    .spacing(10)
     .into()
 }
 
 fn macro_column(p: &Palette, controls: &Controls) -> Element<'static, Message> {
     let d = p.macro_diameter;
     column![
-        live_control(p, controls, ControlId::MacroMotion, d),
-        live_control(p, controls, ControlId::MacroTone, d),
-        live_control(p, controls, ControlId::MacroSpace, d),
-        live_control(p, controls, ControlId::MacroTexture, d),
+        macro_knob(p, controls, ControlId::MacroMotion, d),
+        macro_knob(p, controls, ControlId::MacroTone, d),
+        macro_knob(p, controls, ControlId::MacroSpace, d),
+        macro_knob(p, controls, ControlId::MacroTexture, d),
     ]
-    .spacing(10)
+    .spacing(8)
     .into()
 }
 
@@ -324,6 +338,8 @@ fn macros_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
 
 /// The SYNTH page for one scene arrangement.
 pub fn synth(p: &Palette, controls: &Controls, arrangement: SynthArrangement, bank: u32, wave_a: u8, wave_b: u8, env_scale: u8) -> Element<'static, Message> {
+    let pc = compact(p);
+    let p = &pc;
     let gap = p.panel_gap;
     let body = match arrangement {
         // 03 Midnight Matrix.
@@ -486,6 +502,8 @@ pub fn play(
 }
 
 pub fn fx(p: &Palette, controls: &crate::Controls) -> Element<'static, Message> {
+    let pc = compact(p);
+    let p = &pc;
     let live = |id: ControlId, d: f32| -> Element<'static, Message> {
         live_control(p, controls, id, d)
     };
@@ -546,7 +564,9 @@ pub fn fx(p: &Palette, controls: &crate::Controls) -> Element<'static, Message> 
 }
 
 pub fn mod_page(p: &Palette, controls: &Controls) -> Element<'static, Message> {
-    let d = p.knob_diameter * 0.6;
+    let pc = compact(p);
+    let p = &pc;
+    let d = p.knob_diameter * 0.45;
     let rows: Vec<Element<'static, Message>> = (0..8)
         .map(|i| {
             row![
@@ -556,12 +576,12 @@ pub fn mod_page(p: &Palette, controls: &Controls) -> Element<'static, Message> {
                 live_by_id(p, controls, &format!("mod_dst_{i}"), "DEST", d),
                 live_by_id(p, controls, &format!("mod_depth_{i}"), "DEPTH", d),
             ]
-            .spacing(8)
+            .spacing(6)
             .into()
         })
         .collect();
     scrollable(
-        column![panel(p, "MODULATION ROUTES", column(rows).spacing(6).into())]
+        column![panel(p, "MODULATION ROUTES", column(rows).spacing(3).into())]
             .spacing(p.panel_gap)
             .padding(p.panel_padding as u16),
     )
@@ -569,6 +589,8 @@ pub fn mod_page(p: &Palette, controls: &Controls) -> Element<'static, Message> {
 }
 
 pub fn arp(p: &Palette, controls: &Controls) -> Element<'static, Message> {
+    let pc = compact(p);
+    let p = &pc;
     let d = p.knob_diameter;
     scrollable(
         column![
@@ -597,6 +619,20 @@ pub fn arp(p: &Palette, controls: &Controls) -> Element<'static, Message> {
         .padding(p.panel_padding as u16),
     )
     .into()
+}
+
+/// Macro knob with a compact percent readout (0..1 -> "50%") so the macro row
+/// fits the window width without the wide 6-decimal text overflowing.
+fn macro_knob(p: &Palette, controls: &Controls, id: ControlId, d: f32) -> Element<'static, Message> {
+    let Some(pid) = id.param_id() else { return knob_d(p, id, d); };
+    let Some(ptr) = controls.param_map().into_iter().find(|(i, _, _)| i == pid).map(|(_, ptr, _)| ptr) else {
+        return knob_d(p, id, d);
+    };
+    unsafe {
+        let frac = ptr.modulated_normalized_value();
+        let readout = format!("{:.0}%", frac * 100.0);
+        widgets::knob_live(p, pid, id.label(), frac, readout, d)
+    }
 }
 
 /// Build a LIVE widget for any sound control: float knob (drag/wheel/reset),
