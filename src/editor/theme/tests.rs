@@ -240,3 +240,44 @@ fn token_metadata_is_single_source() {
     let material = spec("--tide-material").unwrap();
     assert_eq!(material.enums.len(), 5);
 }
+#[test]
+fn every_builtin_theme_meets_wcag_on_its_fill_text_pairs() {
+    use super::super::model::SceneId;
+    use super::palette::{wcag_contrast, Palette};
+    for scene in SceneId::ALL {
+        let p = Palette::from_theme(&builtin(scene));
+        // Primary text on panel and on the display well must be readable.
+        assert!(
+            wcag_contrast(p.panel, p.text) >= 4.5,
+            "{scene:?} panel/text {:.2}",
+            wcag_contrast(p.panel, p.text)
+        );
+        assert!(
+            wcag_contrast(p.display, p.display_text) >= 4.5,
+            "{scene:?} display/display_text {:.2}",
+            wcag_contrast(p.display, p.display_text)
+        );
+        assert!(
+            wcag_contrast(p.selection, p.selection_text) >= 4.5,
+            "{scene:?} selection/selection_text {:.2}",
+            wcag_contrast(p.selection, p.selection_text)
+        );
+        // Secondary well ink at least 3.0.
+        assert!(
+            wcag_contrast(p.display, p.display_muted) >= 3.0,
+            "{scene:?} display/display_muted {:.2}",
+            wcag_contrast(p.display, p.display_muted)
+        );
+    }
+}
+
+#[test]
+fn silver_dark_well_gets_a_light_display_ink() {
+    use super::super::model::SceneId;
+    use super::palette::{wcag_contrast, Palette};
+    let p = Palette::from_theme(&builtin(SceneId::SilverSignal));
+    // The raw page text is dark-on-dark here; the derived ink must fix it.
+    assert!(wcag_contrast(p.display, p.text) < 4.5);
+    assert!(wcag_contrast(p.display, p.display_text) >= 4.5);
+    assert_ne!(p.display_text, p.text);
+}

@@ -28,6 +28,12 @@ pub struct Palette {
     pub meter_hot: u32,
     pub danger: u32,
     pub disabled: u32,
+    /// Contrast-checked ink for primary text drawn ON the display well. Derived
+    /// (not a CSS token): some themes pair a dark well with dark page text, which
+    /// would be unreadable; this picks the first candidate meeting WCAG 4.5.
+    pub display_text: u32,
+    /// Contrast-checked secondary ink for the display well (WCAG 3.0).
+    pub display_muted: u32,
     pub font_size: f32,
     pub font_small: f32,
     pub font_title: f32,
@@ -53,11 +59,77 @@ pub struct Palette {
     pub numeric_font_family: &'static str,
 }
 
+/// sRGB byte channel -> linear light (for WCAG relative luminance).
+fn channel_linear(v: u32) -> f32 {
+    let c = (v & 0xff) as f32 / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn relative_luminance(color: u32) -> f32 {
+    0.2126 * channel_linear(color >> 24)
+        + 0.7152 * channel_linear(color >> 16)
+        + 0.0722 * channel_linear(color >> 8)
+}
+
+/// WCAG contrast ratio between two packed 0xRRGGBBAA colors (1.0 ..= 21.0).
+pub fn wcag_contrast(a: u32, b: u32) -> f32 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// First candidate meeting `min` contrast against `fill`; last candidate as a
+/// guaranteed-direction fallback. Keeps text readable on any well fill.
+fn pick_readable(fill: u32, candidates: &[u32], min: f32) -> u32 {
+    candidates
+        .iter()
+        .copied()
+        .find(|&c| wcag_contrast(fill, c) >= min)
+        .unwrap_or(candidates[candidates.len() - 1])
+}
+
+/// Keep `preferred` on the display well only if it is readable there; otherwise
+/// fall back to the derived contrast-checked display ink.
+pub fn readable_on_display(p: &Palette, preferred: u32) -> u32 {
+    if wcag_contrast(p.display, preferred) >= 4.5 {
+        preferred
+    } else {
+        p.display_text
+    }
+}
+
 impl Palette {
     pub fn from_theme(theme: &CompiledTheme) -> Self {
         let c = &theme.color;
         let p = &theme.px;
         let i = &theme.interval;
+        // Derived well inks: prefer the theme's own text/muted, else a neutral
+        // light/dark ink, whichever first clears WCAG against the well fill.
+        let display_text = pick_readable(
+            c[tokens::IDX_COLOR_DISPLAY],
+            &[
+                c[tokens::IDX_COLOR_TEXT],
+                c[tokens::IDX_COLOR_SELECTION_TEXT],
+                0xF5F7FAFF,
+                0x101418FF,
+            ],
+            4.5,
+        );
+        let display_muted = pick_readable(
+            c[tokens::IDX_COLOR_DISPLAY],
+            &[
+                c[tokens::IDX_COLOR_MUTED],
+                c[tokens::IDX_COLOR_DISABLED],
+                0x3A4550FF,
+                0xC9D2D8FF,
+            ],
+            3.0,
+        );
         Self {
             background: c[tokens::IDX_COLOR_BACKGROUND],
             panel: c[tokens::IDX_COLOR_PANEL],
@@ -77,6 +149,8 @@ impl Palette {
             meter_hot: c[tokens::IDX_COLOR_METER_HOT],
             danger: c[tokens::IDX_COLOR_DANGER],
             disabled: c[tokens::IDX_COLOR_DISABLED],
+            display_text,
+            display_muted,
             font_size: p[tokens::IDX_PX_FONT_SIZE],
             font_small: p[tokens::IDX_PX_FONT_SMALL],
             font_title: p[tokens::IDX_PX_FONT_TITLE],
