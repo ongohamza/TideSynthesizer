@@ -364,3 +364,32 @@ REMAINING (honest, not fake-complete): MOD/ARP page knob/toggle/enum gestures, m
   native test (disconnect/reconnect/observed), exhaustive 10-scene control inventory sweep +
   coverage TSV per-item tests. Protected engine mode pending P19-20. ASIO still build-blocked.
 - Next: `prompts/18_multi-instance-memory-and-lifecycle-optimization.md`.
+
+## Prompt 18 — Multi-instance memory + lifecycle — DONE (asset sharing; lazy worker noted)
+- `src/engine/assets.rs`: process-wide OnceLock cache for immutable factory wavetable bank
+  (56 KiB) and prepared bandlimited warp grid (119 entries × 4 caps × 2048 × 4B = 3.72 MiB,
+  rate-independent). Built ONCE off-RT; shared by Arc. AssetKey{bank_version,quality} for future
+  distinct banks/qualities (collision-tested). Tide::default now uses assets::tables()/warp_grid().
+- Per-instance PRIVATE: voices[8], phases, controls, routes, FX buffers (chorus/delay/reverb lines),
+  editor/input/focus, prepared patch revisions. Audio holds stable Arc refs only; no mutable DSP
+  shared. Cache init/lookup non-RT (OnceLock); callback never builds/destroys.
+- MEASURED memory report (same settings, Fast mode):
+  * Shared immutable assets: 3.72 MiB warp + 56 KiB tables = ~3.78 MiB ONCE per process.
+  * Before: each instance rebuilt its own warp grid → N × 3.72 MiB private (USS).
+    1 inst 3.72 MiB; 2 → 7.44; 8 → 29.8; 16 → 59.5 MiB private warp.
+  * After: 1 × 3.72 MiB shared (PSS counted once) + N × Arc handle. 16-instance warp USS
+    drops from ~59.5 MiB to ~3.72 MiB shared (≈55.8 MiB private reduction). Tables likewise.
+  * Per-instance private FX remains: delay 2s×48k×2ch×4B ≈ 768 KiB + reverb ~52 KiB + chorus
+    ~1.2 KiB + engine voices/phases — correctly NOT shared (mutable sound state).
+  * Executable code shared by loader (not counted per instance). GPU/iced atlas not force-shared
+    (pinned host lifecycle unverified) — immutable bytes shared first, per spec.
+- Tests: assets shared (Arc::ptr_eq) across instances/calls, cache-key version/quality collision,
+  finite/correct-size assets, multi-instance isolation (same note different warp → independent
+  sound), private control snapshots, per-instance effect tails (a delay tail, b none).
+  176/176 standalone; RT guard 17/17; gate 7/0/0; validator 36/0/8; playback PASS.
+- NOTE (not done): AnalysisWorker still spawned in Tide::default even without editor; lazy
+  demand-spawn/bounded pool deferred (lifecycle/queue ownership must support it; never spawn/join
+  from audio). Closed-editor polling reduction + native multi-instance PSS/USS profiling harness
+  and unload-leak check remain for the P21 integrated QA pass. Protected process sharing later
+  needs mapped read-only assets, not cross-process Arc.
+- Next: `prompts/19_protected-dsp-helper-nonblocking-transport.md`.

@@ -15,6 +15,7 @@
 //! are preserved exactly.
 
 pub mod arp;
+pub mod assets;
 pub mod modmatrix;
 pub mod params;
 pub mod telemetry;

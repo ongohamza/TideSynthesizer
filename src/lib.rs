@@ -490,16 +490,11 @@ impl AnalysisWorker {
 }
 impl Default for Tide {
     fn default() -> Self {
-        let mut tables_vec = vec![[0.; N]; bank::COUNT].into_boxed_slice();
-        for i in 0..N {
-            let angle = i as f32 * std::f32::consts::TAU / N as f32;
-            for (index, table) in tables_vec.iter_mut().enumerate() {
-                table[i] = bank::sample(index, angle);
-            }
-        }
-        let tables: Arc<[[f32; N]]> = Arc::from(tables_vec);
-        // Prepared bandlimited warp grid built OFF-RT (Prompt 07).
-        let warp = engine::warp::build(&tables);
+        // Prompt 18: immutable factory bank + prepared bandlimited warp grid are
+        // shared process-wide (built once off-RT). Per-instance voices/phases/
+        // controls/routes/FX buffers stay private; audio holds stable Arc refs.
+        let tables: Arc<[[f32; N]]> = engine::assets::tables();
+        let warp = engine::assets::warp_grid();
         // Bounded keyboard lane + output observer + analysis worker are created
         // once here (non-audio owner) so `process` can drain the consumer and
         // tap the output from the first callback. The producer slot and cancel
@@ -1155,5 +1150,70 @@ mod prompt16_tests {
         assert!((p.params.a_warp - 0.4).abs() < 1e-6);
         assert!(!p.params.b_on);
         assert!(!p.arp.on);
+    }
+}
+
+#[cfg(test)]
+mod prompt18_tests {
+    use super::*;
+
+    #[test]
+    fn instances_share_immutable_assets_but_private_dsp() {
+        let a = Tide::default();
+        let b = Tide::default();
+        // shared immutable bank + warp grid (no per-instance copy)
+        assert!(Arc::ptr_eq(&a.tables, &b.tables));
+        assert!(Arc::ptr_eq(&a.engine.warp, &b.engine.warp));
+        // private engine state: distinct voice arrays
+        assert!(!std::ptr::eq(&a.engine.voices, &b.engine.voices));
+    }
+
+    #[test]
+    fn same_note_different_params_isolated() {
+        let mut a = Tide::default();
+        let mut b = Tide::default();
+        // different cutoff -> different sound for the same note
+        a.engine.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        b.engine.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        let mut sa = a.sample_controls(); sa.a_warp = 0.9; sa.level = 0.6;
+        let mut sb = b.sample_controls(); sb.a_warp = 0.0; sb.level = 0.6;
+        let mut da = 0.0; let mut db = 0.0; let mut diff = 0.0;
+        for _ in 0..4000 {
+            let xa = a.engine.process_sample(&sa)[0];
+            let xb = b.engine.process_sample(&sb)[0];
+            da += xa * xa; db += xb * xb; diff += (xa - xb).abs();
+        }
+        assert!(da > 1e-4 && db > 1e-4);
+        assert!(diff > 1e-3, "instances must sound independent: da={} db={} diff={}", da, db, diff);
+    }
+
+    #[test]
+    fn patch_change_in_one_instance_does_not_affect_other() {
+        let a = Tide::default();
+        let b = Tide::default();
+        // a private control snapshot edited; b stays at neutral defaults
+        let mut sa = a.sample_controls();
+        sa.reverb_on = true; sa.macro_texture = 1.0;
+        let sb = b.sample_controls();
+        assert!(!sb.reverb_on);
+        assert_eq!(sb.macro_texture, 0.0);
+        assert!(sa.reverb_on && sa.macro_texture == 1.0);
+        // shared assets still identical (immutable)
+        assert!(Arc::ptr_eq(&a.tables, &b.tables));
+    }
+
+    #[test]
+    fn effect_tails_are_per_instance() {
+        let mut a = Tide::default();
+        let mut b = Tide::default();
+        a.engine.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        let mut sa = a.sample_controls(); sa.delay_on = true; sa.delay_mix = 1.0; sa.level = 0.6;
+        for _ in 0..2000 { a.engine.process_sample(&sa); }
+        a.engine.stop_note(Some(69), None, None, false, 180.0);
+        for _ in 0..2000 { a.engine.process_sample(&sa); }
+        let tail_a = a.engine.effect_tail_samples();
+        let tail_b = b.engine.effect_tail_samples();
+        assert!(tail_a > 0, "a has delay tail");
+        assert_eq!(tail_b, 0, "b has no tail (independent)");
     }
 }
