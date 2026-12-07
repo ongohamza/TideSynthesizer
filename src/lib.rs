@@ -301,6 +301,8 @@ impl Default for Tide {
             }
         }
         let tables: Arc<[[f32; N]]> = Arc::from(tables_vec);
+        // Prepared bandlimited warp grid built OFF-RT (Prompt 07).
+        let warp = engine::warp::build(&tables);
         // Bounded keyboard lane + output observer + analysis worker are created
         // once here (non-audio owner) so `process` can drain the consumer and
         // tap the output from the first callback. The producer slot and cancel
@@ -333,7 +335,7 @@ impl Default for Tide {
             ),
             notifier,
             tables: tables.clone(),
-            engine: engine::Engine::new(tables, 48000.),
+            engine: engine::Engine::new(tables, warp, 48000.),
             telemetry: telemetry.clone(),
             last_ui_gen: 0,
             note_consumer: Some(note_consumer),
@@ -389,12 +391,16 @@ impl Tide {
             a_semi: p.a_semi.value() as f32,
             a_fine: p.a_fine.value(),
             a_gain: p.a_gain.value(),
+            a_warp: p.a_warp.value(),
+            a_uni: p.a_uni.value() as f32,
             b_on: p.b_on.value(),
             b_position: p.shape.value(),
             b_oct: p.b_oct.value() as f32,
             b_semi: p.b_semi.value() as f32,
             b_fine: p.b_fine.value(),
             b_gain: p.b_gain.value(),
+            b_warp: p.b_warp.value(),
+            b_uni: p.b_uni.value() as f32,
         }
     }
     fn event(&mut self, event: NoteEvent<()>) {
@@ -600,22 +606,25 @@ impl Plugin for Tide {
                 event = ctx.next_event();
             }
             let sc = self.sample_controls();
-            let output = self.engine.process_sample(&sc);
+            let [out_l, out_r] = self.engine.process_sample(&sc);
+            let mut ci = 0;
             for s in channels {
-                *s = output
+                *s = if ci == 0 { out_l } else { out_r };
+                ci += 1;
             }
             // True planar stereo observation (legacy engine duplicates mono).
             if demanded {
                 if let Some(tap) = self.pcm_tap.as_mut() {
-                    tap.tap_mono(output);
+                    tap.tap(&[out_l], &[out_r]);
                 }
             }
-            let a = output.abs();
-            if a > peak_l { peak_l = a; }
-            if a > peak_r { peak_r = a; }
-            sum_l += (output * output) as f64;
-            sum_r += (output * output) as f64;
-            if a > 1.0 { clip += 1; }
+            let al = out_l.abs();
+            let ar = out_r.abs();
+            if al > peak_l { peak_l = al; }
+            if ar > peak_r { peak_r = ar; }
+            sum_l += (out_l * out_l) as f64;
+            sum_r += (out_r * out_r) as f64;
+            if al > 1.0 || ar > 1.0 { clip += 1; }
         }
         // Bounded lock-free numeric telemetry; never blocks, never allocates.
         let n = frames.max(1) as f64;

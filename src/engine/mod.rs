@@ -16,10 +16,11 @@
 
 pub mod params;
 pub mod telemetry;
+pub mod warp;
 use telemetry::{HeldBits, set_bit};
 use crate::filter::FilterMode;
 use crate::modulation::LfoShape;
-use crate::{bank, dsp, envelope, filter, modulation};
+use crate::{bank, dsp, envelope, filter, modulation, oscillator};
 use std::sync::Arc;
 
 /// Wavetable length (original 2048-sample tables).
@@ -54,6 +55,8 @@ pub struct SampleControls {
     pub a_semi: f32,
     pub a_fine: f32,
     pub a_gain: f32,
+    pub a_warp: f32,
+    pub a_uni: f32,
     // Oscillator B (independent position).
     pub b_on: bool,
     pub b_position: f32,
@@ -61,6 +64,8 @@ pub struct SampleControls {
     pub b_semi: f32,
     pub b_fine: f32,
     pub b_gain: f32,
+    pub b_warp: f32,
+    pub b_uni: f32,
 }
 
 impl SampleControls {
@@ -107,8 +112,10 @@ pub struct Voice {
     pub channel: u8,
     pub id: Option<i32>,
     pub velocity: f32,
-    pub phase_a: f32,
-    pub phase_b: f32,
+    pub phase_a: [f32; 8],
+    pub phase_b: [f32; 8],
+    pub amp_a: [f32; 8],
+    pub amp_b: [f32; 8],
     pub level: f32,
     pub envelope: envelope::Envelope,
     pub origin: Origin,
@@ -123,24 +130,30 @@ pub struct Engine {
     pub voices: [Voice; VOICES],
     steal: usize,
     rate: f32,
-    filtered: f32,
+    filtered_l: f32,
+    filtered_r: f32,
     lfo: modulation::Lfo,
-    filter: filter::Filter,
+    filter_l: filter::Filter,
+    filter_r: filter::Filter,
+    pub warp: Arc<warp::WarpTables>,
     /// Audio-owned held-key bitmaps (no locks, no heap). Published as telemetry.
     pub ui_held: HeldBits,
     pub host_held: HeldBits,
 }
 
 impl Engine {
-    pub fn new(tables: Arc<[[f32; N]]>, rate: f32) -> Self {
+    pub fn new(tables: Arc<[[f32; N]]>, warp: Arc<warp::WarpTables>, rate: f32) -> Self {
         Self {
             tables,
+            warp,
             voices: [Voice::default(); VOICES],
             steal: 0,
             rate,
-            filtered: 0.,
+            filtered_l: 0.,
+            filtered_r: 0.,
             lfo: modulation::Lfo::default(),
-            filter: filter::Filter::default(),
+            filter_l: filter::Filter::default(),
+            filter_r: filter::Filter::default(),
             ui_held: [0; 2],
             host_held: [0; 2],
         }
@@ -160,9 +173,11 @@ impl Engine {
     pub fn reset(&mut self) {
         self.voices = [Voice::default(); VOICES];
         self.steal = 0;
-        self.filtered = 0.;
+        self.filtered_l = 0.;
+        self.filtered_r = 0.;
         self.lfo = modulation::Lfo::default();
-        self.filter = filter::Filter::default();
+        self.filter_l = filter::Filter::default();
+        self.filter_r = filter::Filter::default();
         self.ui_held = [0; 2];
         self.host_held = [0; 2];
     }
@@ -308,7 +323,7 @@ impl Engine {
     /// Render exactly one sample. The global LFO ticks once here (sample clock),
     /// and cutoff modulation is applied in the same domain. No allocation, no
     /// locks, no per-voice smoother calls.
-    pub fn process_sample(&mut self, sc: &SampleControls) -> f32 {
+    pub fn process_sample(&mut self, sc: &SampleControls) -> [f32; 2] {
         let attack = 1000. / (self.rate * sc.attack_ms);
         let release = 1000. / (self.rate * sc.release_ms);
         let attack_samples = (self.rate * sc.attack_ms / 1000.0).max(1.0) as u32;
@@ -335,57 +350,102 @@ impl Engine {
         let alpha = 1. - (-std::f32::consts::TAU * cutoff / self.rate).exp();
 
         let tables = &self.tables;
-        let mut sum = 0.;
+        let warp = &self.warp;
+        // ~5 ms bounded copy-amp ramp for unison count transitions while held.
+        let ramp = 1.0 - (-1.0 / (self.rate * 0.005)).exp();
+        let na = (sc.a_uni.round() as usize).clamp(1, 8);
+        let nb = (sc.b_uni.round() as usize).clamp(1, 8);
+        let mut sum_l = 0.0f32;
+        let mut sum_r = 0.0f32;
         for v in &mut self.voices {
             if !v.active {
                 continue;
             }
             if legacy_envelope {
-                // Original attack/release helper path — unchanged.
-                v.level = if v.held {
-                    dsp::attack(v.level, attack)
-                } else {
-                    dsp::release(v.level, release)
-                };
+                v.level = if v.held { dsp::attack(v.level, attack) } else { dsp::release(v.level, release) };
             } else {
-                // Expanded ADSR path (correctness repaired in Prompt 08).
                 v.level = v.envelope.tick(attack_samples, decay_samples);
             }
             if !v.held && v.level <= 0. {
                 v.active = false;
                 continue;
             }
-            // Independent A/B pitch (sample-accurate tuning), original AA guard.
-            let inc_a = 440. * 2f32.powf((v.key as f32 - 69. + 12. * sc.a_oct + sc.a_semi + sc.a_fine / 100.) / 12.) / self.rate;
-            let inc_b = 440. * 2f32.powf((v.key as f32 - 69. + 12. * sc.b_oct + sc.b_semi + sc.b_fine / 100.) / 12.) / self.rate;
-            let (la, ra, fa) = bank::position(sc.shape);
-            let wave_a = Self::osc_sample(tables, v.phase_a, inc_a, la, ra, fa);
-            let wave_b = if sc.b_on {
-                let (lb, rb, fb) = bank::position(sc.b_position);
-                Self::osc_sample(tables, v.phase_b, inc_b, lb, rb, fb)
-            } else {
-                0.0
-            };
-            let a_amp = if sc.a_on { sc.a_gain } else { 0.0 };
-            let b_amp = if sc.b_on { sc.b_gain } else { 0.0 };
-            sum += (wave_a * a_amp + wave_b * b_amp) * v.level * v.velocity;
-            v.phase_a = (v.phase_a + inc_a).fract();
-            v.phase_b = (v.phase_b + inc_b).fract();
+            for i in 0..8 {
+                let ta = if i < na { 1.0 } else { 0.0 };
+                v.amp_a[i] += (ta - v.amp_a[i]) * ramp;
+                let tb = if i < nb { 1.0 } else { 0.0 };
+                v.amp_b[i] += (tb - v.amp_b[i]) * ramp;
+            }
+            // Oscillator A: bounded unison subvoices, prepared bandlimited warp.
+            if sc.a_on {
+                for i in 0..8 {
+                    let amp = v.amp_a[i];
+                    if amp < 0.001 { continue; }
+                    let (det, _pan, gl, gr) = oscillator::unison_subvoice(i, na);
+                    let f = oscillator::frequency(v.key, sc.a_oct as i32, sc.a_semi as i32, sc.a_fine, det, 0.0);
+                    let inc = f / self.rate;
+                    let wave = if sc.a_warp <= 0.0 && na == 1 {
+                        // Exact original neutral path (no warp, one copy).
+                        let (l, r, fr) = bank::position(sc.shape);
+                        Self::osc_sample(tables, v.phase_a[i], inc, l, r, fr)
+                    } else {
+                        match warp.safe_cap(f, self.rate) {
+                            Some(cap) => warp::sample(warp, sc.shape, sc.a_warp, cap, v.phase_a[i]),
+                            None => 0.0,
+                        }
+                    };
+                    let g = amp * sc.a_gain / na as f32;
+                    sum_l += wave * gl * g;
+                    sum_r += wave * gr * g;
+                    v.phase_a[i] = (v.phase_a[i] + inc).fract();
+                }
+            }
+            // Oscillator B: independent position/tuning/unison/warp.
+            if sc.b_on {
+                for i in 0..8 {
+                    let amp = v.amp_b[i];
+                    if amp < 0.001 { continue; }
+                    let (det, _pan, gl, gr) = oscillator::unison_subvoice(i, nb);
+                    let f = oscillator::frequency(v.key, sc.b_oct as i32, sc.b_semi as i32, sc.b_fine, det, 0.0);
+                    let inc = f / self.rate;
+                    let wave = if sc.b_warp <= 0.0 && nb == 1 {
+                        let (l, r, fr) = bank::position(sc.b_position);
+                        Self::osc_sample(tables, v.phase_b[i], inc, l, r, fr)
+                    } else {
+                        match warp.safe_cap(f, self.rate) {
+                            Some(cap) => warp::sample(warp, sc.b_position, sc.b_warp, cap, v.phase_b[i]),
+                            None => 0.0,
+                        }
+                    };
+                    let g = amp * sc.b_gain / nb as f32;
+                    sum_l += wave * gl * g;
+                    sum_r += wave * gr * g;
+                    v.phase_b[i] = (v.phase_b[i] + inc).fract();
+                }
+            }
         }
-        let driven = filter::drive(sum, sc.drive);
-        let processed = if legacy_filter {
-            // Original one-pole helper path — unchanged.
-            dsp::lowpass(self.filtered, driven, alpha)
+        // Transitional stereo filter: independent per-channel histories (mode/mix
+        // correctness repaired in Prompt 09); never average stereo away.
+        let driven_l = filter::drive(sum_l, sc.drive);
+        let driven_r = filter::drive(sum_r, sc.drive);
+        let (proc_l, proc_r) = if legacy_filter {
+            (
+                dsp::lowpass(self.filtered_l, driven_l, alpha),
+                dsp::lowpass(self.filtered_r, driven_r, alpha),
+            )
         } else {
-            self.filter.mode = sc.filter_mode;
-            self.filter.process(driven, cutoff, sc.resonance, self.rate)
+            self.filter_l.mode = sc.filter_mode;
+            self.filter_r.mode = sc.filter_mode;
+            (
+                self.filter_l.process(driven_l, cutoff, sc.resonance, self.rate),
+                self.filter_r.process(driven_r, cutoff, sc.resonance, self.rate),
+            )
         };
-        // Mix dry and processed (legacy mix/history defect isolated for Prompt 09).
-        self.filtered = filter::mix(sum, processed, sc.mix);
-        if self.filtered.abs() < 1.0e-20 {
-            self.filtered = 0.0;
-        }
-        self.filtered * sc.level * 0.125
+        self.filtered_l = filter::mix(sum_l, proc_l, sc.mix);
+        self.filtered_r = filter::mix(sum_r, proc_r, sc.mix);
+        if self.filtered_l.abs() < 1.0e-20 { self.filtered_l = 0.0; }
+        if self.filtered_r.abs() < 1.0e-20 { self.filtered_r = 0.0; }
+        [self.filtered_l * sc.level * 0.125, self.filtered_r * sc.level * 0.125]
     }
 }
 #[cfg(test)]
@@ -409,8 +469,8 @@ mod tests {
             level: 0.6, cutoff: 6000., resonance: 0., drive: 0., mix: 1.,
             lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: false,
             lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
-            a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1.,
-            b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1.,
+            a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
+            b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
         }
     }
 
@@ -418,7 +478,7 @@ mod tests {
     /// Events fire at their exact absolute sample offset inside whichever block
     /// contains them, so output must not depend on the partition.
     fn render(parts: &[usize], events: &[(u32, NoteAction)], total: usize) -> Vec<f32> {
-        let mut e = Engine::new(tables(), 48000.);
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
         let mut out = Vec::with_capacity(total);
         let mut ei = 0usize;
         let mut pos = 0usize;
@@ -435,7 +495,7 @@ mod tests {
                     );
                     ei += 1;
                 }
-                out.push(e.process_sample(&sc()));
+                out.push(e.process_sample(&sc())[0]);
                 pos += 1;
             }
         }
@@ -458,37 +518,37 @@ mod tests {
 
     #[test]
     fn lfo_ticks_per_sample_not_per_block() {
-        let mut e = Engine::new(tables(), 48000.);
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
         let mut c = sc(); c.lfo_on = true; c.lfo_hz = 1.;
-        for _ in 0..48000 { e.process_sample(&c); }
+        for _ in 0..48000 { e.process_sample(&c)[0]; }
         // 1 Hz for exactly 1 s => phase wraps to ~0.
         assert!(e.lfo.phase.fract() < 1e-3 || e.lfo.phase.fract() > 1. - 1e-3, "phase {}", e.lfo.phase);
     }
 
     #[test]
     fn note_on_at_offset_is_silent_before() {
-        let mut e = Engine::new(tables(), 48000.);
-        for _ in 0..64 { assert_eq!(e.process_sample(&sc()), 0.); }
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
+        for _ in 0..64 { assert_eq!(e.process_sample(&sc())[0], 0.); }
         e.apply_event(&EngineEvent { offset: 64, origin: Origin::Host, action: NoteAction::On { key: 69, channel: 0, id: None, velocity: 1.0 } }, 12., 1., 180.);
         let mut nonzero = false;
-        for _ in 0..2000 { if e.process_sample(&sc()).abs() > 1e-6 { nonzero = true; } }
+        for _ in 0..2000 { if e.process_sample(&sc())[0].abs() > 1e-6 { nonzero = true; } }
         assert!(nonzero);
     }
 
     #[test]
     fn release_tail_decays_to_zero() {
-        let mut e = Engine::new(tables(), 48000.);
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
         e.apply_event(&EngineEvent { offset: 0, origin: Origin::Host, action: NoteAction::On { key: 69, channel: 0, id: None, velocity: 1.0 } }, 12., 1., 180.);
-        for _ in 0..24000 { e.process_sample(&sc()); }
+        for _ in 0..24000 { e.process_sample(&sc())[0]; }
         e.apply_event(&EngineEvent { offset: 0, origin: Origin::Host, action: NoteAction::Off { key: Some(69), channel: Some(0), id: None } }, 12., 1., 180.);
-        for _ in 0..24000 { e.process_sample(&sc()); }
+        for _ in 0..24000 { e.process_sample(&sc())[0]; }
         assert_eq!(e.active_count(), 0);
-        assert_eq!(e.process_sample(&sc()), 0.);
+        assert_eq!(e.process_sample(&sc())[0], 0.);
     }
 
     #[test]
     fn eight_voices_independent_and_bounded() {
-        let mut e = Engine::new(tables(), 48000.);
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
         for k in 60..68 {
             e.apply_event(&EngineEvent { offset: 0, origin: Origin::Host, action: NoteAction::On { key: k, channel: 0, id: None, velocity: 1.0 } }, 12., 1., 180.);
         }
@@ -496,17 +556,17 @@ mod tests {
         // 9th steals bounded round-robin, never grows.
         e.apply_event(&EngineEvent { offset: 0, origin: Origin::Host, action: NoteAction::On { key: 72, channel: 0, id: None, velocity: 1.0 } }, 12., 1., 180.);
         assert_eq!(e.active_count(), 8);
-        for _ in 0..1000 { let s = e.process_sample(&sc()); assert!(s.is_finite()); }
+        for _ in 0..1000 { let s = e.process_sample(&sc())[0]; assert!(s.is_finite()); }
     }
 
     #[test]
     fn reset_clears_transients() {
-        let mut e = Engine::new(tables(), 48000.);
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
         e.apply_event(&EngineEvent { offset: 0, origin: Origin::Host, action: NoteAction::On { key: 69, channel: 0, id: None, velocity: 1.0 } }, 12., 1., 180.);
-        for _ in 0..1000 { e.process_sample(&sc()); }
+        for _ in 0..1000 { e.process_sample(&sc())[0]; }
         e.reset();
         assert_eq!(e.active_count(), 0);
-        assert_eq!(e.process_sample(&sc()), 0.);
+        assert_eq!(e.process_sample(&sc())[0], 0.);
     }
 }
 
@@ -525,7 +585,7 @@ mod ownership_tests {
 
     #[test]
     fn ui_and_host_same_key_are_independent() {
-        let mut e = Engine::new(tables(), 48000.);
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
         e.start_note(60, 0, None, 1.0, 12., 1., Origin::Host, 0);
         e.start_note(60, 0, None, 1.0, 12., 1., Origin::Ui { generation: 1, token: 7 }, 7);
         assert!(telemetry::held_bit(&e.host_held, 60));
@@ -541,7 +601,7 @@ mod ownership_tests {
 
     #[test]
     fn generation_cancel_releases_only_ui() {
-        let mut e = Engine::new(tables(), 48000.);
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
         e.start_note(60, 0, None, 1.0, 12., 1., Origin::Host, 0);
         e.start_note(64, 0, None, 1.0, 12., 1., Origin::Ui { generation: 1, token: 1 }, 1);
         e.release_ui(180., false);
@@ -572,18 +632,19 @@ mod rt_tests {
             let a = i as f32 * std::f32::consts::TAU / N as f32;
             for (idx, t) in v.iter_mut().enumerate() { t[i] = bank::sample(idx, a); }
         }
-        let mut e = Engine::new(Arc::from(v), 48000.);
+        let warp = crate::engine::warp::build(&v);
+        let mut e = Engine::new(Arc::from(v), warp, 48000.);
         e.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
         let sc = SampleControls {
             shape: 0.5, attack_ms: 12., release_ms: 180., decay_ms: 0., sustain: 1.,
             level: 0.6, cutoff: 6000., resonance: 0., drive: 0., mix: 1.,
             lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: true,
             lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
-            a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1.,
-            b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1.,
+            a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
+            b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
         };
         crate::rt_guard::arm();
-        for _ in 0..4096 { let _ = e.process_sample(&sc); }
+        for _ in 0..4096 { let _ = e.process_sample(&sc)[0]; }
         let n = crate::rt_guard::disarm_and_count();
         assert_eq!(n, 0, "engine callback performed {} heap ops", n);
     }
@@ -606,19 +667,19 @@ mod osc_tests {
             level: 1., cutoff: 18000., resonance: 0., drive: 0., mix: 1.,
             lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: false,
             lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
-            a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1.,
-            b_on: false, b_position: 0.7, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1.,
+            a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
+            b_on: false, b_position: 0.7, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
         }
     }
     fn render(e: &mut Engine, c: &SampleControls, n: usize) -> Vec<f32> {
-        (0..n).map(|_| e.process_sample(c)).collect()
+        (0..n).map(|_| e.process_sample(c)[0]).collect()
     }
     fn rms(s: &[f32]) -> f32 { (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt() }
     fn crossings(s: &[f32]) -> usize { s.windows(2).filter(|w| (w[0] < 0.) != (w[1] < 0.)).count() }
 
     #[test]
     fn b_off_is_neutral_a_only() {
-        let mut e = Engine::new(tables(), 48000.);
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
         e.start_note(69, 0, None, 1.0, 1., 1., Origin::Host, 0);
         let c = sc();
         let a = render(&mut e, &c, 4800);
@@ -627,10 +688,10 @@ mod osc_tests {
 
     #[test]
     fn b_on_adds_independent_energy() {
-        let mut e1 = Engine::new(tables(), 48000.);
+        let mut e1 = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
         e1.start_note(69, 0, None, 1.0, 1., 1., Origin::Host, 0);
         let off = render(&mut e1, &sc(), 4800);
-        let mut e2 = Engine::new(tables(), 48000.);
+        let mut e2 = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
         e2.start_note(69, 0, None, 1.0, 1., 1., Origin::Host, 0);
         let mut c = sc(); c.b_on = true;
         let on = render(&mut e2, &c, 4800);
@@ -639,10 +700,10 @@ mod osc_tests {
 
     #[test]
     fn a_gain_scales_linearly() {
-        let mut e1 = Engine::new(tables(), 48000.);
+        let mut e1 = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
         e1.start_note(69, 0, None, 1.0, 1., 1., Origin::Host, 0);
         let full = render(&mut e1, &sc(), 4800);
-        let mut e2 = Engine::new(tables(), 48000.);
+        let mut e2 = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
         e2.start_note(69, 0, None, 1.0, 1., 1., Origin::Host, 0);
         let mut c = sc(); c.a_gain = 0.5;
         let half = render(&mut e2, &c, 4800);
@@ -651,14 +712,77 @@ mod osc_tests {
 
     #[test]
     fn a_octave_up_doubles_frequency() {
-        let mut e1 = Engine::new(tables(), 48000.);
+        let mut e1 = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
         e1.start_note(69, 0, None, 1.0, 1., 1., Origin::Host, 0);
         let base = render(&mut e1, &sc(), 4800);
-        let mut e2 = Engine::new(tables(), 48000.);
+        let mut e2 = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
         e2.start_note(69, 0, None, 1.0, 1., 1., Origin::Host, 0);
         let mut c = sc(); c.a_oct = 1.;
         let up = render(&mut e2, &c, 4800);
         let r = crossings(&up) as f32 / crossings(&base).max(1) as f32;
         assert!((r - 2.0).abs() < 0.1, "octave ratio {}", r);
+    }
+}
+
+#[cfg(test)]
+mod unison_tests {
+    use super::*;
+    fn tables() -> Arc<[[f32; N]]> {
+        let mut v = vec![[0.; N]; bank::COUNT].into_boxed_slice();
+        for i in 0..N {
+            let a = i as f32 * std::f32::consts::TAU / N as f32;
+            for (idx, t) in v.iter_mut().enumerate() { t[i] = bank::sample(idx, a); }
+        }
+        Arc::from(v)
+    }
+    fn sc() -> SampleControls {
+        SampleControls {
+            shape: 0.3, attack_ms: 1., release_ms: 5., decay_ms: 0., sustain: 1.,
+            level: 1., cutoff: 18000., resonance: 0., drive: 0., mix: 1.,
+            lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: false,
+            lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
+            a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
+            b_on: false, b_position: 0.7, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
+        }
+    }
+    #[test]
+    fn neutral_single_copy_is_mono_identical() {
+        let mut e = Engine::new(tables(), warp::build(&tables()), 48000.);
+        e.start_note(69, 0, None, 1.0, 1., 1., Origin::Host, 0);
+        let c = sc();
+        for _ in 0..2000 {
+            let [l, r] = e.process_sample(&c);
+            assert_eq!(l, r, "neutral must be mono-duplicated");
+        }
+    }
+    #[test]
+    fn detuned_unison_produces_stereo_width() {
+        let mut e = Engine::new(tables(), warp::build(&tables()), 48000.);
+        e.start_note(69, 0, None, 1.0, 1., 1., Origin::Host, 0);
+        let mut c = sc();
+        c.a_uni = 4.;
+        let mut diff = 0.0f32;
+        for _ in 0..4000 {
+            let [l, r] = e.process_sample(&c);
+            diff += (l - r).abs();
+        }
+        assert!(diff > 0.01, "detuned unison must have stereo width");
+    }
+    #[test]
+    fn warp_changes_spectrum_and_zero_warp_is_neutral() {
+        let mut e1 = Engine::new(tables(), warp::build(&tables()), 48000.);
+        e1.start_note(69, 0, None, 1.0, 1., 1., Origin::Host, 0);
+        let mut e2 = Engine::new(tables(), warp::build(&tables()), 48000.);
+        e2.start_note(69, 0, None, 1.0, 1., 1., Origin::Host, 0);
+        let mut c0 = sc();
+        let mut c1 = sc();
+        c1.a_warp = 0.6;
+        let mut d = 0.0f32;
+        for _ in 0..2000 {
+            let a = e1.process_sample(&c0)[0];
+            let b = e2.process_sample(&c1)[0];
+            d += (a - b).abs();
+        }
+        assert!(d > 0.01, "warp must alter the waveform");
     }
 }

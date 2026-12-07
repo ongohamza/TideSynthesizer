@@ -160,3 +160,19 @@ Completed & committed: P01 46f8a78, P02 ea76ed5, P03 4d03624, P04 a926c70 (PARTI
 plugin.lock/state-handshake/CLAP TryLock BLOCKED, bulk GUI gestures gated), P05 095cb09,
 P06 (this commit). Remaining P07..P21 pending. Build/test recipe in COMMON_CONTRACT;
 staged artifacts work/dsp-stage/0N; gate checks/dsp_gate.c; playback needs patch-test.txt.
+
+## Prompt 07 — Bandlimited warp + stereo unison — DONE
+
+- `src/engine/warp.rs`: prepared Bend+ warp grid (7 frames x 17 warp steps x 4 caps
+  [8,32,128,256], 2048 samples) built OFF-RT with RustFFT at 16384 hi-res then bandlimited +
+  downsampled; ~3.9 MiB immutable Arc; safe_cap returns None when even fundamental unsafe
+  (runtime ramps subvoice to silence, never aliases); bilinear frame/warp interpolation.
+- Engine: 2x8 fixed subvoices/voice (128 total), deterministic phases, detune ±7c, pan ±0.8,
+  equal-power gains /n, n=1 exact center; ~5ms bounded copy-amp ramp for count transitions.
+  Stereo per-voice sum; independent per-channel filter histories (transitional; mode/mix
+  repair P09). Neutral (warp0, uni1, B off) preserves original mono path bit-identical.
+- a_warp/b_warp/a_uni/b_uni enabled via existing host setters; defaults uni1/warp0/B off.
+- Tests: zero-warp-high-cap==base, safe-cap Nyquist, neutral mono identical, unison stereo
+  width, warp alters spectrum. 80/80 CLAP, 86/86 standalone; gate 6/1xfail/0; validator 36/0/8;
+  playback PASS.
+- Next: `prompts/08_adsr-envelope-and-note-lifecycle.md`.
