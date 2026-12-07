@@ -413,6 +413,9 @@ pub struct UiState {
     /// The UI note token bound to the pointer-held key, so a release only
     /// cancels that press (a stale off cannot release a newer note).
     pub pointer_held_token: Option<u64>,
+    /// Last consumed visual snapshot, retained so a view rebuild landing between
+    /// worker publishes never renders a blank frame (flicker-free, monotonic time).
+    pub last_visual: std::cell::RefCell<Option<super::visual::analysis::VisualSnapshot>>,
 }
 
 impl Default for UiState {
@@ -436,6 +439,7 @@ impl Default for UiState {
             generation: 0,
             pointer_held_key: None,
             pointer_held_token: None,
+            last_visual: std::cell::RefCell::new(None),
         }
     }
 }

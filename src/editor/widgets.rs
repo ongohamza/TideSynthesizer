@@ -112,6 +112,24 @@ impl canvas::Program<Message> for KnobFace {
     }
 }
 
+/// Shared hover hint: an opaque panel chip (border + padding + contrast-safe
+/// text) so a tooltip never paints bare text over neighbouring controls. Every
+/// inert widget routes through this so future widgets inherit readable styling.
+pub fn hint_tooltip(
+    p: &Palette,
+    content: impl Into<Element<'static, Message>>,
+    label: String,
+) -> Element<'static, Message> {
+    let p = *p;
+    tooltip(
+        content,
+        container(mono(label, 11, p.text)).padding([4, 8]),
+        tooltip::Position::Top,
+    )
+    .style(move |_| box_style(p.panel, p.border, 6.0))
+    .into()
+}
+
 /// An inert rotary knob: face + ring + pointer, tooltip only.
 pub fn knob(p: &Palette, id: ControlId) -> Element<'static, Message> {
     knob_observed(p, id, id.readout(), p.knob_diameter)
@@ -136,12 +154,7 @@ pub fn knob_observed(
         mono(readout, p.font_small as u32, p.accent),
     ]
     .spacing(2);
-    tooltip(
-        col,
-        mono(format!("{} — sound control inactive", id.label()), 11, p.muted),
-        tooltip::Position::Top,
-    )
-    .into()
+    hint_tooltip(p, col, format!("{} — sound control inactive", id.label()))
 }
 
 struct InertDot {
@@ -181,12 +194,7 @@ pub fn toggle(p: &Palette, id: ControlId, on: bool) -> Element<'static, Message>
         ),
     ]
     .spacing(2);
-    tooltip(
-        col,
-        mono(format!("{} — sound control inactive", id.label()), 11, p.muted),
-        tooltip::Position::Top,
-    )
-    .into()
+    hint_tooltip(p, col, format!("{} — sound control inactive", id.label()))
 }
 
 /// An inert label/value field.
@@ -204,12 +212,7 @@ pub fn field_observed(p: &Palette, id: ControlId, value: String) -> Element<'sta
             .style(move |_| box_style(p.display, p.border, p.control_radius)),
     ]
     .spacing(2);
-    tooltip(
-        col,
-        mono(format!("{} — sound control inactive", id.label()), 11, p.muted),
-        tooltip::Position::Top,
-    )
-    .into()
+    hint_tooltip(&p, col, format!("{} — sound control inactive", id.label()))
 }
 
 /// A navigation tab. Active-page styling is exclusive.
@@ -375,12 +378,7 @@ impl canvas::Program<Message> for WheelBar {
 pub fn wheel(p: &Palette, id: ControlId) -> Element<'static, Message> {
     let bar = canvas(WheelBar { p: *p }).width(16).height(70);
     let col = column![bar, mono(id.label(), 9, p.muted)].spacing(2);
-    tooltip(
-        col,
-        mono(format!("{} wheel — inactive", id.label()), 11, p.muted),
-        tooltip::Position::Top,
-    )
-    .into()
+    hint_tooltip(p, col, format!("{} wheel — inactive", id.label()))
 }
 
 /// The single restrained "Sound controls inactive" notice.

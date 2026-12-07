@@ -148,7 +148,12 @@ pub fn visual_element(
     // Consume at most four snapshots and keep the newest; never waits on the
     // worker. Called on each view rebuild (driven by the worker's poll demand),
     // so the Play page reacts to real output without a GPU readback or timer.
-    let snapshot = queue.consume().last().cloned();
+    // Retain the newest snapshot: an empty queue (rebuild between publishes)
+    // must reuse the last frame, never collapse to blank (flicker).
+    if let Some(fresh) = queue.consume().last().cloned() {
+        *ui.last_visual.borrow_mut() = Some(fresh);
+    }
+    let snapshot = ui.last_visual.borrow().clone();
     if shader_ok {
         let program = VisualProgram {
             style,
@@ -180,5 +185,23 @@ pub fn visual_element(
         ]
         .spacing(4)
         .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_queue_reuses_retained_snapshot() {
+        let ui = UiState::default();
+        let p = ui.palette;
+        let q = SnapshotQueue::new();
+        q.publish(VisualSnapshot::blank(1));
+        let _ = visual_element(&ui, &p, &q, true);
+        assert!(ui.last_visual.borrow().is_some(), "first rebuild retains");
+        // Queue is now empty; a rebuild between publishes must reuse, not blank.
+        let _ = visual_element(&ui, &p, &q, true);
+        assert!(ui.last_visual.borrow().is_some(), "empty queue retains last");
     }
 }
