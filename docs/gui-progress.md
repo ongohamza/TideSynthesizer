@@ -493,3 +493,19 @@ circularity; plus reduced/pause/Eco/High). Input/lifecycle 15/15. Tests 52/52 CL
 
 The user supplies the audio-engine/effect plan later. Knobs stay inert; the old 21-stage roadmap is not
 re-entered.
+
+### Tooltip / contrast / flicker fix (post user review 2)
+
+- Hover hints were bare transparent text over other controls: added shared
+  `widgets::hint_tooltip()` (opaque panel chip + border + padding + contrast-safe text),
+  used by knob/toggle/field/wheel so future widgets inherit readable styling.
+- Dark-on-dark display-well text (silver Init/field/Play labels; ivory search/NO SIGNAL):
+  derived `Palette.display_text`/`display_muted` inks picked by WCAG contrast against the
+  well (no CSS-schema change); applied to all well text. WCAG unit tests over all 10 themes.
+- Visualizer flicker/glitch/lag: the snapshot queue was consumed-and-dropped on every view
+  rebuild with no retained frame; empty-queue rebuilds rendered blank. Added
+  `UiState.last_visual` (RefCell) retained across rebuilds; motion time monotonic.
+- All four styles retained/selectable/distinct (native-style-switch 4/4).
+- Regressions: native-hover-contrast 2/2, native-flicker 2/2, native-style-switch 4/4,
+  native-visual-fix 40/40, input-lifecycle 15/15; tests 55/55 CLAP + 64/64 standalone.
+- Re-staged 4 artifacts; validators linux 44/36/0/8, Wine 44/35/0/9; playback gate unchanged.

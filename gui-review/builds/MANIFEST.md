@@ -32,14 +32,19 @@ light-theme ink legibility, quality/pause/reduced/invalid wired). Prior hashes
 (incl. WGSL naga parse/validate + headless pipeline-creation guards). Native visual
 matrix `gui-review/native-visual-fix.py` 40/40; input/lifecycle 15/15.
 
+Re-staged after the tooltip/contrast/flicker fix: shared opaque `hint_tooltip`,
+derived contrast-checked display-well inks (WCAG tests over all 10 themes), retained
+last visual snapshot (flicker-free). New regressions: native-hover-contrast 2/2,
+native-flicker 2/2, native-style-switch 4/4. Tests 55/55 CLAP, 64/64 standalone.
+
 ## Staged artifacts + SHA-256
 
 | artifact | path | sha256 |
 |---|---|---|
-| Linux CLAP | gui-review/builds/linux/clap/libtide.so | b63241d19c33185f22dbf67c883a7ae3d01c83a8ed09e9a56ebedf45b4619ed8 |
-| Linux standalone | gui-review/builds/linux/standalone/tide | 2d7c739c979ebc27f9e7792d437d9439a50f8830066cc93850fbd3ea176cab6b |
-| Windows CLAP | gui-review/builds/windows/clap/tide.dll | d04336831a201983a22242d614553633e13d4083d5b91542551caebe2a228081 |
-| Windows standalone | gui-review/builds/windows/standalone/tide.exe | 5d5d4d11ea45de069fb4bbdb84ea9270a7dbc347b757308d5c853095cb6b00bf |
+| Linux CLAP | gui-review/builds/linux/clap/libtide.so | cd9977254e434edcba221ea72cf2030804d1fa4a8569c009f1ad4adeaec8aa59 |
+| Linux standalone | gui-review/builds/linux/standalone/tide | 769dbf2a399b00b24040a763e4c0540810742eb18bf47308e231cb8fad8c65ce |
+| Windows CLAP | gui-review/builds/windows/clap/tide.dll | 320e18ae4d81f5023a55f5c469821cd77beeaebb6844aaaea82c85cd9e9ac21b |
+| Windows standalone | gui-review/builds/windows/standalone/tide.exe | a0daa2e1f5a40d12ac02f79f91304cb3d9b6b788c6f574ad486300be24b46295 |
 
 ## Feature-isolation evidence (CLAP lib tree has NO cpal audio)
 
