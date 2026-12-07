@@ -84,6 +84,8 @@ pub enum Message {
     Preset(PresetAction),
     /// Select oscillator bank (0=seed, 1=tuned); shared by both oscs.
     SetBank(u32),
+    /// Cycle a UI display pref: 0=wave A, 1=wave B, 2=env scale.
+    CycleUiPref(u8),
     Poll,
 }
 
@@ -589,6 +591,13 @@ impl Panel {
             Message::SetBank(b) => {
                 self.perf.set_bank(b);
             }
+            Message::CycleUiPref(which) => {
+                match which {
+                    0 => self.ui.wave_a_mode = (self.ui.wave_a_mode + 1) % 2,
+                    1 => self.ui.wave_b_mode = (self.ui.wave_b_mode + 1) % 2,
+                    _ => self.ui.env_scale = (self.ui.env_scale + 1) % 3,
+                }
+            }
             Message::Poke(_) => {}
             Message::Poll => {
                 #[cfg(feature = "standalone")]
@@ -1004,7 +1013,7 @@ impl Panel {
         } else {
             match self.ui.page {
                 Page::Play => pages::play(p, &self.ui, &self.controls, &self.snapshots, self.shader_ok),
-                Page::Synth => pages::synth(p, &self.controls, layout.synth, self.perf.bank()),
+                Page::Synth => pages::synth(p, &self.controls, layout.synth, self.perf.bank(), self.ui.wave_a_mode, self.ui.wave_b_mode, self.ui.env_scale),
                 Page::Fx => pages::fx(p, &self.controls),
                 Page::Mod => pages::mod_page(p, &self.controls),
                 Page::Arp => pages::arp(p, &self.controls),

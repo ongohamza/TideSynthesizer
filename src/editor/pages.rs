@@ -50,7 +50,17 @@ fn bank_selector(p: &Palette, bank: u32) -> Element<'static, Message> {
     widgets::hint_tooltip(&p, btn, "Bank — click to switch seed/tuned".to_string())
 }
 
-fn osc_panel(p: &Palette, controls: &Controls, which: char, bank_sel: u32) -> Element<'static, Message> {
+fn wave_selector(p: &Palette, which: u8, mode: u8) -> Element<'static, Message> {
+    let p = *p;
+    let label = if mode == 1 { "3D" } else { "SINE" };
+    let btn = button(container(mono(label.to_string(), p.font_small as u32, p.display_text))
+        .padding([3, 8]).style(move |_| widgets::box_style(p.display, p.border, p.control_radius)))
+        .padding(0).style(|_, _| button::Style::default())
+        .on_press(Message::CycleUiPref(which));
+    widgets::hint_tooltip(&p, btn, "Wave view — click 2D/3D".to_string())
+}
+
+fn osc_panel(p: &Palette, controls: &Controls, which: char, bank_sel: u32, wave_mode: u8) -> Element<'static, Message> {
     let (power, bank, wave, oct, semi, fine, warp, uni, level, position) = match which {
         'A' => (
             ControlId::OscAPower,
@@ -85,7 +95,7 @@ fn osc_panel(p: &Palette, controls: &Controls, which: char, bank_sel: u32) -> El
             row![
                 live_control(p, controls, power, d),
                 bank_selector(p, bank_sel),
-                field_text(p, wave, "SINE"),
+                wave_selector(p, if which == 'A' { 0 } else { 1 }, wave_mode),
                 Space::new().width(Fill),
                 live_control(p, controls, oct, d),
                 live_control(p, controls, semi, d),
@@ -132,7 +142,7 @@ fn filter_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
     )
 }
 
-fn env_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
+fn env_panel(p: &Palette, controls: &Controls, env_scale: u8) -> Element<'static, Message> {
     let d = p.knob_diameter;
     panel(
         p,
@@ -140,7 +150,15 @@ fn env_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
         column![
             row![
                 live_control(p, controls, ControlId::EnvPower, d),
-                field_text(p, ControlId::EnvMenu, "ADSR")
+                {
+                    let p = *p;
+                    let label = match env_scale { 1 => "0..2s", 2 => "0..5s", _ => "ADSR" };
+                    let btn = button(container(mono(label.to_string(), p.font_small as u32, p.display_text))
+                        .padding([3, 8]).style(move |_| widgets::box_style(p.display, p.border, p.control_radius)))
+                        .padding(0).style(|_, _| button::Style::default())
+                        .on_press(Message::CycleUiPref(2));
+                    widgets::hint_tooltip(&p, btn, "Env scale — click FIT/2s/5s".to_string())
+                }
             ]
             .spacing(6),
             scope_box(p, 70.0),
@@ -305,22 +323,22 @@ fn macros_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
 }
 
 /// The SYNTH page for one scene arrangement.
-pub fn synth(p: &Palette, controls: &Controls, arrangement: SynthArrangement, bank: u32) -> Element<'static, Message> {
+pub fn synth(p: &Palette, controls: &Controls, arrangement: SynthArrangement, bank: u32, wave_a: u8, wave_b: u8, env_scale: u8) -> Element<'static, Message> {
     let gap = p.panel_gap;
     let body = match arrangement {
         // 03 Midnight Matrix.
         SynthArrangement::Classic => column![
-            row![osc_panel(p, controls, 'A', bank), osc_panel(p, controls, 'B', bank)].spacing(gap),
-            row![filter_panel(p, controls), env_panel(p, controls), lfo_panel(p, controls)].spacing(gap),
+            row![osc_panel(p, controls, 'A', bank, wave_a), osc_panel(p, controls, 'B', bank, wave_b)].spacing(gap),
+            row![filter_panel(p, controls), env_panel(p, controls, env_scale), lfo_panel(p, controls)].spacing(gap),
             row![fx_strip(p, controls), Space::new().width(Fill), macro_row(p, controls)].spacing(gap),
         ],
         // 02 Ivory Console.
         SynthArrangement::OscColumnCenterStack => column![
             row![
-                column![osc_panel(p, controls, 'A', bank), osc_panel(p, controls, 'B', bank)].spacing(gap),
+                column![osc_panel(p, controls, 'A', bank, wave_a), osc_panel(p, controls, 'B', bank, wave_b)].spacing(gap),
                 column![
                     filter_panel(p, controls),
-                    row![env_panel(p, controls), lfo_panel(p, controls)].spacing(gap),
+                    row![env_panel(p, controls, env_scale), lfo_panel(p, controls)].spacing(gap),
                     fx_strip(p, controls),
                 ]
                 .spacing(gap),
@@ -330,15 +348,15 @@ pub fn synth(p: &Palette, controls: &Controls, arrangement: SynthArrangement, ba
         ],
         // 01 Graphite Studio.
         SynthArrangement::OscRowFilterRight => column![
-            row![osc_panel(p, controls, 'A', bank), osc_panel(p, controls, 'B', bank), filter_panel(p, controls)].spacing(gap),
-            row![env_panel(p, controls), lfo_panel(p, controls), fx_stack(p, controls)].spacing(gap),
+            row![osc_panel(p, controls, 'A', bank, wave_a), osc_panel(p, controls, 'B', bank, wave_b), filter_panel(p, controls)].spacing(gap),
+            row![env_panel(p, controls, env_scale), lfo_panel(p, controls), fx_stack(p, controls)].spacing(gap),
             row![macros_panel(p, controls), Space::new().width(Fill)].spacing(gap),
         ],
         // 04 Amber Instrument.
         SynthArrangement::OscColumnRightColumn => column![
             row![
-                column![osc_panel(p, controls, 'A', bank), osc_panel(p, controls, 'B', bank)].spacing(gap),
-                column![filter_panel(p, controls), env_panel(p, controls), lfo_panel(p, controls)].spacing(gap),
+                column![osc_panel(p, controls, 'A', bank, wave_a), osc_panel(p, controls, 'B', bank, wave_b)].spacing(gap),
+                column![filter_panel(p, controls), env_panel(p, controls, env_scale), lfo_panel(p, controls)].spacing(gap),
             ]
             .spacing(gap),
             row![fx_strip(p, controls), Space::new().width(Fill)].spacing(gap),
@@ -347,15 +365,15 @@ pub fn synth(p: &Palette, controls: &Controls, arrangement: SynthArrangement, ba
         // 05 Polar Precision.
         SynthArrangement::MacroTopFilterLeft => column![
             row![mono("MACROS", 12, p.muted), macro_row(p, controls)].spacing(10),
-            row![filter_panel(p, controls), osc_panel(p, controls, 'A', bank), osc_panel(p, controls, 'B', bank)].spacing(gap),
-            row![env_panel(p, controls), lfo_panel(p, controls), Space::new().width(Fill)].spacing(gap),
+            row![filter_panel(p, controls), osc_panel(p, controls, 'A', bank, wave_a), osc_panel(p, controls, 'B', bank, wave_b)].spacing(gap),
+            row![env_panel(p, controls, env_scale), lfo_panel(p, controls), Space::new().width(Fill)].spacing(gap),
             row![fx_strip(p, controls), Space::new().width(Fill)].spacing(gap),
         ],
         // 06 Deep Current.
         SynthArrangement::MacroColumnRight => column![
             row![
-                column![osc_panel(p, controls, 'A', bank), osc_panel(p, controls, 'B', bank)].spacing(gap),
-                column![env_panel(p, controls), lfo_panel(p, controls)].spacing(gap),
+                column![osc_panel(p, controls, 'A', bank, wave_a), osc_panel(p, controls, 'B', bank, wave_b)].spacing(gap),
+                column![env_panel(p, controls, env_scale), lfo_panel(p, controls)].spacing(gap),
                 column![filter_panel(p, controls), fx_stack(p, controls)].spacing(gap),
                 macro_column(p, controls),
             ]
@@ -363,8 +381,8 @@ pub fn synth(p: &Palette, controls: &Controls, arrangement: SynthArrangement, ba
         ],
         // 07 Copper Rack.
         SynthArrangement::FxRowsMacroColumn => column![
-            row![osc_panel(p, controls, 'A', bank), osc_panel(p, controls, 'B', bank), filter_panel(p, controls)].spacing(gap),
-            row![env_panel(p, controls), lfo_panel(p, controls), macro_column(p, controls)].spacing(gap),
+            row![osc_panel(p, controls, 'A', bank, wave_a), osc_panel(p, controls, 'B', bank, wave_b), filter_panel(p, controls)].spacing(gap),
+            row![env_panel(p, controls, env_scale), lfo_panel(p, controls), macro_column(p, controls)].spacing(gap),
             fx_rows(p, controls),
         ],
         // 08 Violet Performance.
@@ -372,9 +390,9 @@ pub fn synth(p: &Palette, controls: &Controls, arrangement: SynthArrangement, ba
             row![
                 macro_column(p, controls),
                 column![
-                    osc_panel(p, controls, 'A', bank),
-                    osc_panel(p, controls, 'B', bank),
-                    row![env_panel(p, controls), lfo_panel(p, controls)].spacing(gap),
+                    osc_panel(p, controls, 'A', bank, wave_a),
+                    osc_panel(p, controls, 'B', bank, wave_b),
+                    row![env_panel(p, controls, env_scale), lfo_panel(p, controls)].spacing(gap),
                 ]
                 .spacing(gap),
                 column![filter_panel(p, controls), fx_stack(p, controls)].spacing(gap),
@@ -383,14 +401,14 @@ pub fn synth(p: &Palette, controls: &Controls, arrangement: SynthArrangement, ba
         ],
         // 09 Slate Workbench.
         SynthArrangement::OscRowEnvLfo => column![
-            row![osc_panel(p, controls, 'A', bank), osc_panel(p, controls, 'B', bank), env_panel(p, controls), lfo_panel(p, controls)].spacing(gap),
+            row![osc_panel(p, controls, 'A', bank, wave_a), osc_panel(p, controls, 'B', bank, wave_b), env_panel(p, controls, env_scale), lfo_panel(p, controls)].spacing(gap),
             row![filter_panel(p, controls), fx_strip(p, controls)].spacing(gap),
             row![macros_panel(p, controls), Space::new().width(Fill)].spacing(gap),
         ],
         // 10 Silver Signal.
         SynthArrangement::FilterLeftOscColumn => column![
-            row![filter_panel(p, controls), column![osc_panel(p, controls, 'A', bank), osc_panel(p, controls, 'B', bank)].spacing(gap)].spacing(gap),
-            row![env_panel(p, controls), lfo_panel(p, controls), macros_panel(p, controls)].spacing(gap),
+            row![filter_panel(p, controls), column![osc_panel(p, controls, 'A', bank, wave_a), osc_panel(p, controls, 'B', bank, wave_b)].spacing(gap)].spacing(gap),
+            row![env_panel(p, controls, env_scale), lfo_panel(p, controls), macros_panel(p, controls)].spacing(gap),
             row![fx_strip(p, controls), Space::new().width(Fill)].spacing(gap),
         ],
     };

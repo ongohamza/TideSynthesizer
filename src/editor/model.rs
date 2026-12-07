@@ -413,6 +413,11 @@ pub struct UiState {
     /// The UI note token bound to the pointer-held key, so a release only
     /// cancels that press (a stale off cannot release a newer note).
     pub pointer_held_token: Option<u64>,
+    /// Waveform visualization mode per osc (0=2D wireframe, 1=3D family).
+    pub wave_a_mode: u8,
+    pub wave_b_mode: u8,
+    /// Envelope graph display scale (0=FIT, 1=0..2s, 2=0..5s).
+    pub env_scale: u8,
     /// Last consumed visual snapshot, retained so a view rebuild landing between
     /// worker publishes never renders a blank frame (flicker-free, monotonic time).
     pub last_visual: std::cell::RefCell<Option<super::visual::analysis::VisualSnapshot>>,
@@ -439,6 +444,9 @@ impl Default for UiState {
             generation: 0,
             pointer_held_key: None,
             pointer_held_token: None,
+            wave_a_mode: 0,
+            wave_b_mode: 0,
+            env_scale: 0,
             last_visual: std::cell::RefCell::new(None),
         }
     }
