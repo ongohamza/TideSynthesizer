@@ -150,3 +150,28 @@ Linux/Windows CLAP + standalone + Protected worker. CLAP audio isolation re-veri
 (Protected currently uses verified in-process+L offline-safe path); P04 vendor state-handoff ownership
 refactor (affects bulk state Apply, NOT parameter gestures); native Windows hardware/DAW/listening QA;
 ASIO build-blocked. Read-only graphs (filter/env/LFO/scope) render real prepared data.
+
+---
+
+## UPDATE — Windows installer (NSIS EXE)
+
+`packaging/` adds a per-machine Windows installer built on the Linux host via NSIS 3.10
+(`makensis.exe` under Wine). `bash packaging/build-windows-installer.sh` produces
+`work/release-candidate/windows/installer/Tide-0.1.0-win64-setup.exe` (~20.9 MB, lzma2/solid).
+
+Installs: `Tide.exe` + `tide-engine-worker.exe` + licenses → `C:\Program Files\Tide\`;
+`Tide.clap` → `C:\Program Files\Common Files\CLAP\` (the requested default). Start-menu
+group + desktop shortcut + Add/Remove-Programs uninstaller (removes app, CLAP, shortcuts,
+registry; preserves the shared CLAP folder).
+
+**Verified under Wine** (`packaging/test-windows-installer.sh`): **12/12 PASS** — silent
+install asserts all paths/licenses/shortcut/ARP; silent uninstall asserts app dir, Tide.clap
+and ARP key removed. Installed `Tide.clap` passes clap-validator 35/0/9.
+
+**Tooling note:** Inno Setup was the first choice (`packaging/Tide.iss` kept as a real-Windows
+alternative; ISCC compiles under Wine via Inno 6.2.2 + innoextract). Inno's installer hits an
+unimplemented Wine API at runtime (error 120) so it can't be verified here; NSIS runs reliably
+under Wine and is the primary verified build. Both yield equivalent EXE installers.
+
+**Limits:** unsigned (SmartScreen warning); Win10+ x64 + admin; Wine test ≠ native Windows
+hardware proof (real-hardware install UNVERIFIED); worker bundled but live Protected not wired.

@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Build the Tide Windows installer (Inno Setup EXE) on the Linux build host.
+# Build the Tide Windows installer (NSIS EXE) on the Linux build host.
 #
 # Pipeline:
 #   1. Ensure the Windows release-candidate binaries exist (standalone, CLAP, worker).
-#   2. Ensure the Inno Setup 6 console compiler (ISCC.exe) is available under Wine.
-#      Acquisition (one-time, cached in work/tools): the Inno 6.2.2 installer is
-#      extracted with innoextract (its GUI installer fails under Wine), yielding
-#      work/tools/inno6/app/ISCC.exe. Inno 7 / 6.4 installers fail under Wine; 6.2.2
-#      extracts cleanly and ISCC (console) runs fine.
+#   2. Ensure NSIS 3 (makensis.exe) is available under Wine. Acquisition (one-time,
+#      cached in work/tools): download the NSIS 3.10 ZIP distribution and unzip it
+#      (no GUI installer needed). makensis.exe is a console compiler that runs under
+#      Wine; the resulting NSIS installer also runs under Wine, so install/uninstall
+#      can be fully verified here. (Inno Setup was tried first: ISCC compiles fine,
+#      but Inno's installer hits an unimplemented Wine API at runtime; NSIS avoids
+#      that. packaging/Tide.iss is kept as a real-Windows alternative.)
 #   3. Stage payload (rename tide.dll -> Tide.clap) + license files.
-#   4. Compile packaging/Tide.iss with ISCC.exe under Wine.
+#   4. Compile packaging/Tide.nsi with makensis.exe under Wine.
 #   5. Output: work/release-candidate/windows/installer/Tide-<ver>-win64-setup.exe
 #      (+ SHA-256). dist/ is never touched.
 #
@@ -27,42 +29,33 @@ export WINEPREFIX="$R/work/wine-test"
 export WINEDEBUG=-all
 
 RC="$R/work/release-candidate"
-ISCC="$R/work/tools/inno6/app/ISCC.exe"
+MAKENSIS="$R/work/tools/nsis/nsis-3.10/makensis.exe"
 VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')"
 
 echo "==> [1/5] Windows release-candidate binaries"
-for f in "$RC/windows/standalone/tide.exe" "$RC/windows/clap/tide.dll" "$RC/worker/tide-engine-worker-windows.exe"; do
-  if [[ ! -f "$f" ]]; then
-    echo "missing $f — building Windows release binaries..."
-    cargo build --release --locked --target x86_64-pc-windows-gnu --bin tide --features standalone
-    cargo build --release --locked --target x86_64-pc-windows-gnu --lib
-    cargo build --release --locked --target x86_64-pc-windows-gnu --bin tide-engine-worker --features protected-worker
-    mkdir -p "$RC/windows/standalone" "$RC/windows/clap" "$RC/worker"
-    cp "$R/work/target/x86_64-pc-windows-gnu/release/tide.exe" "$RC/windows/standalone/tide.exe"
-    cp "$R/work/target/x86_64-pc-windows-gnu/release/tide.dll" "$RC/windows/clap/tide.dll"
-    cp "$R/work/target/x86_64-pc-windows-gnu/release/tide-engine-worker.exe" "$RC/worker/tide-engine-worker-windows.exe"
-    break
-  fi
-done
+if [[ ! -f "$RC/windows/standalone/tide.exe" || ! -f "$RC/windows/clap/tide.dll" || ! -f "$RC/worker/tide-engine-worker-windows.exe" ]]; then
+  echo "building Windows release binaries..."
+  cargo build --release --locked --target x86_64-pc-windows-gnu --bin tide --features standalone
+  cargo build --release --locked --target x86_64-pc-windows-gnu --lib
+  cargo build --release --locked --target x86_64-pc-windows-gnu --bin tide-engine-worker --features protected-worker
+  mkdir -p "$RC/windows/standalone" "$RC/windows/clap" "$RC/worker"
+  cp "$R/work/target/x86_64-pc-windows-gnu/release/tide.exe" "$RC/windows/standalone/tide.exe"
+  cp "$R/work/target/x86_64-pc-windows-gnu/release/tide.dll" "$RC/windows/clap/tide.dll"
+  cp "$R/work/target/x86_64-pc-windows-gnu/release/tide-engine-worker.exe" "$RC/worker/tide-engine-worker-windows.exe"
+fi
 ls -la "$RC/windows/standalone/tide.exe" "$RC/windows/clap/tide.dll" "$RC/worker/tide-engine-worker-windows.exe"
 
-echo "==> [2/5] Inno Setup compiler (ISCC.exe under Wine)"
-if [[ ! -f "$ISCC" ]]; then
-  echo "ISCC.exe absent — acquiring Inno Setup 6.2.2 + innoextract..."
+echo "==> [2/5] NSIS compiler (makensis.exe under Wine)"
+if [[ ! -f "$MAKENSIS" ]]; then
+  echo "makensis.exe absent — acquiring NSIS 3.10 ZIP..."
   mkdir -p "$R/work/tools"
   ( cd "$R/work/tools"
-    [[ -f innosetup-6.2.2.exe ]] || curl -sL -o innosetup-6.2.2.exe \
-      "https://github.com/jrsoftware/issrc/releases/download/is-6_2_2/innosetup-6.2.2.exe"
-    if [[ ! -x innoextract-1.9-linux/innoextract ]]; then
-      curl -sL -o innoextract.tar.xz \
-        "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-linux.tar.xz"
-      tar xf innoextract.tar.xz
-    fi
-    rm -rf inno6
-    ./innoextract-1.9-linux/innoextract -d inno6 innosetup-6.2.2.exe
+    [[ -f nsis-3.10.zip ]] || curl -sL -o nsis-3.10.zip \
+      "https://sourceforge.net/projects/nsis/files/NSIS%203/3.10/nsis-3.10.zip/download"
+    unzip -q -o nsis-3.10.zip -d nsis
   )
 fi
-[[ -f "$ISCC" ]] || { echo "ERROR: ISCC.exe not available"; exit 1; }
+[[ -f "$MAKENSIS" ]] || { echo "ERROR: makensis.exe not available"; exit 1; }
 
 echo "==> [3/5] Stage payload"
 PAY="$R/packaging/payload"
@@ -74,11 +67,9 @@ cp "$R/packaging/LICENSE.txt"                   "$PAY/LICENSE.txt"
 cp "$R/packaging/NOTICE.txt"                    "$PAY/NOTICE.txt"
 cp "$R/packaging/licenses/"*                    "$PAY/licenses/"
 
-echo "==> [4/5] Compile installer with ISCC under Wine"
+echo "==> [4/5] Compile installer with makensis under Wine"
 mkdir -p "$RC/windows/installer"
-# Wine maps / to Z:. Convert the repo path to a Windows path for ISCC.
-WIN_R="Z:$(printf '%s' "$R" | sed 's#/#\\#g')"
-( cd "$R/packaging" && timeout 600 wine "$ISCC" "${WIN_R}\\packaging\\Tide.iss" )
+( cd "$R/packaging" && timeout 600 wine "$MAKENSIS" -V2 Tide.nsi )
 
 echo "==> [5/5] Output + checksum"
 OUT="$RC/windows/installer/Tide-${VERSION}-win64-setup.exe"
