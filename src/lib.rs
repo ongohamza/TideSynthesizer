@@ -376,6 +376,14 @@ pub struct Tide {
     /// (observed values). Bumped by `activate` when a device restart changes
     /// the rate; the worker resets its analyzer on change.
     pub(crate) clock: Arc<Clock>,
+    /// Engine mode (Fast default) + latency reporting state (Prompt 20).
+    pub mode_state: protected::mode::ModeState,
+    last_latency: u32,
+    /// Compensating L delay when Protected renders via the in-process core
+    /// (offline-safe path); matches the declared D+L latency. None for Fast.
+    mode_delay: Option<protected::mode::OfflineCompensation>,
+    /// Host processing mode observed at activation (Realtime/Buffered/Offline).
+    pub process_mode: ProcessMode,
 }
 
 impl Drop for Tide {
@@ -538,6 +546,10 @@ impl Default for Tide {
             worker: Some(worker),
             snapshots,
             clock,
+            mode_state: protected::mode::ModeState::new(512, false, 0),
+            last_latency: 0,
+            mode_delay: None,
+            process_mode: ProcessMode::Realtime,
         }
     }
 }
@@ -832,9 +844,24 @@ impl Plugin for Tide {
         &mut self,
         _: &AudioIOLayout,
         c: &BufferConfig,
-        _: &mut impl ActivateContext<Self>,
+        ctx: &mut impl ActivateContext<Self>,
     ) -> bool {
         let rate = c.sample_rate;
+        // Latency is reported ONLY at activation (CLAP contract); fixed during
+        // processing. Fast: intrinsic D; Protected: D + pipeline L.
+        self.mode_state.max_callback = c.max_buffer_size.max(1);
+        self.process_mode = c.process_mode;
+        let declared = self.mode_state.active_latency();
+        ctx.set_latency_samples(declared);
+        self.last_latency = declared;
+        // Protected renders via the verified in-process core with a compensating
+        // L delay (offline-safe; host reactivates on process-mode change). Fast
+        // has no IPC delay.
+        self.mode_delay = match self.mode_state.active {
+            protected::mode::EngineMode::Protected =>
+                Some(protected::mode::OfflineCompensation::new(self.mode_state.pipeline_l())),
+            protected::mode::EngineMode::Fast => None,
+        };
         let changed = (rate as u32) != self.clock.rate();
         // Every (re)activation is a stream discontinuity: bump generation.
         self.clock.bump();
@@ -922,7 +949,11 @@ impl Plugin for Tide {
             let mut sc = self.sample_controls();
             sc.tempo = ctx.transport().tempo.unwrap_or(120.0) as f32;
             self.clock.set_tempo(sc.tempo);
-            let [out_l, out_r] = self.engine.process_sample(&sc);
+            let [mut out_l, mut out_r] = self.engine.process_sample(&sc);
+            if let Some(d) = self.mode_delay.as_mut() {
+                let (dl, dr) = d.process(out_l, out_r);
+                out_l = dl; out_r = dr;
+            }
             let mut ci = 0;
             for s in channels {
                 *s = if ci == 0 { out_l } else { out_r };
@@ -1216,5 +1247,40 @@ mod prompt18_tests {
         let tail_b = b.engine.effect_tail_samples();
         assert!(tail_a > 0, "a has delay tail");
         assert_eq!(tail_b, 0, "b has no tail (independent)");
+    }
+}
+
+#[cfg(test)]
+mod prompt20_tests {
+    use super::*;
+
+    #[test]
+    fn fast_default_reports_intrinsic_latency() {
+        let t = Tide::default();
+        assert_eq!(t.mode_state.active, protected::mode::EngineMode::Fast);
+        assert_eq!(t.mode_state.active_latency(), protected::mode::INTRINSIC_D);
+        assert_eq!(t.mode_state.pipeline_l(), 0);
+    }
+
+    #[test]
+    fn protected_unavailable_without_helper_stays_fast() {
+        let mut t = Tide::default();
+        // helper_available=false in default -> Protected request rejected
+        assert!(t.mode_state.request(protected::mode::EngineMode::Protected).is_err());
+        assert_eq!(t.mode_state.active, protected::mode::EngineMode::Fast);
+    }
+
+    #[test]
+    fn mode_switch_only_at_quiescent_boundary() {
+        let mut t = Tide::default();
+        t.mode_state.helper_available = true;
+        t.mode_state.helper_version = 1;
+        t.mode_state.request(protected::mode::EngineMode::Protected).unwrap();
+        t.mode_state.set_activated(true);
+        assert!(t.mode_state.apply_quiescent().is_err());
+        assert_eq!(t.mode_state.active_latency(), protected::mode::INTRINSIC_D);
+        t.mode_state.set_activated(false);
+        let lat = t.mode_state.apply_quiescent().unwrap();
+        assert_eq!(lat, protected::mode::INTRINSIC_D + protected::pipeline_latency(512));
     }
 }

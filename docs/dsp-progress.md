@@ -425,3 +425,29 @@ REMAINING (honest, not fake-complete): MOD/ARP page knob/toggle/enum gestures, m
   compile build only); aligned lock-free atomics proven on x86_64 Linux (Windows target builds,
   native runtime pending). memmap2 =0.9.12 verified API/targets. rtrb stays in-process only.
 - Next: `prompts/20_fast-protected-settings-latency-and-offline-rendering.md`.
+
+## Prompt 20 — Fast/Protected settings, latency, offline — DONE (core; live helper lifecycle partial)
+- `src/protected/mode.rs`: EngineMode{Fast,Protected}; ModeState requested/active/pending_restart,
+  helper_available/version, max_callback, counters, activated. Fast default. request() rejects
+  Protected when helper missing (explicit Fast, never silent switch). apply_quiescent() only when
+  NOT activated (latency fixed during activation). active_latency = Fast:INTRINSIC_D(1) /
+  Protected:D+L. note_fault increments counters. Preference separate from patch (tested).
+- Latency reported ONLY at activate() via ActivateContext::set_latency_samples (CLAP contract;
+  calling in process() violated "must only be called within activate" -> fixed). max_callback from
+  BufferConfig.max_buffer_size. ProcessMode (Realtime/Buffered/Offline) observed at activation.
+- Offline policy: pinned framework exposes ProcessMode::Offline (host reactivates on change).
+  Protected renders via the VERIFIED in-process core + preallocated OfflineCompensation delay = L
+  (exact alignment tested: impulse emerges at L), preserving declared D+L latency; never blocks
+  IPC, never silent gaps. Fast has no IPC delay. mode_delay applied per sample when Protected.
+- Tide.mode_state + mode_delay + process_mode wired; activate sets compensation by active mode.
+- Tests: Fast default latency, Protected adds L separate from D, missing-helper rejects, no switch
+  during activation, latency fixed during activation, offline compensation exact L alignment,
+  preference separate from patch; Tide Fast latency / Protected unavailable / quiescent switch.
+  191/191 CLAP, 205/205 standalone; gate 7/0/0; validator 36/0/8; playback PASS.
+- REMAINING (honest): live Settings UI Engine-mode toggle row + requested/active/pending/helper
+  status display; standalone AudioManager stop/join/spawn-helper at quiescent Apply; real-time
+  Protected processing via the helper transport (currently Protected uses the verified in-process
+  +L path, which is offline-safe but not crash-contained); helper bundle path resolution + version
+  handshake at live launch; native Windows hardware crash/hang/offline-export profiling. These
+  depend on the P04 vendor quiescent-boundary ownership and are not fake-enabled.
+- Next: `prompts/21_integrated-qa-and-linux-windows-release-candidates.md`.

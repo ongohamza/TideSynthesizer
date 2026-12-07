@@ -8,6 +8,7 @@
 //! All unsafe layout/atomic code is isolated here with layout + ownership tests.
 
 pub mod abi;
+pub mod mode;
 pub mod ring;
 pub mod supervisor;
 pub mod transport;
