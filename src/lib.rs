@@ -249,7 +249,17 @@ impl Default for Controls {
             FloatParam::new(name, value, FloatRange::Linear { min, max })
                 .with_unit(unit)
                 .with_smoother(SmoothingStyle::Linear(10.0))
-                .with_value_to_string(std::sync::Arc::new(|v: f32| format!("{:.6}", v)))
+                .with_value_to_string(std::sync::Arc::new(|v: f32| {
+                    // ~5 significant figures (magnitude-adaptive decimals): resolution
+                    // ~v*1e-5 sits well above f32 normalized<->plain roundtrip noise
+                    // (~few ULP) for every range, so value/string roundtrips are stable.
+                    if v == 0.0 || !v.is_finite() {
+                        return format!("{:.5}", v);
+                    }
+                    let mag = v.abs().log10().floor() as i32;
+                    let decimals = (4 - mag).clamp(0, 8) as usize;
+                    format!("{:.*}", decimals, v)
+                }))
                 .with_string_to_value(std::sync::Arc::new(|s: &str| {
                     let t: String = s.trim().chars()
                         .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-' || *c == '+' || *c == 'e' || *c == 'E')

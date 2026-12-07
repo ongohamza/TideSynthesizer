@@ -108,3 +108,45 @@ grade claimed**: P04 ownership refactor + P17 full control sweep + live Protecte
 release-critical follow-ons. No automatic publishing/install/commit of `dist`. Exact follow-on:
 resolve P04 vendor exclusive ownership → enable bulk GUI gestures + live Protected quiescent Apply →
 complete P17 control coverage sweep → native Windows hardware QA.
+---
+
+## UPDATE — P17 control sweep completed (revision ea9a655+)
+
+Every rendered sound control is now functional in the real standalone executable, verified
+end-to-end by `gui-review/native-control-gestures.py` (**7/7 PASS**: knob drag, bool toggle click,
+discrete selector step, master knob, pitch wheel held, page navigation).
+
+**Root cause fixed:** `HostBoundary` previously resolved only float params, so bool/int/enum
+controls (powers, oct/semi/unison, filter mode, LFO shape, MOD source/dest, ARP) silently no-op'd.
+Now resolves ANY of the 88 params via `param_map` ParamPtr + `GuiContext::raw_*` API. Bool detection
+corrected (`BoolParam::step_count == Some(1)`). The standalone setter path is a lock-free queue
+(no audio-callback `plugin.lock`), so GUI gestures are RT-safe without the P04 vendor refactor.
+
+**Wired live:** SYNTH (osc A/B power/bank/oct/semi/fine/position/warp/unison/level, filter
+power/mode/cutoff/res/drive/mix, env power/ADSR/scale, LFO power/shape/sync/rate/phase/smooth,
+FX strips/rows/stack, macros), MOD (8 indexed rows en/src/dst/depth), ARP (enable/dir/rate/oct/gate),
+FX page, wheels (pitch spring/mod latch via lock-free PerfInput lane), header (master knob, preset
+prev/next/favorite, name/dirty), browser (real factory list, search, categories, filtered rows,
+SAVE, live count), preset load applies all scalars + routes + ARP + bank.
+
+**Bank switching:** seed (`tide-original`) + recovered tuned (`tide-tuned-20261129`) banks shared
+process-wide; preset load selects bank by `bank_id`; osc bank selector cycles. Tuned presets now
+sound different (verified: tuned bank differs from seed, sine/bright endpoints preserved).
+
+**UI prefs:** wave 2D/3D view + env graph scale cycle. Obsolete "SOUND CONTROLS INACTIVE" notice
+removed (replaced with "FAST ENGINE"). Real footer telemetry (VOICES n/8, TEMPO, CPU%, L/R dB, CLIP).
+
+**Param text roundtrip hardened:** magnitude-adaptive ~5-significant-figure format absorbs f32
+normalized↔plain noise across all ranges (clap-validator param-conversions stable 36/0/8 ×3 runs).
+
+**Final regression (this revision):** 200/200 CLAP, 214/214 standalone, 3/3 Protected IPC,
+Linux validator 36/0/8, Wine validator 35/0/9, gate 7/0/0 (88 params), playback EXIT 0,
+native visual 40/40, input lifecycle 29 PASS, control gestures 7/7, style 4/4.
+
+**Release candidates rebuilt** (`work/release-candidate/`, SHA256SUMS + SOURCE_REVISION updated):
+Linux/Windows CLAP + standalone + Protected worker. CLAP audio isolation re-verified (0 backend symbols).
+
+**Still remaining (honest):** live Protected realtime helper processing path + Settings mode toggle
+(Protected currently uses verified in-process+L offline-safe path); P04 vendor state-handoff ownership
+refactor (affects bulk state Apply, NOT parameter gestures); native Windows hardware/DAW/listening QA;
+ASIO build-blocked. Read-only graphs (filter/env/LFO/scope) render real prepared data.
