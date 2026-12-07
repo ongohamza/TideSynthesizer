@@ -130,7 +130,7 @@ fn host_param_inventory_is_thirty_in_order() {
     let ids: Vec<&str> = map.iter().map(|(id, _, _)| id.as_str()).collect();
     // New stable IDs (lfo_sync/lfo_div) append after the original 30 in order.
     assert!(ids.contains(&"lfo_sync") && ids.contains(&"lfo_div"));
-    let orig: Vec<&str> = ids.iter().copied().filter(|i| !i.starts_with("macro_") && !i.starts_with("mod_") && !i.starts_with("arp_") && !matches!(*i, "pitch_range" | "lfo_sync" | "lfo_div" | "chorus_on" | "chorus_rate" | "chorus_depth" | "chorus_mix" | "delay_on" | "delay_time" | "delay_feedback" | "delay_mix" | "reverb_on" | "reverb_size" | "reverb_damp" | "reverb_mix")).collect();
+    let orig: Vec<&str> = ids.iter().copied().filter(|i| !i.starts_with("macro_") && !i.starts_with("mod_") && !i.starts_with("arp_") && !matches!(*i, "filter_on" | "env_on" | "pitch_range" | "lfo_sync" | "lfo_div" | "chorus_on" | "chorus_rate" | "chorus_depth" | "chorus_mix" | "delay_on" | "delay_time" | "delay_feedback" | "delay_mix" | "reverb_on" | "reverb_size" | "reverb_damp" | "reverb_mix")).collect();
     assert_eq!(
         orig,
         vec![
@@ -518,8 +518,8 @@ fn param_gesture_reset_uses_default_and_clamps() {
 #[test]
 fn discrete_control_gesture_is_noop_on_float_boundary() {
     let (mut panel, calls, _rx) = make_panel(Spy::default());
-    // ChorusPower is a bool toggle, not a float param -> no float boundary call
-    let _ = panel.update(Message::ParamGesture(ControlId::ChorusPower, super::GestureAction::Set(1.0)));
+    // OscABank is a UI-only visualization pref (no host param) -> no boundary call
+    let _ = panel.update(Message::ParamGesture(ControlId::OscABank, super::GestureAction::Set(1.0)));
     assert_eq!(calls.lock().unwrap().len(), 0);
 }
 

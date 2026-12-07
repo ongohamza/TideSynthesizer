@@ -833,8 +833,8 @@ impl Panel {
                 Page::Play => pages::play(p, &self.ui, &self.controls, &self.snapshots, self.shader_ok),
                 Page::Synth => pages::synth(p, &self.controls, layout.synth),
                 Page::Fx => pages::fx(p, &self.controls),
-                Page::Mod => pages::mod_page(p),
-                Page::Arp => pages::arp(p),
+                Page::Mod => pages::mod_page(p, &self.controls),
+                Page::Arp => pages::arp(p, &self.controls),
                 Page::Settings => shell::settings(
                     p,
                     &self.ui,

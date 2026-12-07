@@ -115,6 +115,10 @@ struct Controls {
     arp_oct: IntParam,
     #[id = "arp_gate"]
     arp_gate: FloatParam,
+    #[id = "filter_on"]
+    filter_on: BoolParam,
+    #[id = "env_on"]
+    env_on: BoolParam,
     #[id = "mod_en_0"]
     mod_en_0: BoolParam,
     #[id = "mod_src_0"]
@@ -297,6 +301,8 @@ impl Default for Controls {
             arp_div: IntParam::new("Arp division", 1, IntRange::Linear { min: 0, max: 3 }),
             arp_oct: IntParam::new("Arp octaves", 1, IntRange::Linear { min: 1, max: 3 }),
             arp_gate: param("Arp gate", 0.5, 0., 0.95, ""),
+            filter_on: BoolParam::new("Filter on", true),
+            env_on: BoolParam::new("Env on", true),
             mod_en_0: BoolParam::new("Mod 0 enable", false),
             mod_src_0: EnumParam::new("Mod 0 source", ModSource::Lfo1),
             mod_dst_0: EnumParam::new("Mod 0 dest", ModDest::Cutoff),
@@ -687,6 +693,8 @@ impl Tide {
             arp_div: [4u32,8,16,32][p.arp_div.value().clamp(0,3) as usize],
             arp_oct: p.arp_oct.value().clamp(1,3) as u8,
             arp_gate: p.arp_gate.value(),
+            filter_on: p.filter_on.value(),
+            env_on: p.env_on.value(),
             routes: [
                 ModRouteSample { enabled: p.mod_en_0.value(), source: p.mod_src_0.value(), dest: p.mod_dst_0.value(), depth: p.mod_depth_0.value() },
                 ModRouteSample { enabled: p.mod_en_1.value(), source: p.mod_src_1.value(), dest: p.mod_dst_1.value(), depth: p.mod_depth_1.value() },

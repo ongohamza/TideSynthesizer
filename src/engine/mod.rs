@@ -97,6 +97,8 @@ pub struct SampleControls {
     pub arp_div: u32,
     pub arp_oct: u8,
     pub arp_gate: f32,
+    pub filter_on: bool,
+    pub env_on: bool,
     pub routes: [ModRouteSample; 8],
 }
 
@@ -114,7 +116,7 @@ impl SampleControls {
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
-            arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5,
+            arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -138,7 +140,7 @@ impl Default for SampleControls {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -536,10 +538,16 @@ impl Engine {
     }
 
     pub fn process_sample(&mut self, sc: &SampleControls) -> [f32; 2] {
-        let attack = 1000. / (self.rate * sc.attack_ms);
-        let attack_samples = (self.rate * sc.attack_ms / 1000.0).max(1.0) as u32;
-        let decay_samples = (self.rate * sc.decay_ms / 1000.0).max(0.0) as u32;
-        let legacy_envelope = sc.legacy_envelope();
+        // ENV power off => fixed 2ms attack / 20ms release gate (cannot stick).
+        let (env_attack_ms, env_decay_ms, env_sustain, env_release_ms) = if sc.env_on {
+            (sc.attack_ms, sc.decay_ms, sc.sustain, sc.release_ms)
+        } else {
+            (2.0, 0.0, 1.0, 20.0)
+        };
+        let attack = 1000. / (self.rate * env_attack_ms);
+        let attack_samples = (self.rate * env_attack_ms / 1000.0).max(1.0) as u32;
+        let decay_samples = (self.rate * env_decay_ms / 1000.0).max(0.0) as u32;
+        let legacy_envelope = env_decay_ms <= 0.0 && env_sustain >= 0.999;
         // Arpeggiator: advance sample clock, apply generated note events at this sample.
         let arp_dir = match sc.arp_dir { 1 => arp::ArpDir::Down, 2 => arp::ArpDir::UpDown, 3 => arp::ArpDir::AsPlayed, _ => arp::ArpDir::Up };
         let step = self.arp.advance(sc.arp_on, arp_dir, sc.arp_div, sc.arp_oct as usize, sc.arp_gate, sc.tempo, self.rate);
@@ -606,7 +614,7 @@ impl Engine {
         let cutoff = (sc.cutoff * 2.0_f32.powf(cutoff_oct)).clamp(80.0, nyq);
         let resonance = (sc.resonance + 0.10 * sc.macro_tone + ms.res).clamp(0.0, 1.0);
         let drive = (sc.drive + 9.0 * sc.macro_texture + ms.drive_db).clamp(0.0, 24.0);
-        let mix = (sc.mix + ms.filter_mix).clamp(0.0, 1.0);
+        let mix = if sc.filter_on { (sc.mix + ms.filter_mix).clamp(0.0, 1.0) } else { 0.0 };
         let shape_eff = (sc.shape + 0.08 * motion_eff * lfo_output + ms.a_pos).clamp(0.0, 1.0);
         let b_pos_eff = (sc.b_position + 0.05 * motion_eff * lfo_output + ms.b_pos).clamp(0.0, 1.0);
         let a_warp_eff = (sc.a_warp + 0.35 * sc.macro_texture + ms.a_warp).clamp(0.0, 1.0);
@@ -622,7 +630,7 @@ impl Engine {
         let reverb_size_eff = (sc.reverb_size + 0.25 * sc.macro_space + ms.reverb_size).clamp(0.0, 1.0);
         let reverb_damp_eff = (sc.reverb_damp + ms.reverb_damp).clamp(0.0, 1.0);
         let reverb_mix_eff = (sc.reverb_mix + 0.30 * sc.macro_space + ms.reverb_mix).clamp(0.0, 1.0);
-        let release_eff = (sc.release_ms * 4.0_f32.powf(sc.macro_space) * 2.0_f32.powf(ms.release_oct)).clamp(5.0, 1500.0);
+        let release_eff = (env_release_ms * 4.0_f32.powf(sc.macro_space) * 2.0_f32.powf(ms.release_oct)).clamp(5.0, 1500.0);
         let release = 1000. / (self.rate * release_eff);
         let legacy_filter = matches!(sc.filter_mode, FilterMode::LegacyLP6);
         let alpha = 1. - (-std::f32::consts::TAU * cutoff / self.rate).exp();
@@ -643,7 +651,7 @@ impl Engine {
             if legacy_envelope {
                 v.level = if sounding_held { dsp::attack(v.level, attack) } else { dsp::release(v.level, release) };
             } else {
-                v.level = v.envelope.tick(attack_samples, decay_samples, sc.sustain);
+                v.level = v.envelope.tick(attack_samples, decay_samples, env_sustain);
             }
             if !sounding_held && v.level <= 0. {
                 v.active = false;
@@ -756,7 +764,7 @@ mod tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -932,7 +940,7 @@ mod rt_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true,
             routes: [ModRouteSample::default(); 8],
         };
         crate::rt_guard::arm();
@@ -964,7 +972,7 @@ mod osc_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -1043,7 +1051,7 @@ mod unison_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true,
             routes: [ModRouteSample::default(); 8],
         }
     }

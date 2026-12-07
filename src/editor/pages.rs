@@ -16,6 +16,7 @@ use super::theme::Palette;
 use super::widgets::{self, knob, knob_observed, mono, note, panel, pill, toggle};
 use super::{Message, NavigationAction};
 use crate::Controls;
+use nice_plug::params::Params;
 use nice_plug_iced::iced::{
     Element, Fill,
     widget::{canvas, column, container, row, scrollable, space::Space},
@@ -38,7 +39,7 @@ fn scope_box(p: &Palette, height: f32) -> Element<'static, Message> {
         .into()
 }
 
-fn osc_panel(p: &Palette, which: char) -> Element<'static, Message> {
+fn osc_panel(p: &Palette, controls: &Controls, which: char) -> Element<'static, Message> {
     let (power, bank, wave, oct, semi, fine, warp, uni, level, position) = match which {
         'A' => (
             ControlId::OscAPower,
@@ -71,21 +72,21 @@ fn osc_panel(p: &Palette, which: char) -> Element<'static, Message> {
         &format!("OSC {which}"),
         column![
             row![
-                toggle(p, power, which == 'A'),
+                live_control(p, controls, power, d),
                 field_text(p, bank, "Tide Original"),
                 field_text(p, wave, "SINE"),
                 Space::new().width(Fill),
-                field_text(p, oct, "0"),
-                field_text(p, semi, "0"),
-                field_text(p, fine, "0.0"),
+                live_control(p, controls, oct, d),
+                live_control(p, controls, semi, d),
+                live_control(p, controls, fine, d),
             ]
             .spacing(6),
             scope_box(p, 90.0),
             row![
-                knob_d(p, position, d),
-                knob(p, warp),
-                knob(p, uni),
-                knob(p, level),
+                live_control(p, controls, position, d),
+                live_control(p, controls, warp, d),
+                live_control(p, controls, uni, d),
+                live_control(p, controls, level, d),
             ]
             .spacing(10),
         ]
@@ -101,22 +102,17 @@ fn filter_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
         "FILTER",
         column![
             row![
-                toggle(p, ControlId::FilterPower, true),
-                field_text(p, ControlId::FilterMode, "LP6"),
+                live_control(p, controls, ControlId::FilterPower, d),
+                live_control(p, controls, ControlId::FilterMode, d),
                 Space::new().width(Fill),
             ]
             .spacing(6),
             scope_box(p, 70.0),
             row![
-                knob_observed(
-                    p,
-                    ControlId::FilterCutoff,
-                    shell::observed_fmt(ControlId::FilterCutoff, controls),
-                    d
-                ),
-                knob(p, ControlId::FilterRes),
-                knob(p, ControlId::FilterDrive),
-                knob(p, ControlId::FilterMix),
+                live_control(p, controls, ControlId::FilterCutoff, d),
+                live_control(p, controls, ControlId::FilterRes, d),
+                live_control(p, controls, ControlId::FilterDrive, d),
+                live_control(p, controls, ControlId::FilterMix, d),
             ]
             .spacing(10),
         ]
@@ -132,26 +128,16 @@ fn env_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
         "ENV 1",
         column![
             row![
-                toggle(p, ControlId::EnvPower, true),
+                live_control(p, controls, ControlId::EnvPower, d),
                 field_text(p, ControlId::EnvMenu, "ADSR")
             ]
             .spacing(6),
             scope_box(p, 70.0),
             row![
-                knob_observed(
-                    p,
-                    ControlId::EnvAttack,
-                    shell::observed_fmt(ControlId::EnvAttack, controls),
-                    d
-                ),
-                knob(p, ControlId::EnvDecay),
-                knob(p, ControlId::EnvSustain),
-                knob_observed(
-                    p,
-                    ControlId::EnvRelease,
-                    shell::observed_fmt(ControlId::EnvRelease, controls),
-                    d
-                ),
+                live_control(p, controls, ControlId::EnvAttack, d),
+                live_control(p, controls, ControlId::EnvDecay, d),
+                live_control(p, controls, ControlId::EnvSustain, d),
+                live_control(p, controls, ControlId::EnvRelease, d),
             ]
             .spacing(10),
         ]
@@ -160,23 +146,23 @@ fn env_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
     )
 }
 
-fn lfo_panel(p: &Palette) -> Element<'static, Message> {
-    let _d = p.knob_diameter;
+fn lfo_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
+    let d = p.knob_diameter;
     panel(
         p,
         "LFO 1",
         column![
             row![
-                toggle(p, ControlId::LfoPower, false),
-                field_text(p, ControlId::LfoMenu, "SINE"),
-                field_text(p, ControlId::LfoSync, "SYNC")
+                live_control(p, controls, ControlId::LfoPower, d),
+                live_control(p, controls, ControlId::LfoMenu, d),
+                live_control(p, controls, ControlId::LfoSync, d)
             ]
             .spacing(6),
             scope_box(p, 70.0),
             row![
-                knob(p, ControlId::LfoRate),
-                knob(p, ControlId::LfoPhase),
-                knob(p, ControlId::LfoSmooth),
+                live_control(p, controls, ControlId::LfoRate, d),
+                live_control(p, controls, ControlId::LfoPhase, d),
+                live_control(p, controls, ControlId::LfoSmooth, d),
             ]
             .spacing(10),
         ]
@@ -186,15 +172,15 @@ fn lfo_panel(p: &Palette) -> Element<'static, Message> {
 }
 
 /// One effect as a compact horizontal strip: power + three knobs.
-fn fx_strip_unit(p: &Palette, power: ControlId, a: ControlId, b: ControlId, c: ControlId) -> Element<'static, Message> {
+fn fx_strip_unit(p: &Palette, controls: &Controls, power: ControlId, a: ControlId, b: ControlId, c: ControlId) -> Element<'static, Message> {
     let p = *p;
     let d = p.knob_diameter * 0.72;
     container(
         row![
-            toggle(&p, power, false),
-            knob_d(&p, a, d),
-            knob_d(&p, b, d),
-            knob_d(&p, c, d),
+            live_control(&p, controls, power, d),
+            live_control(&p, controls, a, d),
+            live_control(&p, controls, b, d),
+            live_control(&p, controls, c, d),
         ]
         .spacing(10)
         .align_y(nice_plug_iced::iced::Center),
@@ -204,24 +190,24 @@ fn fx_strip_unit(p: &Palette, power: ControlId, a: ControlId, b: ControlId, c: C
     .into()
 }
 
-fn fx_strip(p: &Palette) -> Element<'static, Message> {
+fn fx_strip(p: &Palette, controls: &Controls) -> Element<'static, Message> {
     row![
         fx_strip_unit(
-            p,
+            p, controls,
             ControlId::ChorusPower,
             ControlId::ChorusRate,
             ControlId::ChorusDepth,
             ControlId::ChorusMix
         ),
         fx_strip_unit(
-            p,
+            p, controls,
             ControlId::DelayPower,
             ControlId::DelayTime,
             ControlId::DelayFeedback,
             ControlId::DelayMix
         ),
         fx_strip_unit(
-            p,
+            p, controls,
             ControlId::ReverbPower,
             ControlId::ReverbSize,
             ControlId::ReverbDamp,
@@ -233,15 +219,15 @@ fn fx_strip(p: &Palette) -> Element<'static, Message> {
 }
 
 /// Three stacked effect rows (Copper Rack style).
-fn fx_rows(p: &Palette) -> Element<'static, Message> {
+fn fx_rows(p: &Palette, controls: &Controls) -> Element<'static, Message> {
     let row_of = |power: ControlId, a: ControlId, b: ControlId, c: ControlId| {
         let d = p.knob_diameter * 0.72;
         row![
-            toggle(p, power, false),
+            live_control(p, controls, power, d),
             Space::new().width(6),
-            knob_d(p, a, d),
-            knob_d(p, b, d),
-            knob_d(p, c, d),
+            live_control(p, controls, a, d),
+            live_control(p, controls, b, d),
+            live_control(p, controls, c, d),
         ]
         .spacing(12)
         .align_y(nice_plug_iced::iced::Center)
@@ -257,14 +243,14 @@ fn fx_rows(p: &Palette) -> Element<'static, Message> {
 }
 
 /// FX as a vertical stack of three panels (Graphite / Deep Current / Violet).
-fn fx_stack(p: &Palette) -> Element<'static, Message> {
+fn fx_stack(p: &Palette, controls: &Controls) -> Element<'static, Message> {
     let unit = |power: ControlId, a: ControlId, b: ControlId, c: ControlId| {
         let d = p.knob_diameter * 0.66;
         row![
-            toggle(p, power, false),
-            knob_d(p, a, d),
-            knob_d(p, b, d),
-            knob_d(p, c, d),
+            live_control(p, controls, power, d),
+            live_control(p, controls, a, d),
+            live_control(p, controls, b, d),
+            live_control(p, controls, c, d),
         ]
         .spacing(8)
         .align_y(nice_plug_iced::iced::Center)
@@ -279,32 +265,32 @@ fn fx_stack(p: &Palette) -> Element<'static, Message> {
     .into()
 }
 
-fn macro_row(p: &Palette) -> Element<'static, Message> {
+fn macro_row(p: &Palette, controls: &Controls) -> Element<'static, Message> {
     let d = p.macro_diameter;
     row![
-        knob_d(p, ControlId::MacroMotion, d),
-        knob_d(p, ControlId::MacroTone, d),
-        knob_d(p, ControlId::MacroSpace, d),
-        knob_d(p, ControlId::MacroTexture, d),
+        live_control(p, controls, ControlId::MacroMotion, d),
+        live_control(p, controls, ControlId::MacroTone, d),
+        live_control(p, controls, ControlId::MacroSpace, d),
+        live_control(p, controls, ControlId::MacroTexture, d),
     ]
     .spacing(14)
     .into()
 }
 
-fn macro_column(p: &Palette) -> Element<'static, Message> {
+fn macro_column(p: &Palette, controls: &Controls) -> Element<'static, Message> {
     let d = p.macro_diameter;
     column![
-        knob_d(p, ControlId::MacroMotion, d),
-        knob_d(p, ControlId::MacroTone, d),
-        knob_d(p, ControlId::MacroSpace, d),
-        knob_d(p, ControlId::MacroTexture, d),
+        live_control(p, controls, ControlId::MacroMotion, d),
+        live_control(p, controls, ControlId::MacroTone, d),
+        live_control(p, controls, ControlId::MacroSpace, d),
+        live_control(p, controls, ControlId::MacroTexture, d),
     ]
     .spacing(10)
     .into()
 }
 
-fn macros_panel(p: &Palette) -> Element<'static, Message> {
-    panel(p, "MACROS", macro_row(p))
+fn macros_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
+    panel(p, "MACROS", macro_row(p, controls))
 }
 
 /// The SYNTH page for one scene arrangement.
@@ -313,88 +299,88 @@ pub fn synth(p: &Palette, controls: &Controls, arrangement: SynthArrangement) ->
     let body = match arrangement {
         // 03 Midnight Matrix.
         SynthArrangement::Classic => column![
-            row![osc_panel(p, 'A'), osc_panel(p, 'B')].spacing(gap),
-            row![filter_panel(p, controls), env_panel(p, controls), lfo_panel(p)].spacing(gap),
-            row![fx_strip(p), Space::new().width(Fill), macro_row(p)].spacing(gap),
+            row![osc_panel(p, controls, 'A'), osc_panel(p, controls, 'B')].spacing(gap),
+            row![filter_panel(p, controls), env_panel(p, controls), lfo_panel(p, controls)].spacing(gap),
+            row![fx_strip(p, controls), Space::new().width(Fill), macro_row(p, controls)].spacing(gap),
         ],
         // 02 Ivory Console.
         SynthArrangement::OscColumnCenterStack => column![
             row![
-                column![osc_panel(p, 'A'), osc_panel(p, 'B')].spacing(gap),
+                column![osc_panel(p, controls, 'A'), osc_panel(p, controls, 'B')].spacing(gap),
                 column![
                     filter_panel(p, controls),
-                    row![env_panel(p, controls), lfo_panel(p)].spacing(gap),
-                    fx_strip(p),
+                    row![env_panel(p, controls), lfo_panel(p, controls)].spacing(gap),
+                    fx_strip(p, controls),
                 ]
                 .spacing(gap),
             ]
             .spacing(gap),
-            row![macros_panel(p), Space::new().width(Fill)].spacing(gap),
+            row![macros_panel(p, controls), Space::new().width(Fill)].spacing(gap),
         ],
         // 01 Graphite Studio.
         SynthArrangement::OscRowFilterRight => column![
-            row![osc_panel(p, 'A'), osc_panel(p, 'B'), filter_panel(p, controls)].spacing(gap),
-            row![env_panel(p, controls), lfo_panel(p), fx_stack(p)].spacing(gap),
-            row![macros_panel(p), Space::new().width(Fill)].spacing(gap),
+            row![osc_panel(p, controls, 'A'), osc_panel(p, controls, 'B'), filter_panel(p, controls)].spacing(gap),
+            row![env_panel(p, controls), lfo_panel(p, controls), fx_stack(p, controls)].spacing(gap),
+            row![macros_panel(p, controls), Space::new().width(Fill)].spacing(gap),
         ],
         // 04 Amber Instrument.
         SynthArrangement::OscColumnRightColumn => column![
             row![
-                column![osc_panel(p, 'A'), osc_panel(p, 'B')].spacing(gap),
-                column![filter_panel(p, controls), env_panel(p, controls), lfo_panel(p)].spacing(gap),
+                column![osc_panel(p, controls, 'A'), osc_panel(p, controls, 'B')].spacing(gap),
+                column![filter_panel(p, controls), env_panel(p, controls), lfo_panel(p, controls)].spacing(gap),
             ]
             .spacing(gap),
-            row![fx_strip(p), Space::new().width(Fill)].spacing(gap),
-            row![macros_panel(p), Space::new().width(Fill)].spacing(gap),
+            row![fx_strip(p, controls), Space::new().width(Fill)].spacing(gap),
+            row![macros_panel(p, controls), Space::new().width(Fill)].spacing(gap),
         ],
         // 05 Polar Precision.
         SynthArrangement::MacroTopFilterLeft => column![
-            row![mono("MACROS", 12, p.muted), macro_row(p)].spacing(10),
-            row![filter_panel(p, controls), osc_panel(p, 'A'), osc_panel(p, 'B')].spacing(gap),
-            row![env_panel(p, controls), lfo_panel(p), Space::new().width(Fill)].spacing(gap),
-            row![fx_strip(p), Space::new().width(Fill)].spacing(gap),
+            row![mono("MACROS", 12, p.muted), macro_row(p, controls)].spacing(10),
+            row![filter_panel(p, controls), osc_panel(p, controls, 'A'), osc_panel(p, controls, 'B')].spacing(gap),
+            row![env_panel(p, controls), lfo_panel(p, controls), Space::new().width(Fill)].spacing(gap),
+            row![fx_strip(p, controls), Space::new().width(Fill)].spacing(gap),
         ],
         // 06 Deep Current.
         SynthArrangement::MacroColumnRight => column![
             row![
-                column![osc_panel(p, 'A'), osc_panel(p, 'B')].spacing(gap),
-                column![env_panel(p, controls), lfo_panel(p)].spacing(gap),
-                column![filter_panel(p, controls), fx_stack(p)].spacing(gap),
-                macro_column(p),
+                column![osc_panel(p, controls, 'A'), osc_panel(p, controls, 'B')].spacing(gap),
+                column![env_panel(p, controls), lfo_panel(p, controls)].spacing(gap),
+                column![filter_panel(p, controls), fx_stack(p, controls)].spacing(gap),
+                macro_column(p, controls),
             ]
             .spacing(gap),
         ],
         // 07 Copper Rack.
         SynthArrangement::FxRowsMacroColumn => column![
-            row![osc_panel(p, 'A'), osc_panel(p, 'B'), filter_panel(p, controls)].spacing(gap),
-            row![env_panel(p, controls), lfo_panel(p), macro_column(p)].spacing(gap),
-            fx_rows(p),
+            row![osc_panel(p, controls, 'A'), osc_panel(p, controls, 'B'), filter_panel(p, controls)].spacing(gap),
+            row![env_panel(p, controls), lfo_panel(p, controls), macro_column(p, controls)].spacing(gap),
+            fx_rows(p, controls),
         ],
         // 08 Violet Performance.
         SynthArrangement::MacroColumnLeft => column![
             row![
-                macro_column(p),
+                macro_column(p, controls),
                 column![
-                    osc_panel(p, 'A'),
-                    osc_panel(p, 'B'),
-                    row![env_panel(p, controls), lfo_panel(p)].spacing(gap),
+                    osc_panel(p, controls, 'A'),
+                    osc_panel(p, controls, 'B'),
+                    row![env_panel(p, controls), lfo_panel(p, controls)].spacing(gap),
                 ]
                 .spacing(gap),
-                column![filter_panel(p, controls), fx_stack(p)].spacing(gap),
+                column![filter_panel(p, controls), fx_stack(p, controls)].spacing(gap),
             ]
             .spacing(gap),
         ],
         // 09 Slate Workbench.
         SynthArrangement::OscRowEnvLfo => column![
-            row![osc_panel(p, 'A'), osc_panel(p, 'B'), env_panel(p, controls), lfo_panel(p)].spacing(gap),
-            row![filter_panel(p, controls), fx_strip(p)].spacing(gap),
-            row![macros_panel(p), Space::new().width(Fill)].spacing(gap),
+            row![osc_panel(p, controls, 'A'), osc_panel(p, controls, 'B'), env_panel(p, controls), lfo_panel(p, controls)].spacing(gap),
+            row![filter_panel(p, controls), fx_strip(p, controls)].spacing(gap),
+            row![macros_panel(p, controls), Space::new().width(Fill)].spacing(gap),
         ],
         // 10 Silver Signal.
         SynthArrangement::FilterLeftOscColumn => column![
-            row![filter_panel(p, controls), column![osc_panel(p, 'A'), osc_panel(p, 'B')].spacing(gap)].spacing(gap),
-            row![env_panel(p, controls), lfo_panel(p), macros_panel(p)].spacing(gap),
-            row![fx_strip(p), Space::new().width(Fill)].spacing(gap),
+            row![filter_panel(p, controls), column![osc_panel(p, controls, 'A'), osc_panel(p, controls, 'B')].spacing(gap)].spacing(gap),
+            row![env_panel(p, controls), lfo_panel(p, controls), macros_panel(p, controls)].spacing(gap),
+            row![fx_strip(p, controls), Space::new().width(Fill)].spacing(gap),
         ],
     };
     scrollable(column![body].spacing(gap).padding(p.panel_padding as u16)).into()
@@ -461,7 +447,7 @@ pub fn play(
         ]
         .spacing(8),
         visual,
-        row![macro_row(&p), Space::new().width(Fill)].spacing(10),
+        row![macro_row(&p, _controls), Space::new().width(Fill)].spacing(10),
     ]
     .spacing(p.panel_gap)
     .padding(p.panel_padding as u16)
@@ -471,14 +457,7 @@ pub fn play(
 
 pub fn fx(p: &Palette, controls: &crate::Controls) -> Element<'static, Message> {
     let live = |id: ControlId, d: f32| -> Element<'static, Message> {
-        if let Some(f) = resolve_float(controls, id) {
-            use nice_plug::params::Param;
-            let frac = f.modulated_normalized_value();
-            let readout = format!("{:.2}{}", f.value(), f.unit());
-            widgets::knob_live(p, id, frac, readout, d)
-        } else {
-            knob_d(p, id, d)
-        }
+        live_control(p, controls, id, d)
     };
     let detail = |power: ControlId, knobs: [ControlId; 3]| {
         let d = p.knob_diameter;
@@ -536,15 +515,16 @@ pub fn fx(p: &Palette, controls: &crate::Controls) -> Element<'static, Message> 
     .into()
 }
 
-pub fn mod_page(p: &Palette) -> Element<'static, Message> {
+pub fn mod_page(p: &Palette, controls: &Controls) -> Element<'static, Message> {
+    let d = p.knob_diameter * 0.6;
     let rows: Vec<Element<'static, Message>> = (0..8)
         .map(|i| {
             row![
                 mono(format!("ROW {}", i + 1), 11, p.muted),
-                toggle(p, ControlId::ModEnable, false),
-                field_text(p, ControlId::ModSource, "—"),
-                field_text(p, ControlId::ModDest, "—"),
-                knob_d(p, ControlId::ModDepth, p.knob_diameter * 0.6),
+                live_by_id(p, controls, &format!("mod_en_{i}"), "ON", d),
+                live_by_id(p, controls, &format!("mod_src_{i}"), "SRC", d),
+                live_by_id(p, controls, &format!("mod_dst_{i}"), "DEST", d),
+                live_by_id(p, controls, &format!("mod_depth_{i}"), "DEPTH", d),
             ]
             .spacing(8)
             .into()
@@ -558,7 +538,8 @@ pub fn mod_page(p: &Palette) -> Element<'static, Message> {
     .into()
 }
 
-pub fn arp(p: &Palette) -> Element<'static, Message> {
+pub fn arp(p: &Palette, controls: &Controls) -> Element<'static, Message> {
+    let d = p.knob_diameter;
     scrollable(
         column![
             panel(
@@ -566,16 +547,16 @@ pub fn arp(p: &Palette) -> Element<'static, Message> {
                 "ARP",
                 column![
                     row![
-                        toggle(p, ControlId::ArpEnable, false),
-                        field_text(p, ControlId::ArpDirection, "UP"),
-                        field_text(p, ControlId::ArpRate, "1/8"),
-                        field_text(p, ControlId::ArpOctaves, "1"),
-                        field_text(p, ControlId::ArpGate, "50%"),
+                        live_control(p, controls, ControlId::ArpEnable, d),
+                        live_control(p, controls, ControlId::ArpDirection, d),
+                        live_control(p, controls, ControlId::ArpRate, d),
+                        live_control(p, controls, ControlId::ArpOctaves, d),
+                        live_control(p, controls, ControlId::ArpGate, d),
                     ]
                     .spacing(8),
-                    note("Sequencer / ARP implementation is render-only in this version.",
+                    note("Held notes arpeggiate at the active tempo; gate sets note length.",
                         11,
-                        p.disabled,
+                        p.muted,
                     ),
                 ]
                 .spacing(6)
@@ -586,6 +567,31 @@ pub fn arp(p: &Palette) -> Element<'static, Message> {
         .padding(p.panel_padding as u16),
     )
     .into()
+}
+
+/// Build a LIVE widget for any sound control: float knob (drag/wheel/reset),
+/// bool toggle (click), or discrete selector (click/wheel step). Readout and
+/// fraction come from the real host param via ParamPtr. UI-only controls (graphs,
+/// bank/wave visualization prefs) fall back to their inert render.
+fn live_control(p: &Palette, controls: &Controls, id: ControlId, d: f32) -> Element<'static, Message> {
+    let Some(pid) = id.param_id() else { return knob_d(p, id, d); };
+    live_by_id(p, controls, pid, id.label(), d)
+}
+
+/// Live widget by stable param ID string (covers indexed MOD rows etc.).
+fn live_by_id(p: &Palette, controls: &Controls, pid: &str, label: &str, d: f32) -> Element<'static, Message> {
+    let Some(ptr) = controls.param_map().into_iter().find(|(i, _, _)| i == pid).map(|(_, ptr, _)| ptr) else {
+        return widgets::field(p, ControlId::ModDepth, "—");
+    };
+    unsafe {
+        let frac = ptr.modulated_normalized_value();
+        let readout = ptr.normalized_value_to_string(frac, true);
+        match ptr.step_count() {
+            None => widgets::knob_live(p, pid, label, frac, readout, d),
+            Some(2) => widgets::toggle_live(p, pid, label, frac > 0.5),
+            Some(_) => widgets::cycle_live(p, pid, label, readout),
+        }
+    }
 }
 
 /// Resolve a continuous ControlId to its live host float parameter (Prompt 17).

@@ -137,25 +137,26 @@ pub fn hint_tooltip(
 /// directly. `fraction` is the current normalized value [0,1].
 pub fn knob_live(
     p: &Palette,
-    id: ControlId,
+    id: &str,
+    label: &str,
     fraction: f32,
     readout: String,
     diameter: f32,
 ) -> Element<'static, Message> {
-    let face = canvas(KnobLive { id, fraction: fraction.clamp(0.0, 1.0), p: *p })
+    let face = canvas(KnobLive { id: id.to_string(), fraction: fraction.clamp(0.0, 1.0), p: *p })
         .width(diameter)
         .height(diameter);
     let col = column![
         face,
-        mono(id.label(), p.font_small as u32, p.muted),
+        mono(label.to_string(), p.font_small as u32, p.muted),
         mono(readout, p.font_small as u32, p.accent),
     ]
     .spacing(2);
-    hint_tooltip(p, col, format!("{} — drag / wheel / double-click reset", id.label()))
+    hint_tooltip(p, col, format!("{} — drag / wheel / double-click reset", label))
 }
 
 struct KnobLive {
-    id: ControlId,
+    id: String,
     fraction: f32,
     p: Palette,
 }
@@ -196,31 +197,95 @@ impl canvas::Program<Message> for KnobLive {
                     if now.duration_since(prev).as_millis() < 350 {
                         state.last_press = None;
                         state.drag_start = None;
-                        return publish(Message::ParamGesture(self.id, GestureAction::Reset));
+                        return publish(Message::ParamGestureById(self.id.clone(), GestureAction::Reset));
                     }
                 }
                 state.last_press = Some(now);
                 state.drag_start = Some((pos.y, self.fraction));
-                publish(Message::ParamGesture(self.id, GestureAction::Begin))
+                publish(Message::ParamGestureById(self.id.clone(), GestureAction::Begin))
             }
             canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 if let Some((start_y, start_f)) = state.drag_start {
                     let dy = start_y - pos.y;
                     let nf = (start_f + dy / 200.0).clamp(0.0, 1.0);
-                    return publish(Message::ParamGesture(self.id, GestureAction::Set(nf)));
+                    return publish(Message::ParamGestureById(self.id.clone(), GestureAction::Set(nf)));
                 }
                 None
             }
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 if state.drag_start.take().is_some() {
-                    return publish(Message::ParamGesture(self.id, GestureAction::End));
+                    return publish(Message::ParamGestureById(self.id.clone(), GestureAction::End));
                 }
                 None
             }
             canvas::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let d = match delta { mouse::ScrollDelta::Lines { y, .. } => *y, mouse::ScrollDelta::Pixels { y, .. } => *y / 20.0 };
                 let nf = (self.fraction + d * 0.03).clamp(0.0, 1.0);
-                publish(Message::ParamGesture(self.id, GestureAction::Set(nf)))
+                publish(Message::ParamGestureById(self.id.clone(), GestureAction::Set(nf)))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// A live boolean toggle (power/enable): click flips the host bool param.
+pub fn toggle_live(p: &Palette, id: &str, label: &str, on: bool) -> Element<'static, Message> {
+    let p = *p;
+    let dot = canvas(InertDot { on, p }).width(14).height(14);
+    let col = column![
+        row![dot, mono(label.to_string(), p.font_small as u32, p.muted)].spacing(6),
+        mono(if on { "ON" } else { "OFF" }, p.font_small as u32, if on { p.accent } else { p.disabled }),
+    ]
+    .spacing(2);
+    let content = hint_tooltip(&p, col, format!("{} — click to toggle", label));
+    button(content)
+        .padding(0)
+        .style(|_, _| button::Style::default())
+        .on_press(Message::ParamGestureById(id.to_string(), GestureAction::Toggle))
+        .into()
+}
+
+/// A live discrete selector (enum/int): click steps +1, wheel steps ±, right-click -1.
+pub fn cycle_live(p: &Palette, id: &str, label: &str, value: String) -> Element<'static, Message> {
+    let p = *p;
+    let face = canvas(ClickCycle { id: id.to_string(), p }).width(64).height(20);
+    let col = column![
+        mono(label.to_string(), p.font_small as u32, p.muted),
+        row![face, mono(value, p.font_small as u32, p.display_text)].spacing(4),
+    ]
+    .spacing(2);
+    hint_tooltip(&p, col, format!("{} — click +1 / right-click -1 / wheel", label))
+}
+
+struct ClickCycle { id: String, p: Palette }
+
+impl canvas::Program<Message> for ClickCycle {
+    type State = ();
+    fn draw(&self, _: &(), renderer: &iced::Renderer, _: &iced::Theme, rect: Rectangle, _: iced::mouse::Cursor) -> Vec<canvas::Geometry> {
+        let mut f = canvas::Frame::new(renderer, rect.size());
+        f.fill(&canvas::Path::rectangle(Point::ORIGIN, rect.size()), color(self.p.display));
+        f.stroke(&canvas::Path::rectangle(Point::ORIGIN, rect.size()), canvas::Stroke::default().with_color(color(self.p.border)).with_width(1.0));
+        // small up/down glyphs
+        let cx = rect.width - 10.0;
+        f.fill(&canvas::Path::circle(Point::new(cx, 6.0), 2.0), color(self.p.accent));
+        f.fill(&canvas::Path::circle(Point::new(cx, rect.height - 6.0), 2.0), color(self.p.muted));
+        vec![f.into_geometry()]
+    }
+    fn update(&self, _: &mut (), event: &canvas::Event, rect: Rectangle, cursor: iced::mouse::Cursor) -> Option<canvas::Action<Message>> {
+        use nice_plug_iced::iced::mouse;
+        let pos = cursor.position_in(rect)?;
+        let publish = |m: Message| Some(canvas::Action::publish(m).and_capture());
+        match event {
+            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                // top half = +1, bottom half = -1
+                let d = if pos.y < rect.height / 2.0 { 1 } else { -1 };
+                publish(Message::ParamGestureById(self.id.clone(), GestureAction::Step(d)))
+            }
+            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) =>
+                publish(Message::ParamGestureById(self.id.clone(), GestureAction::Step(-1))),
+            canvas::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                let d = match delta { mouse::ScrollDelta::Lines { y, .. } => *y, mouse::ScrollDelta::Pixels { y, .. } => *y / 20.0 };
+                publish(Message::ParamGestureById(self.id.clone(), GestureAction::Step(if d >= 0.0 { 1 } else { -1 })))
             }
             _ => None,
         }
