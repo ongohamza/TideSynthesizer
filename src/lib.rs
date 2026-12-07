@@ -384,6 +384,17 @@ impl Tide {
             lfo_on: p.lfo_on.value(),
             lfo_shape: p.lfo_shape.value(),
             filter_mode: p.filter_mode.value(),
+            a_on: p.a_on.value(),
+            a_oct: p.a_oct.value() as f32,
+            a_semi: p.a_semi.value() as f32,
+            a_fine: p.a_fine.value(),
+            a_gain: p.a_gain.value(),
+            b_on: p.b_on.value(),
+            b_position: p.shape.value(),
+            b_oct: p.b_oct.value() as f32,
+            b_semi: p.b_semi.value() as f32,
+            b_fine: p.b_fine.value(),
+            b_gain: p.b_gain.value(),
         }
     }
     fn event(&mut self, event: NoteEvent<()>) {
@@ -655,15 +666,15 @@ pub mod rt_guard {
     unsafe impl GlobalAlloc for Counting {
         unsafe fn alloc(&self, l: Layout) -> *mut u8 {
             if ARMED.with(|a| a.get()) { COUNT.with(|c| c.set(c.get() + 1)); }
-            System.alloc(l)
+            unsafe { System.alloc(l) }
         }
         unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
             if ARMED.with(|a| a.get()) { COUNT.with(|c| c.set(c.get() + 1)); }
-            System.dealloc(p, l)
+            unsafe { System.dealloc(p, l) }
         }
         unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
             if ARMED.with(|a| a.get()) { COUNT.with(|c| c.set(c.get() + 1)); }
-            System.realloc(p, l, n)
+            unsafe { System.realloc(p, l, n) }
         }
     }
     pub fn arm() { COUNT.with(|c| c.set(0)); ARMED.with(|a| a.set(true)); }

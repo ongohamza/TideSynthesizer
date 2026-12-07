@@ -140,3 +140,23 @@ Engine-level DSP (pure Engine, already RT-safe/owner-local) may proceed independ
   cutoff, level stays master. Tests: 30 IDs preserved + roundtrip (half-step tolerance for
   stepped domains). GUI bulk gestures remain disabled pending the P04 wrapper blocker.
 - Next: `prompts/06_oscillator-a-and-b-banks-pitch-and-gain.md`.
+
+## Prompt 06 — Oscillator A/B banks, pitch, gain — DONE (engine; warp/unison/bank-select pending P07)
+
+- Engine now renders independent A/B oscillators: per-sample pitch from
+  oct/semi/fine per osc, independent position (A=shape, B=b_position), independent
+  on/gain, original neutral AA guard preserved. B off + A default == neutral mono path.
+- `SampleControls` carries a_*/b_*; `Tide::sample_controls` reads them from the existing
+  host params (b_position temporarily aliases shape until a distinct b_position host ID is
+  registered at P07/P16; never reuses `tone`/`level`).
+- Tests: b_off neutral, b_on adds energy, a_gain linear, a_oct doubles frequency (4 new).
+  75/75 CLAP, 80/80 standalone; dsp_gate 6 PASS/1 XFAIL(stereo P09)/0 fail; validator 36/0/8.
+- Warp (Bend+) and stereo unison and real bank selection (tide-original/tide-tuned) are P07.
+- Next: `prompts/07_bandlimited-warp-and-stereo-unison.md`.
+
+## Resume point (context checkpoint)
+
+Completed & committed: P01 46f8a78, P02 ea76ed5, P03 4d03624, P04 a926c70 (PARTIAL: vendor
+plugin.lock/state-handshake/CLAP TryLock BLOCKED, bulk GUI gestures gated), P05 095cb09,
+P06 (this commit). Remaining P07..P21 pending. Build/test recipe in COMMON_CONTRACT;
+staged artifacts work/dsp-stage/0N; gate checks/dsp_gate.c; playback needs patch-test.txt.
