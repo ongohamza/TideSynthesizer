@@ -1026,21 +1026,28 @@ impl Panel {
                 ),
             }
         };
+        // The PLAY visualizer fits the window exactly (no scrollbar); other pages
+        // scroll when their content exceeds the available height.
+        let page_wrapped: Element<'_, Message> = if self.ui.page == Page::Play && !settings_open {
+            nice_plug_iced::iced::widget::container(page_el).width(Fill).height(Fill).into()
+        } else {
+            nice_plug_iced::iced::widget::scrollable(page_el).height(Fill).into()
+        };
         let body: Element<'_, Message> = match layout.browser {
             layout::BrowserPlacement::TopStrip => nice_plug_iced::iced::widget::column![
                 shell::browser_top(p, &self.browser),
-                nice_plug_iced::iced::widget::scrollable(page_el).height(Fill),
+                page_wrapped,
             ]
             .spacing(p.panel_gap)
             .into(),
             layout::BrowserPlacement::LeftSidebar => nice_plug_iced::iced::widget::row![
                 shell::browser_sidebar(p, &self.browser),
-                nice_plug_iced::iced::widget::scrollable(page_el).height(Fill),
+                page_wrapped,
             ]
             .spacing(p.panel_gap)
             .into(),
             layout::BrowserPlacement::RightSidebar => nice_plug_iced::iced::widget::row![
-                nice_plug_iced::iced::widget::scrollable(page_el).height(Fill),
+                page_wrapped,
                 shell::browser_sidebar(p, &self.browser),
             ]
             .spacing(p.panel_gap)

@@ -68,8 +68,11 @@ def contrast(px, bg):
 
 def ring_aspect(px, bg):
     xs, ys = [], []
-    for x in range(220, 1060, 2):
-        for y in range(235, 560, 2):
+    # Scan the visualizer body only (above the full-width PLAY divider bar, which
+    # would otherwise inflate the bounding-box aspect). The PLAY page now fills the
+    # window exactly; the rings sit in the upper visual area.
+    for x in range(500, 780, 2):
+        for y in range(290, 430, 2):
             if max(abs(px[x, y][i] - bg[i]) for i in range(3)) > 60:
                 xs.append(x)
                 ys.append(y)
@@ -143,7 +146,7 @@ def main():
                 vis = contrast(h0, bg)
                 record(f"{name} visible contrast", vis > 200, f"ink_px={vis}")
                 if style == "aurora-rings" and scene == "midnight-matrix":
-                    asp = ring_aspect(h0, bg)
+                    asp = ring_aspect(i0, bg)
                     record(f"{name} rings circular", 0.75 <= asp <= 1.35, f"aspect={asp:.2f}")
         # Reduced motion: particle flicker frozen, slow ribbons only.
         i0, i1, h0, h1 = run_case(priv, "reduced", "midnight-matrix", "spectral-flow",

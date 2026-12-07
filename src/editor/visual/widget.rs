@@ -165,7 +165,7 @@ pub fn visual_element(
         };
         Shader::new(program)
             .width(Fill)
-            .height(nice_plug_iced::iced::Length::Fixed(430.0))
+            .height(Fill)
             .into()
     } else {
         // Canvas fallback: truthful spectrum + real waveform from the last
@@ -176,7 +176,7 @@ pub fn visual_element(
                 palette: *palette,
             })
             .width(Fill)
-            .height(430),
+            .height(Fill),
             super::super::widgets::mono(
                 "CANVAS FALLBACK - GPU shader path unavailable",
                 11,

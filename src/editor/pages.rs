@@ -458,10 +458,10 @@ pub fn play(
         ],
     )
     .width(Fill)
+    .height(Fill)
     .style(move |_| widgets::box_style(p.display, p.border, 8.0));
-    // Dominant visual area with a generous fixed height (the scrollable passes
-    // infinite vertical limits, so Fill would collapse). Prompt 03 replaces the
-    // fixture canvas with the real visualizer at this size.
+    // The PLAY page is not scrollable: the visual fills the exact remaining
+    // window height (bounded parent), so there is never a scrollbar.
     column![
         row![
             mono("PERFORMANCE", 12, p.muted),
@@ -481,6 +481,7 @@ pub fn play(
     .spacing(p.panel_gap)
     .padding(p.panel_padding as u16)
     .width(Fill)
+    .height(Fill)
     .into()
 }
 
