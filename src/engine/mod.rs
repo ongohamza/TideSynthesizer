@@ -268,6 +268,13 @@ impl Engine {
         self.rate
     }
 
+    /// Swap the immutable bank assets (seed/tuned). Cheap Arc pointer swap; the
+    /// assets are pre-built off-RT. Per-instance voices/phases are preserved.
+    pub fn set_bank(&mut self, tables: Arc<[[f32; N]]>, warp: Arc<warp::WarpTables>) {
+        self.tables = tables;
+        self.warp = warp;
+    }
+
     /// Device restart: re-derive rate-dependent state and clear transients.
     pub fn set_rate(&mut self, rate: f32) {
         self.rate = rate;

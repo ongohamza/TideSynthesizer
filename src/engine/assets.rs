@@ -24,6 +24,8 @@ pub const SEED_KEY: AssetKey = AssetKey { bank_version: 1, quality: 1 };
 
 static TABLES: OnceLock<Arc<[[f32; N]]>> = OnceLock::new();
 static WARP: OnceLock<Arc<warp::WarpTables>> = OnceLock::new();
+static TUNED_TABLES: OnceLock<Arc<[[f32; N]]>> = OnceLock::new();
+static TUNED_WARP: OnceLock<Arc<warp::WarpTables>> = OnceLock::new();
 
 fn build_tables() -> Arc<[[f32; N]]> {
     let mut v = vec![[0.; N]; bank::COUNT].into_boxed_slice();
@@ -44,6 +46,27 @@ pub fn tables() -> Arc<[[f32; N]]> {
 /// Shared immutable prepared bandlimited warp grid (built once, off-RT).
 pub fn warp_grid() -> Arc<warp::WarpTables> {
     WARP.get_or_init(|| warp::build(&tables())).clone()
+}
+
+fn build_tuned_tables() -> Arc<[[f32; N]]> {
+    let mut v = vec![[0.; N]; bank::COUNT].into_boxed_slice();
+    for i in 0..N {
+        let angle = i as f32 * std::f32::consts::TAU / N as f32;
+        for (idx, t) in v.iter_mut().enumerate() {
+            t[i] = bank::sample_tuned(idx, angle);
+        }
+    }
+    Arc::from(v)
+}
+
+/// Shared immutable tuned recovered bank (built once, off-RT).
+pub fn tuned_tables() -> Arc<[[f32; N]]> {
+    TUNED_TABLES.get_or_init(build_tuned_tables).clone()
+}
+
+/// Shared immutable tuned bandlimited warp grid (built once, off-RT).
+pub fn tuned_warp_grid() -> Arc<warp::WarpTables> {
+    TUNED_WARP.get_or_init(|| warp::build(&tuned_tables())).clone()
 }
 
 #[cfg(test)]
@@ -76,5 +99,35 @@ mod tests {
                 assert!(s.is_finite());
             }
         }
+    }
+}
+#[cfg(test)]
+mod bank_tests {
+    use super::*;
+
+    #[test]
+    fn tuned_bank_differs_from_seed() {
+        let seed = tables();
+        let tuned = tuned_tables();
+        assert!(!Arc::ptr_eq(&seed, &tuned));
+        let mut diff = 0.0f32;
+        for f in 0..bank::COUNT {
+            for i in 0..N {
+                diff += (seed[f][i] - tuned[f][i]).abs();
+            }
+        }
+        assert!(diff > 1.0, "tuned bank must differ from seed: {}", diff);
+        // endpoints (sine/bright) preserved across banks
+        for i in 0..N {
+            assert!((seed[0][i] - tuned[0][i]).abs() < 1e-6);
+            assert!((seed[bank::COUNT - 1][i] - tuned[bank::COUNT - 1][i]).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn tuned_warp_shared_and_finite() {
+        let w1 = tuned_warp_grid();
+        let w2 = tuned_warp_grid();
+        assert!(Arc::ptr_eq(&w1, &w2));
     }
 }

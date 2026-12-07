@@ -183,6 +183,8 @@ pub struct PerfInput {
     pub ui_bend: AtomicU32,
     /// UI mod wheel latched [0,1] (f32 bits).
     pub mod_wheel: AtomicU32,
+    /// Selected bank: 0=seed (tide-original), 1=tuned recovered.
+    pub bank: AtomicU32,
 }
 
 impl PerfInput {
@@ -191,4 +193,6 @@ impl PerfInput {
     pub fn set_mod_wheel(&self, v: f32) { self.mod_wheel.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed); }
     pub fn ui_bend(&self) -> f32 { f32::from_bits(self.ui_bend.load(Ordering::Relaxed)) }
     pub fn mod_wheel(&self) -> f32 { f32::from_bits(self.mod_wheel.load(Ordering::Relaxed)) }
+    pub fn set_bank(&self, b: u32) { self.bank.store(b.min(1), Ordering::Relaxed); }
+    pub fn bank(&self) -> u32 { self.bank.load(Ordering::Relaxed).min(1) }
 }

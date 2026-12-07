@@ -392,6 +392,7 @@ pub struct Tide {
     pub process_mode: ProcessMode,
     /// GUI -> engine transient wheel input (shared with the editor Panel).
     perf: Arc<engine::telemetry::PerfInput>,
+    last_bank: u32,
 }
 
 impl Drop for Tide {
@@ -559,6 +560,7 @@ impl Default for Tide {
             mode_delay: None,
             process_mode: ProcessMode::Realtime,
             perf: engine::telemetry::PerfInput::new(),
+            last_bank: 0,
         }
     }
 }
@@ -951,6 +953,16 @@ impl Plugin for Tide {
         // Apply transient GUI wheel input (lock-free read; pitch springs via GUI).
         self.engine.set_ui_bend(self.perf.ui_bend());
         self.engine.set_mod_wheel(self.perf.mod_wheel());
+        let bank = self.perf.bank();
+        if bank != self.last_bank {
+            let (t, w) = if bank == 1 {
+                (engine::assets::tuned_tables(), engine::assets::tuned_warp_grid())
+            } else {
+                (engine::assets::tables(), engine::assets::warp_grid())
+            };
+            self.engine.set_bank(t, w);
+            self.last_bank = bank;
+        }
         let cb_start = std::time::Instant::now();
         let mut event = ctx.next_event();
         let mut peak_l = 0f32;

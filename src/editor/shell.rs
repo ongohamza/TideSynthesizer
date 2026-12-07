@@ -10,7 +10,7 @@ use super::model::{
 };
 use super::theme::Palette;
 use super::widgets::{
-    self, action, body, color, inactive_notice, knob_observed, meter_idle, mono, note, panel, pill, tab,
+    self, action, body, color, knob_observed, meter_idle, mono, note, panel, pill, tab,
 };
 use super::Message;
 use crate::Controls;
@@ -304,7 +304,7 @@ pub fn footer(p: &Palette, ui: &UiState, d: FooterData) -> Element<'static, Mess
         Space::new().width(14),
         mono(&clip, 11, clip_color),
         Space::new().width(Fill),
-        inactive_notice(p),
+        mono("FAST ENGINE", 10, p.muted),
     ]
     .align_y(nice_plug_iced::iced::Center)
     .padding([4, 12])

@@ -82,6 +82,8 @@ pub enum Message {
     Wheel { kind: u8, value: f32, released: bool },
     /// Preset browser action.
     Preset(PresetAction),
+    /// Select oscillator bank (0=seed, 1=tuned); shared by both oscs.
+    SetBank(u32),
     Poll,
 }
 
@@ -584,6 +586,9 @@ impl Panel {
             Message::Preset(action) => {
                 self.handle_preset(action);
             }
+            Message::SetBank(b) => {
+                self.perf.set_bank(b);
+            }
             Message::Poke(_) => {}
             Message::Poll => {
                 #[cfg(feature = "standalone")]
@@ -820,6 +825,7 @@ impl Panel {
     fn load_preset_by_id(&mut self, id: &str) {
         if let Some(patch) = self.browser.presets.iter().find(|p| p.id == id).cloned() {
             self.apply_patch_scalars(&patch);
+            self.perf.set_bank(if patch.bank_id == crate::patch::TUNED_BANK { 1 } else { 0 });
             self.browser.current_id = Some(id.into());
             self.browser.clear_dirty();
         }
@@ -998,7 +1004,7 @@ impl Panel {
         } else {
             match self.ui.page {
                 Page::Play => pages::play(p, &self.ui, &self.controls, &self.snapshots, self.shader_ok),
-                Page::Synth => pages::synth(p, &self.controls, layout.synth),
+                Page::Synth => pages::synth(p, &self.controls, layout.synth, self.perf.bank()),
                 Page::Fx => pages::fx(p, &self.controls),
                 Page::Mod => pages::mod_page(p, &self.controls),
                 Page::Arp => pages::arp(p, &self.controls),
