@@ -512,34 +512,60 @@ pub fn meter_idle(p: &Palette) -> Element<'static, Message> {
 
 struct WheelBar {
     p: Palette,
+    kind: u8,
+    value: f32,
 }
 
+#[derive(Default)]
+struct WheelState { dragging: bool }
+
 impl canvas::Program<Message> for WheelBar {
-    type State = ();
-    fn draw(
-        &self,
-        _: &(),
-        renderer: &iced::Renderer,
-        _: &iced::Theme,
-        rect: Rectangle,
-        _: iced::mouse::Cursor,
-    ) -> Vec<canvas::Geometry> {
+    type State = WheelState;
+    fn draw(&self, _: &WheelState, renderer: &iced::Renderer, _: &iced::Theme, rect: Rectangle, _: iced::mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut f = canvas::Frame::new(renderer, rect.size());
         f.fill_rectangle(Point::ORIGIN, rect.size(), color(self.p.display));
-        f.fill_rectangle(
-            Point::new(0., rect.height * 0.4),
-            Size::new(rect.width, 6.),
-            color(self.p.muted),
-        );
+        // thumb position: pitch center=0.5, mod bottom=0
+        let frac = if self.kind == 0 { (self.value + 1.0) / 2.0 } else { self.value };
+        let y = rect.height * (1.0 - frac.clamp(0.0, 1.0));
+        f.fill_rectangle(Point::new(0., y - 3.), Size::new(rect.width, 6.), color(self.p.accent));
         vec![f.into_geometry()]
+    }
+    fn update(&self, state: &mut WheelState, event: &canvas::Event, rect: Rectangle, cursor: iced::mouse::Cursor) -> Option<canvas::Action<Message>> {
+        use nice_plug_iced::iced::mouse;
+        let pos = cursor.position_in(rect)?;
+        let publish = |m: Message| Some(canvas::Action::publish(m).and_capture());
+        let value_at = |y: f32| -> f32 {
+            let frac = (1.0 - y / rect.height).clamp(0.0, 1.0);
+            if self.kind == 0 { frac * 2.0 - 1.0 } else { frac }
+        };
+        match event {
+            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                state.dragging = true;
+                publish(Message::Wheel { kind: self.kind, value: value_at(pos.y), released: false })
+            }
+            canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) if state.dragging =>
+                publish(Message::Wheel { kind: self.kind, value: value_at(pos.y), released: false }),
+            canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                state.dragging = false;
+                // pitch springs to center; mod latches at current value
+                publish(Message::Wheel { kind: self.kind, value: value_at(pos.y), released: self.kind == 0 })
+            }
+            canvas::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                let d = match delta { mouse::ScrollDelta::Lines { y, .. } => *y, mouse::ScrollDelta::Pixels { y, .. } => *y / 20.0 };
+                let nv = (self.value + d * 0.05).clamp(if self.kind == 0 { -1.0 } else { 0.0 }, 1.0);
+                publish(Message::Wheel { kind: self.kind, value: nv, released: false })
+            }
+            _ => None,
+        }
     }
 }
 
-/// An inert pitch/mod wheel.
-pub fn wheel(p: &Palette, id: ControlId) -> Element<'static, Message> {
-    let bar = canvas(WheelBar { p: *p }).width(16).height(70);
+/// A live pitch/mod wheel. Pitch springs to center on release; mod latches.
+pub fn wheel(p: &Palette, id: ControlId, value: f32) -> Element<'static, Message> {
+    let kind = if id == ControlId::WheelPitch { 0 } else { 1 };
+    let bar = canvas(WheelBar { p: *p, kind, value }).width(16).height(70);
     let col = column![bar, mono(id.label(), 9, p.muted)].spacing(2);
-    hint_tooltip(p, col, format!("{} wheel — inactive", id.label()))
+    hint_tooltip(p, col, format!("{} wheel — drag / wheel", id.label()))
 }
 
 /// The single restrained "Sound controls inactive" notice.

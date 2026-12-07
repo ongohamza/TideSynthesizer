@@ -390,6 +390,8 @@ pub struct Tide {
     mode_delay: Option<protected::mode::OfflineCompensation>,
     /// Host processing mode observed at activation (Realtime/Buffered/Offline).
     pub process_mode: ProcessMode,
+    /// GUI -> engine transient wheel input (shared with the editor Panel).
+    perf: Arc<engine::telemetry::PerfInput>,
 }
 
 impl Drop for Tide {
@@ -556,6 +558,7 @@ impl Default for Tide {
             last_latency: 0,
             mode_delay: None,
             process_mode: ProcessMode::Realtime,
+            perf: engine::telemetry::PerfInput::new(),
         }
     }
 }
@@ -784,6 +787,7 @@ impl Plugin for Tide {
         // Share the producer slot, cancel state and snapshot queue with the
         // editor; the build closure only clones Sync handles.
         let producer_slot = self.note_producer_slot.clone();
+        let perf = self.perf.clone();
         let cancel = self.note_cancel.clone();
         let snapshots = self.snapshots.clone();
         let clock = self.clock.clone();
@@ -797,6 +801,7 @@ impl Plugin for Tide {
             move |s, c| {
                 let telemetry = telemetry.clone();
                 let producer_slot = producer_slot.clone();
+                let perf = perf.clone();
                 let cancel = cancel.clone();
                 let snapshots = snapshots.clone();
                 let clock = clock.clone();
@@ -818,6 +823,7 @@ impl Plugin for Tide {
                         );
                         panel.snapshots = snapshots.clone();
                         panel.clock = clock.clone();
+                        panel.perf = perf.clone();
                         // Standalone audio settings: the editor receives only
                         // the controller handle + status (never live devices).
                         #[cfg(feature = "standalone")]
@@ -942,6 +948,9 @@ impl Plugin for Tide {
                 }
             }
         }
+        // Apply transient GUI wheel input (lock-free read; pitch springs via GUI).
+        self.engine.set_ui_bend(self.perf.ui_bend());
+        self.engine.set_mod_wheel(self.perf.mod_wheel());
         let cb_start = std::time::Instant::now();
         let mut event = ctx.next_event();
         let mut peak_l = 0f32;

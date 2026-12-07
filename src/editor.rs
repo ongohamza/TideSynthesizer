@@ -78,6 +78,10 @@ pub enum Message {
     /// A gesture on any host param by stable ID (covers indexed MOD rows, enums,
     /// ints, bools — every live control).
     ParamGestureById(String, GestureAction),
+    /// Performance wheel: kind 0=pitch (spring center on release), 1=mod (latch).
+    Wheel { kind: u8, value: f32, released: bool },
+    /// Preset browser action.
+    Preset(PresetAction),
     Poll,
 }
 
@@ -92,6 +96,18 @@ pub enum GestureAction {
     Toggle,
     /// Discrete step (enum/int): +1 / -1 via the param's normalized step API.
     Step(i32),
+}
+
+/// Preset browser/header actions.
+#[derive(Debug, Clone)]
+pub enum PresetAction {
+    Prev,
+    Next,
+    Favorite,
+    Select(String),
+    Category(crate::patch::Category),
+    Search(String),
+    Save,
 }
 
 pub fn presets_name() -> &'static str {
@@ -130,6 +146,10 @@ pub struct Panel {
     /// devices.
     pub clock: Arc<crate::engine::telemetry::Clock>,
     pub ui: UiState,
+    /// GUI -> engine transient wheel input (shared with the plugin adapter).
+    pub perf: Arc<crate::engine::telemetry::PerfInput>,
+    /// Real preset browser state (factory list, filter, favorites, dirty).
+    pub browser: crate::patch::Browser,
 }
 
 impl Drop for Panel {
@@ -164,6 +184,8 @@ impl Panel {
             audio: None,
             clock: crate::engine::telemetry::Clock::new(48000),
             ui: UiState::default(),
+            perf: crate::engine::telemetry::PerfInput::new(),
+            browser: crate::patch::Browser::new(),
         }
     }
 
@@ -550,6 +572,18 @@ impl Panel {
             Message::ParamGestureById(id, action) => {
                 self.apply_gesture(&id, action);
             }
+            Message::Wheel { kind, value, released } => {
+                if kind == 0 {
+                    // pitch wheel springs to center on release/cancel
+                    self.perf.set_ui_bend(if released { 0.0 } else { value });
+                } else {
+                    // mod wheel latches (no spring)
+                    self.perf.set_mod_wheel(value);
+                }
+            }
+            Message::Preset(action) => {
+                self.handle_preset(action);
+            }
             Message::Poke(_) => {}
             Message::Poll => {
                 #[cfg(feature = "standalone")]
@@ -756,6 +790,139 @@ impl Panel {
         self.controls.param_map().into_iter().find(|(pid, _, _)| pid == id).map(|(_, ptr, _)| ptr)
     }
 
+    /// Preset browser/header actions. Navigation wraps the filtered list; loading
+    /// a patch applies its scalar base values through the host boundary (coherent
+    /// commit). Category/search change the filter only (never load).
+    fn handle_preset(&mut self, action: PresetAction) {
+        match action {
+            PresetAction::Prev => {
+                if let Some(id) = self.browser.navigate(false) { self.load_preset_by_id(&id); }
+            }
+            PresetAction::Next => {
+                if let Some(id) = self.browser.navigate(true) { self.load_preset_by_id(&id); }
+            }
+            PresetAction::Favorite => {
+                if let Some(id) = self.browser.current_id.clone() { self.browser.toggle_favorite(&id); }
+            }
+            PresetAction::Select(id) => {
+                if self.browser.select(&id) { self.load_preset_by_id(&id); }
+            }
+            PresetAction::Category(c) => { self.browser.category = c; }
+            PresetAction::Search(q) => { self.browser.query = q; }
+            PresetAction::Save => {
+                let patch = self.capture_current_patch();
+                let name = self.browser.current().map(|p| p.name.clone()).unwrap_or_else(|| "User".into());
+                let _ = self.browser.save_as(patch, &name);
+            }
+        }
+    }
+
+    fn load_preset_by_id(&mut self, id: &str) {
+        if let Some(patch) = self.browser.presets.iter().find(|p| p.id == id).cloned() {
+            self.apply_patch_scalars(&patch);
+            self.browser.current_id = Some(id.into());
+            self.browser.clear_dirty();
+        }
+    }
+
+    /// Capture the live controls into a patch (for Save).
+    fn capture_current_patch(&self) -> crate::patch::Patch {
+        let mut patch = crate::patch::Patch::default();
+        patch.id = "user".into();
+        patch.name = "User".into();
+        // read scalar params via ParamPtr into the patch params map is handled by
+        // the plugin-side capture; here we snapshot the sound params we can read.
+        let sp = &mut patch.params;
+        let map = self.controls.param_map();
+        let get = |id: &str| -> f32 {
+            map.iter().find(|(i, _, _)| i == id)
+                .map(|(_, ptr, _)| unsafe { ptr.modulated_plain_value() })
+                .unwrap_or(0.0)
+        };
+        sp.shape = get("shape"); sp.attack = get("attack"); sp.release = get("release");
+        sp.tone = get("tone"); sp.level = get("level"); sp.env_decay = get("env_decay");
+        sp.env_sustain = get("env_sustain"); sp.filter_resonance = get("filter_resonance");
+        sp.filter_drive = get("filter_drive"); sp.filter_mix = get("filter_mix");
+        sp.lfo_hz = get("lfo_hz"); sp.lfo_phase = get("lfo_phase"); sp.lfo_smooth = get("lfo_smooth");
+        sp.a_oct = get("a_oct"); sp.a_semi = get("a_semi"); sp.a_fine = get("a_fine");
+        sp.a_warp = get("a_warp"); sp.a_gain = get("a_gain");
+        sp.b_oct = get("b_oct"); sp.b_semi = get("b_semi"); sp.b_fine = get("b_fine");
+        sp.b_warp = get("b_warp"); sp.b_gain = get("b_gain");
+        sp.chorus_rate = get("chorus_rate"); sp.chorus_depth = get("chorus_depth"); sp.chorus_mix = get("chorus_mix");
+        sp.delay_time = get("delay_time"); sp.delay_feedback = get("delay_feedback"); sp.delay_mix = get("delay_mix");
+        sp.reverb_size = get("reverb_size"); sp.reverb_damp = get("reverb_damp"); sp.reverb_mix = get("reverb_mix");
+        sp.macro_motion = get("macro_motion"); sp.macro_tone = get("macro_tone");
+        sp.macro_space = get("macro_space"); sp.macro_texture = get("macro_texture");
+        patch
+    }
+
+    /// Apply a patch's scalar base values through the host boundary (one coherent
+    /// begin/set/end per param). Structural routes/arp applied by ID too.
+    fn apply_patch_scalars(&mut self, patch: &crate::patch::Patch) {
+        let sp = &patch.params;
+        let pairs: &[(&str, f32)] = &[
+            ("shape", sp.shape), ("attack", sp.attack), ("release", sp.release),
+            ("tone", sp.tone), ("level", sp.level), ("env_decay", sp.env_decay),
+            ("env_sustain", sp.env_sustain), ("filter_resonance", sp.filter_resonance),
+            ("filter_drive", sp.filter_drive), ("filter_mix", sp.filter_mix),
+            ("lfo_hz", sp.lfo_hz), ("lfo_phase", sp.lfo_phase), ("lfo_smooth", sp.lfo_smooth),
+            ("a_oct", sp.a_oct), ("a_semi", sp.a_semi), ("a_fine", sp.a_fine),
+            ("a_warp", sp.a_warp), ("a_gain", sp.a_gain),
+            ("b_oct", sp.b_oct), ("b_semi", sp.b_semi), ("b_fine", sp.b_fine),
+            ("b_warp", sp.b_warp), ("b_gain", sp.b_gain),
+            ("chorus_rate", sp.chorus_rate), ("chorus_depth", sp.chorus_depth), ("chorus_mix", sp.chorus_mix),
+            ("delay_time", sp.delay_time), ("delay_feedback", sp.delay_feedback), ("delay_mix", sp.delay_mix),
+            ("reverb_size", sp.reverb_size), ("reverb_damp", sp.reverb_damp), ("reverb_mix", sp.reverb_mix),
+            ("macro_motion", sp.macro_motion), ("macro_tone", sp.macro_tone),
+            ("macro_space", sp.macro_space), ("macro_texture", sp.macro_texture),
+        ];
+        for (id, plain) in pairs {
+            if let Some(ptr) = self.resolve_ptr(id) {
+                let norm = unsafe { ptr.preview_normalized(*plain) };
+                self.boundary.begin(id);
+                self.boundary.set_normalized(id, norm);
+                self.boundary.end(id);
+            }
+        }
+        // bool/enum/int params by normalized step from plain value
+        let discrete: &[(&str, f32)] = &[
+            ("a_on", sp.a_on as u8 as f32), ("b_on", sp.b_on as u8 as f32),
+            ("lfo_on", sp.lfo_on as u8 as f32), ("lfo_sync", sp.lfo_sync as u8 as f32),
+            ("filter_mode", sp.filter_mode as f32), ("lfo_shape", sp.lfo_shape as f32),
+            ("a_uni", sp.a_uni as f32), ("b_uni", sp.b_uni as f32),
+            ("chorus_on", sp.chorus_on as u8 as f32), ("delay_on", sp.delay_on as u8 as f32),
+            ("reverb_on", sp.reverb_on as u8 as f32), ("filter_on", true as u8 as f32),
+            ("env_on", true as u8 as f32), ("pitch_range", sp.pitch_range as f32),
+            ("arp_on", patch.arp.on as u8 as f32), ("arp_dir", patch.arp.dir as f32),
+            ("arp_div", patch.arp.div as f32), ("arp_oct", patch.arp.oct as f32),
+            ("arp_gate", patch.arp.gate),
+        ];
+        for (id, plain) in discrete {
+            if let Some(ptr) = self.resolve_ptr(id) {
+                let norm = unsafe { ptr.preview_normalized(*plain) };
+                self.boundary.begin(id);
+                self.boundary.set_normalized(id, norm);
+                self.boundary.end(id);
+            }
+        }
+        for i in 0..8 {
+            let r = &patch.routes[i];
+            for (id, plain) in [
+                (format!("mod_en_{i}"), r.enabled as u8 as f32),
+                (format!("mod_src_{i}"), r.source as f32),
+                (format!("mod_dst_{i}"), r.dest as f32),
+                (format!("mod_depth_{i}"), r.depth),
+            ] {
+                if let Some(ptr) = self.resolve_ptr(&id) {
+                    let norm = unsafe { ptr.preview_normalized(plain) };
+                    self.boundary.begin(&id);
+                    self.boundary.set_normalized(&id, norm);
+                    self.boundary.end(&id);
+                }
+            }
+        }
+    }
+
     /// Unified live-control gesture dispatch through the host boundary. Works for
     /// float (drag/set), bool (toggle), enum/int (step), and reset-to-default.
     /// The standalone setter path is a lock-free queue (no audio-callback lock).
@@ -846,28 +1013,28 @@ impl Panel {
         };
         let body: Element<'_, Message> = match layout.browser {
             layout::BrowserPlacement::TopStrip => nice_plug_iced::iced::widget::column![
-                shell::browser_top(p),
+                shell::browser_top(p, &self.browser),
                 nice_plug_iced::iced::widget::scrollable(page_el).height(Fill),
             ]
             .spacing(p.panel_gap)
             .into(),
             layout::BrowserPlacement::LeftSidebar => nice_plug_iced::iced::widget::row![
-                shell::browser_sidebar(p),
+                shell::browser_sidebar(p, &self.browser),
                 nice_plug_iced::iced::widget::scrollable(page_el).height(Fill),
             ]
             .spacing(p.panel_gap)
             .into(),
             layout::BrowserPlacement::RightSidebar => nice_plug_iced::iced::widget::row![
                 nice_plug_iced::iced::widget::scrollable(page_el).height(Fill),
-                shell::browser_sidebar(p),
+                shell::browser_sidebar(p, &self.browser),
             ]
             .spacing(p.panel_gap)
             .into(),
         };
         let keyboard_row = nice_plug_iced::iced::widget::row![
-            widgets::wheel(p, ControlId::WheelPitch),
+            widgets::wheel(p, ControlId::WheelPitch, self.perf.ui_bend()),
             Space::new().width(4),
-            widgets::wheel(p, ControlId::WheelMod),
+            widgets::wheel(p, ControlId::WheelMod, self.perf.mod_wheel()),
             Space::new().width(8),
             nice_plug_iced::iced::widget::canvas(Keyboard::new(
                 self.telemetry.clone(),
@@ -880,7 +1047,7 @@ impl Panel {
         .padding([0u16, p.panel_padding as u16]);
         nice_plug_iced::iced::widget::container(
             nice_plug_iced::iced::widget::column![
-                shell::header(p, &self.ui, &self.controls),
+                shell::header(p, &self.ui, &self.controls, &self.browser),
                 shell::nav(p, &self.ui),
                 body,
                 keyboard_row,

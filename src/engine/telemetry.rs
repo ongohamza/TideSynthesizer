@@ -174,3 +174,21 @@ impl Telemetry {
         self.publish(&[0, 0], &[0, 0], 0, 0.0, 0.0, 0.0, 0.0);
     }
 }
+
+/// GUI -> engine performance input (transient wheels). Lock-free atomics written
+/// by the editor, read once per callback by the adapter. Never serialized.
+#[derive(Debug, Default)]
+pub struct PerfInput {
+    /// UI pitch wheel normalized [-1,1] (f32 bits), springs to 0 on release.
+    pub ui_bend: AtomicU32,
+    /// UI mod wheel latched [0,1] (f32 bits).
+    pub mod_wheel: AtomicU32,
+}
+
+impl PerfInput {
+    pub fn new() -> Arc<Self> { Arc::new(Self::default()) }
+    pub fn set_ui_bend(&self, v: f32) { self.ui_bend.store(v.clamp(-1.0, 1.0).to_bits(), Ordering::Relaxed); }
+    pub fn set_mod_wheel(&self, v: f32) { self.mod_wheel.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed); }
+    pub fn ui_bend(&self) -> f32 { f32::from_bits(self.ui_bend.load(Ordering::Relaxed)) }
+    pub fn mod_wheel(&self) -> f32 { f32::from_bits(self.mod_wheel.load(Ordering::Relaxed)) }
+}

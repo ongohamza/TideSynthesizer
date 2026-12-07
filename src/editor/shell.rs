@@ -10,7 +10,7 @@ use super::model::{
 };
 use super::theme::Palette;
 use super::widgets::{
-    self, action, body, inactive_notice, knob_observed, meter_idle, mono, note, panel, pill, tab,
+    self, action, body, color, inactive_notice, knob_observed, meter_idle, mono, note, panel, pill, tab,
 };
 use super::Message;
 use crate::Controls;
@@ -27,7 +27,7 @@ use nice_plug::wrapper::standalone::controller::{
     AudioPhase, BackendId, BufferRequest, StreamState,
 };
 use nice_plug_iced::iced::{
-    Element, Fill,
+    Border, Element, Fill,
     widget::{button, column, container, row, scrollable, space::Space, text_editor},
 };
 
@@ -82,26 +82,36 @@ fn inert_button(p: &Palette, _id: ControlId, glyph: &str) -> Element<'static, Me
         .into()
 }
 
-pub fn header(p: &Palette, ui: &UiState, controls: &Controls) -> Element<'static, Message> {
+pub fn header(p: &Palette, ui: &UiState, controls: &Controls, browser: &crate::patch::Browser) -> Element<'static, Message> {
     let logo = row![body("TIDE", 26, p.text), mono("WAVETABLE SYNTH", 11, p.muted)].spacing(10);
     let scene = mono(
         format!("{:02} / {}", scene_number(ui.scene), ui.scene.name().to_uppercase()),
         12,
         p.muted,
     );
+    let cur_name = browser.current().map(|p| p.name.clone()).unwrap_or_else(|| "Init".into());
+    let dirty = if browser.dirty { " •" } else { "" };
+    let fav = browser.current_id.as_ref().map(|id| browser.is_favorite(id)).unwrap_or(false);
     let preset = row![
-        inert_button(p, ControlId::PresetPrev, "‹"),
-        container(body(current_preset(), 15, p.text)).padding([4, 24]),
-        inert_button(p, ControlId::Favorite, "☆"),
-        inert_button(p, ControlId::PresetNext, "›"),
+        action(p, "‹", Message::Preset(super::PresetAction::Prev)),
+        container(body(format!("{cur_name}{dirty}"), 15, p.text)).padding([4, 24]),
+        action(p, if fav { "★" } else { "☆" }, Message::Preset(super::PresetAction::Favorite)),
+        action(p, "›", Message::Preset(super::PresetAction::Next)),
     ]
     .spacing(6);
-    let master = knob_observed(
-        p,
-        ControlId::MasterLevel,
-        observed_fmt(ControlId::MasterLevel, controls),
-        34.0,
-    );
+    let master = {
+        use nice_plug::params::Params;
+        let ptr = controls.param_map().into_iter().find(|(i, _, _)| i == "level").map(|(_, ptr, _)| ptr);
+        if let Some(ptr) = ptr {
+            unsafe {
+                let frac = ptr.modulated_normalized_value();
+                let readout = ptr.normalized_value_to_string(frac, true);
+                widgets::knob_live(p, "level", "MASTER", frac, readout, 34.0)
+            }
+        } else {
+            knob_observed(p, ControlId::MasterLevel, observed_fmt(ControlId::MasterLevel, controls), 34.0)
+        }
+    };
     let meters = meter_idle(p);
     row![
         logo,
@@ -138,69 +148,76 @@ pub fn nav(p: &Palette, ui: &UiState) -> Element<'static, Message> {
 }
 
 /// Category pills for the preset browser (presentation-only).
-fn browser_categories(p: &Palette, vertical: bool) -> Element<'static, Message> {
+fn browser_categories(p: &Palette, vertical: bool, browser: &crate::patch::Browser) -> Element<'static, Message> {
+    use crate::patch::Category;
     let cats = [
-        (ControlId::BrowserCatAll, "All Sounds"),
-        (ControlId::BrowserCatPads, "Pads"),
-        (ControlId::BrowserCatKeys, "Keys"),
-        (ControlId::BrowserCatBass, "Bass"),
-        (ControlId::BrowserCatLeads, "Leads"),
-        (ControlId::BrowserCatTextures, "Textures"),
+        (Category::All, "All Sounds"),
+        (Category::Pads, "Pads"),
+        (Category::Keys, "Keys"),
+        (Category::Bass, "Bass"),
+        (Category::Leads, "Leads"),
+        (Category::Textures, "Textures"),
     ];
     let rows: Vec<Element<'static, Message>> = cats
         .iter()
-        .enumerate()
-        .map(|(i, (id, label))| {
-            pill(p, label, i == 0, Message::Poke(*id))
-        })
+        .map(|(c, label)| pill(p, label, *c == browser.category, Message::Preset(super::PresetAction::Category(*c))))
         .collect();
-    if vertical {
-        column(rows).spacing(4).into()
-    } else {
-        row(rows).spacing(4).into()
-    }
+    if vertical { column(rows).spacing(4).into() } else { row(rows).spacing(4).into() }
 }
 
-fn browser_preset_list(p: &Palette, vertical: bool) -> Element<'static, Message> {
-    let current = current_preset();
+fn browser_preset_list(p: &Palette, vertical: bool, browser: &crate::patch::Browser) -> Element<'static, Message> {
     let p = *p;
-    let init = container(body("Init", 12, p.display_text))
-        .padding([3, 10])
-        .style(move |_| widgets::box_style(p.display, p.border, 4.0));
-    let picked = container(body(current, 12, p.selection_text))
-        .padding([3, 10])
-        .style(move |_| widgets::box_style(p.selection, p.accent, 4.0));
-    if vertical {
-        column![init, picked].spacing(4).into()
-    } else {
-        row![init, picked].spacing(6).into()
+    let list = browser.filtered();
+    let rows: Vec<Element<'static, Message>> = list.iter().map(|patch| {
+        let active = browser.current_id.as_deref() == Some(patch.id.as_str());
+        let fav = browser.is_favorite(&patch.id);
+        let label = format!("{}{}", if fav { "★ " } else { "" }, patch.name);
+        let id = patch.id.clone();
+        let el = container(body(label, 12, if active { p.selection_text } else { p.display_text }))
+            .padding([3, 10])
+            .style(move |_| widgets::box_style(if active { p.selection } else { p.display }, if active { p.accent } else { p.border }, 4.0));
+        button(el).padding(0).style(|_, _| button::Style::default())
+            .on_press(Message::Preset(super::PresetAction::Select(id))).into()
+    }).collect();
+    if rows.is_empty() {
+        return container(mono("No matching sounds", 11, p.muted)).padding([3, 10]).into();
     }
+    if vertical { column(rows).spacing(4).into() } else { row(rows).spacing(6).into() }
+}
+
+fn search_field(p: &Palette, browser: &crate::patch::Browser, width: impl Into<nice_plug_iced::iced::Length>) -> Element<'static, Message> {
+    let p = *p;
+    nice_plug_iced::iced::widget::text_input("Search sounds…", &browser.query)
+        .on_input(|q| Message::Preset(super::PresetAction::Search(q)))
+        .padding([4, 10])
+        .size(12)
+        .width(width)
+        .style(move |_, _| nice_plug_iced::iced::widget::text_input::Style {
+            background: color(p.display).into(),
+            border: Border { color: color(p.border), width: 1.0, radius: 4.0.into() },
+            icon: color(p.muted),
+            placeholder: color(p.display_muted),
+            value: color(p.display_text),
+            selection: color(p.selection),
+        })
+        .into()
 }
 
 /// Horizontal browser strip under the navigation.
-pub fn browser_top(p: &Palette) -> Element<'static, Message> {
+pub fn browser_top(p: &Palette, browser: &crate::patch::Browser) -> Element<'static, Message> {
     let p = *p;
+    let count = browser.filtered().len();
     row![
         mono("PRESET BROWSER", 12, p.muted),
         Space::new().width(10),
-        container(mono("Search sounds…", 12, p.display_muted))
-            .padding([4, 10])
-            .style(move |_| widgets::box_style(p.display, p.border, 4.0)),
+        search_field(&p, browser, 200),
         Space::new().width(Fill),
-        browser_categories(&p, false),
+        browser_categories(&p, false, browser),
         Space::new().width(Fill),
         row![
-            browser_preset_list(&p, false),
-            mono(
-                format!(
-                    "{} PRESET{}",
-                    super::preset_count(),
-                    if super::preset_count() == 1 { "" } else { "S" }
-                ),
-                11,
-                p.muted
-            ),
-            inert_button(&p, ControlId::BrowserInfo, "i"),
+            browser_preset_list(&p, false, browser),
+            mono(format!("{} PRESET{}", count, if count == 1 { "" } else { "S" }), 11, p.muted),
+            action(&p, "SAVE", Message::Preset(super::PresetAction::Save)),
         ]
         .spacing(6),
     ]
@@ -211,31 +228,19 @@ pub fn browser_top(p: &Palette) -> Element<'static, Message> {
 
 /// Vertical browser sidebar (Graphite / Ivory / Amber / Polar / Copper /
 /// Slate / Silver scenes).
-pub fn browser_sidebar(p: &Palette) -> Element<'static, Message> {
+pub fn browser_sidebar(p: &Palette, browser: &crate::patch::Browser) -> Element<'static, Message> {
     let p = *p;
+    let count = browser.filtered().len();
     container(
         column![
             mono("BROWSER", 13, p.muted),
-            container(mono("Search sounds…", 12, p.display_muted))
-                .width(Fill)
-                .padding([4, 10])
-                .style(move |_| widgets::box_style(p.display, p.border, 4.0)),
-            container(scrollable(browser_categories(&p, true)).height(220))
-                .width(Fill),
-            container(scrollable(browser_preset_list(&p, true)).height(Fill))
-                .width(Fill),
+            search_field(&p, browser, Fill),
+            container(scrollable(browser_categories(&p, true, browser)).height(220)).width(Fill),
+            container(scrollable(browser_preset_list(&p, true, browser)).height(Fill)).width(Fill),
             row![
-                mono(
-                    format!(
-                        "{} PRESET{}",
-                        super::preset_count(),
-                        if super::preset_count() == 1 { "" } else { "S" }
-                    ),
-                    11,
-                    p.muted
-                ),
+                mono(format!("{} PRESET{}", count, if count == 1 { "" } else { "S" }), 11, p.muted),
                 Space::new().width(Fill),
-                inert_button(&p, ControlId::BrowserInfo, "i"),
+                action(&p, "SAVE", Message::Preset(super::PresetAction::Save)),
             ]
             .align_y(nice_plug_iced::iced::Center),
         ]
@@ -249,10 +254,10 @@ pub fn browser_sidebar(p: &Palette) -> Element<'static, Message> {
 }
 
 #[allow(dead_code)]
-pub fn browser(placement: BrowserPlacement, p: &Palette) -> Element<'static, Message> {
+pub fn browser(placement: BrowserPlacement, p: &Palette, browser: &crate::patch::Browser) -> Element<'static, Message> {
     match placement {
-        BrowserPlacement::TopStrip => browser_top(p),
-        BrowserPlacement::LeftSidebar | BrowserPlacement::RightSidebar => browser_sidebar(p),
+        BrowserPlacement::TopStrip => browser_top(p, browser),
+        BrowserPlacement::LeftSidebar | BrowserPlacement::RightSidebar => browser_sidebar(p, browser),
     }
 }
 

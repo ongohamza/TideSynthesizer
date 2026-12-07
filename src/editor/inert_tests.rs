@@ -563,3 +563,42 @@ fn indexed_mod_row_enable_toggle() {
     assert!(c.iter().any(|x| x == "begin:mod_en_5"));
     assert!(c.iter().any(|x| x.starts_with("set:mod_en_5:1")));
 }
+
+/// Prompt 17 sweep: pitch wheel springs to center on release; mod wheel latches.
+#[test]
+fn pitch_wheel_springs_mod_latches() {
+    let (mut panel, _calls, _rx) = make_panel(Spy::default());
+    let _ = panel.update(Message::Wheel { kind: 0, value: 0.8, released: false });
+    assert!((panel.perf.ui_bend() - 0.8).abs() < 1e-6);
+    let _ = panel.update(Message::Wheel { kind: 0, value: 0.8, released: true });
+    assert!(panel.perf.ui_bend().abs() < 1e-6, "pitch springs to center");
+    let _ = panel.update(Message::Wheel { kind: 1, value: 0.6, released: true });
+    assert!((panel.perf.mod_wheel() - 0.6).abs() < 1e-6, "mod latches");
+}
+
+/// Preset navigation wraps the filtered factory list and applies a patch through
+/// the boundary; category/search change the filter without loading.
+#[test]
+fn preset_navigation_applies_and_filter_does_not_load() {
+    let (mut panel, calls, _rx) = make_panel(Spy::default());
+    assert_eq!(panel.browser.presets.len(), 13);
+    let start = panel.browser.current_id.clone();
+    let _ = panel.update(Message::Preset(super::PresetAction::Next));
+    assert_ne!(panel.browser.current_id, start);
+    assert!(calls.lock().unwrap().iter().any(|c| c.starts_with("set:tone:")), "loading a preset writes params");
+    // category change alone does not navigate
+    let cur = panel.browser.current_id.clone();
+    calls.lock().unwrap().clear();
+    let _ = panel.update(Message::Preset(super::PresetAction::Category(crate::patch::Category::Bass)));
+    assert_eq!(panel.browser.current_id, cur);
+    assert_eq!(panel.browser.filtered().len(), 3);
+    assert!(calls.lock().unwrap().is_empty(), "category change must not load");
+}
+
+#[test]
+fn preset_save_adds_unique_user_patch() {
+    let (mut panel, _calls, _rx) = make_panel(Spy::default());
+    let before = panel.browser.presets.len();
+    let _ = panel.update(Message::Preset(super::PresetAction::Save));
+    assert_eq!(panel.browser.presets.len(), before + 1);
+}
