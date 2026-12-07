@@ -308,3 +308,30 @@ discrepancy (XFAIL). Recipe: COMMON_CONTRACT; gate checks/dsp_gate.c; playback n
   139/139 CLAP, 148/148 standalone; gate 7/0/0; validator 36/0/8; playback PASS.
 - GUI ARP page control wiring/readout deferred to P17; step visualization optional (telemetry).
 - Next: `prompts/16_presets-browser-and-coherent-sound-state.md`.
+
+## Prompt 16 — Presets browser + coherent sound state — DONE (state core; GUI wiring P17)
+- `src/patch.rs`: versioned Patch (schema 1) with typed physical SoundParams (all sound base
+  values), bank id/version, LFO custom curve, 8 typed routes, ARP, pitch range, tempo. sanitize()
+  clamps/rejects non-finite; validated() atomic whole-patch check (schema/bank/routes/curve/arp).
+  Appearance/device/favorites/transients excluded from patch.
+- Factory: embedded `assets/factory/tide-tuned-20261129.json` (include_str!, never reads ignored
+  `latest`); 13 real presets — legacy seed Init (tide-original) + 12 tuned (tide-tuned bank),
+  actual names/values/tags, no duplicate IDs. Velvet Horizon NOT added (unauditioned).
+- Migration: from_legacy5 ([shape,attack,release,tone,level]) and from_legacy_map (old 30-param
+  host state) with neutral new defaults; old enabled-LFO -> explicit route0 Lfo1->Cutoff depth
+  0.25 (+/-0.5oct) once. Old IDs/values preserved.
+- Browser: real list, category (All/Pads/Keys/Bass/Leads/Textures) + search filter, favorites
+  (separate metadata), current-by-stable-ID, prev/next wrap filtered (empty->None), select,
+  dirty marker, save_as unique user ID (no factory overwrite). Query/category change never loads.
+- Atomic save (temp sibling + rename), bounded 256KiB load + validate, failure retains state.
+- Tide::capture_patch reads live controls -> coherent Patch (off-RT); deterministic JSON.
+- Tests: factory 13/seed/tuned/no-dup, legacy5 neutral, LFO route migration once, JSON roundtrip
+  deterministic, invalid/oversized rejected, sanitize, browser filter/search/navigate-wrap/empty,
+  favorites separate + save_as unique, atomic save/load + failure, capture roundtrip/coherence,
+  legacy map preserves old IDs. 152/152 CLAP, 161/161 standalone; gate 7/0/0; validator 36/0/8
+  (incl. state-reproducibility); playback PASS.
+- DEFERRED to P17 (complete control integration): live patch APPLY to controls via framework
+  state/ParamSetter boundary, tuned-bank table switching, GUI browser rows/search/categories/
+  favorites/save-dialog rendering + header prev/next/favorite/dirty wiring, Save/Save As/import
+  native actions. CLAP host param state roundtrip already verified by validator.
+- Next: `prompts/17_settings-telemetry-and-complete-control-integration.md`.

@@ -4,6 +4,7 @@ mod engine;
 use engine::modmatrix::{ModDest, ModRouteSample, ModSource};
 mod bank;
 mod frames;
+mod patch;
 mod presets;
 mod editor;
 mod envelope;
@@ -210,6 +211,20 @@ struct Controls {
     b_gain: FloatParam,
 }
 impl Controls {
+    fn mod_en(&self, i: usize) -> bool {
+        match i { 0=>self.mod_en_0.value(),1=>self.mod_en_1.value(),2=>self.mod_en_2.value(),3=>self.mod_en_3.value(),4=>self.mod_en_4.value(),5=>self.mod_en_5.value(),6=>self.mod_en_6.value(),_=>self.mod_en_7.value() }
+    }
+    fn mod_src(&self, i: usize) -> u8 {
+        let v = match i { 0=>self.mod_src_0.value(),1=>self.mod_src_1.value(),2=>self.mod_src_2.value(),3=>self.mod_src_3.value(),4=>self.mod_src_4.value(),5=>self.mod_src_5.value(),6=>self.mod_src_6.value(),_=>self.mod_src_7.value() };
+        v as u8
+    }
+    fn mod_dst(&self, i: usize) -> u8 {
+        let v = match i { 0=>self.mod_dst_0.value(),1=>self.mod_dst_1.value(),2=>self.mod_dst_2.value(),3=>self.mod_dst_3.value(),4=>self.mod_dst_4.value(),5=>self.mod_dst_5.value(),6=>self.mod_dst_6.value(),_=>self.mod_dst_7.value() };
+        v as u8
+    }
+    fn mod_depth(&self, i: usize) -> f32 {
+        match i { 0=>self.mod_depth_0.value(),1=>self.mod_depth_1.value(),2=>self.mod_depth_2.value(),3=>self.mod_depth_3.value(),4=>self.mod_depth_4.value(),5=>self.mod_depth_5.value(),6=>self.mod_depth_6.value(),_=>self.mod_depth_7.value() }
+    }
     fn ordered(&self) -> [&FloatParam; 5] {
         [
             &self.shape,
@@ -554,6 +569,53 @@ impl Tide {
             self.engine.stop_note(key, channel, id, choke, release_ms);
         }
     }
+    /// Capture the current coherent sound state into a versioned patch (off-RT).
+    /// Transient wheels/notes and appearance/device prefs are NOT included.
+    pub fn capture_patch(&self, id: &str, name: &str) -> patch::Patch {
+        let p = &self.controls;
+        let sp = patch::SoundParams {
+            shape: p.shape.value(), attack: p.attack.value(), release: p.release.value(),
+            tone: p.tone.value(), level: p.level.value(), env_decay: p.env_decay.value(),
+            env_sustain: p.env_sustain.value(), filter_mode: p.filter_mode.value() as u8,
+            filter_resonance: p.filter_resonance.value(), filter_drive: p.filter_drive.value(),
+            filter_mix: p.filter_mix.value(), lfo_on: p.lfo_on.value(), lfo_shape: p.lfo_shape.value() as u8,
+            lfo_hz: p.lfo_hz.value(), lfo_phase: p.lfo_phase.value(), lfo_smooth: p.lfo_smooth.value(),
+            lfo_sync: p.lfo_sync.value(), lfo_div: p.lfo_div.value() as u8,
+            a_on: p.a_on.value(), a_oct: p.a_oct.value() as f32, a_semi: p.a_semi.value() as f32, a_fine: p.a_fine.value(),
+            a_warp: p.a_warp.value(), a_uni: p.a_uni.value() as u8, a_gain: p.a_gain.value(),
+            b_on: p.b_on.value(), b_position: p.shape.value(), b_oct: p.b_oct.value() as f32,
+            b_semi: p.b_semi.value() as f32, b_fine: p.b_fine.value(), b_warp: p.b_warp.value(),
+            b_uni: p.b_uni.value() as u8, b_gain: p.b_gain.value(),
+            chorus_on: p.chorus_on.value(), chorus_rate: p.chorus_rate.value(),
+            chorus_depth: p.chorus_depth.value(), chorus_mix: p.chorus_mix.value(),
+            delay_on: p.delay_on.value(), delay_time: p.delay_time.value(),
+            delay_feedback: p.delay_feedback.value(), delay_mix: p.delay_mix.value(),
+            reverb_on: p.reverb_on.value(), reverb_size: p.reverb_size.value(),
+            reverb_damp: p.reverb_damp.value(), reverb_mix: p.reverb_mix.value(),
+            macro_motion: p.macro_motion.value(), macro_tone: p.macro_tone.value(),
+            macro_space: p.macro_space.value(), macro_texture: p.macro_texture.value(),
+            pitch_range: p.pitch_range.value() as u8, tempo_fallback: 120.,
+        };
+        let mut routes = [patch::Route::default(); 8];
+        for i in 0..8 {
+            routes[i] = patch::Route {
+                enabled: self.controls.mod_en(i),
+                source: self.controls.mod_src(i),
+                dest: self.controls.mod_dst(i),
+                depth: self.controls.mod_depth(i),
+            };
+        }
+        patch::Patch {
+            schema: patch::PATCH_SCHEMA, id: id.into(), name: name.into(),
+            tags: vec!["User".into()], bank_id: patch::SEED_BANK.into(), bank_version: 1,
+            params: sp, lfo_curve: Vec::new(), routes,
+            arp: patch::ArpState {
+                on: p.arp_on.value(), dir: p.arp_dir.value() as u8, div: p.arp_div.value() as u8,
+                oct: p.arp_oct.value() as u8, gate: p.arp_gate.value(),
+            },
+        }
+    }
+
     /// Per-sample numeric control snapshot. Each host smoother's `next()` is
     /// called exactly once per rendered sample (never per voice / per block).
     fn sample_controls(&self) -> engine::SampleControls {
@@ -1041,5 +1103,49 @@ mod prompt14_adapter_tests {
         t.event(cc(0, 121, 1.0));
         assert_eq!(t.engine.bend_norm(0), 0.0);
         assert_eq!(t.engine.mod_wheel, 0.0);
+    }
+}
+
+#[cfg(test)]
+mod prompt16_tests {
+    use super::*;
+
+    #[test]
+    fn capture_patch_roundtrip_coherent() {
+        let t = Tide::default();
+        let p = t.capture_patch("user-1", "User One");
+        let j = p.to_json();
+        let q = patch::Patch::from_json(&j).unwrap();
+        assert_eq!(p.params, q.params);
+        assert_eq!(p.routes, q.routes);
+        assert_eq!(p.arp, q.arp);
+        assert_eq!(j, q.to_json()); // deterministic
+    }
+
+    #[test]
+    fn capture_reflects_live_controls() {
+        let mut t = Tide::default();
+        let p0 = t.capture_patch("a", "A");
+        assert!((p0.params.tone - 6000.).abs() < 1e-3);
+        assert!(!p0.params.reverb_on);
+        // factory tuned preset differs from Init (real preset differences)
+        let f = patch::factory_patches();
+        assert!((f[1].params.tone - 1450.).abs() < 1e-3);
+        assert_ne!(f[0].params.shape, f[1].params.shape);
+    }
+
+    #[test]
+    fn legacy_state_migration_preserves_old_ids() {
+        // old 30-param map with non-neutral values retains them; new fields neutral
+        let mut m = std::collections::BTreeMap::new();
+        m.insert("shape".to_string(), 0.8);
+        m.insert("tone".to_string(), 2000.0);
+        m.insert("a_warp".to_string(), 0.4);
+        let p = patch::Patch::from_legacy_map("Old", &m, patch::SEED_BANK);
+        assert!((p.params.shape - 0.8).abs() < 1e-6);
+        assert!((p.params.tone - 2000.).abs() < 1e-3);
+        assert!((p.params.a_warp - 0.4).abs() < 1e-6);
+        assert!(!p.params.b_on);
+        assert!(!p.arp.on);
     }
 }

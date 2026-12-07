@@ -1,0 +1,633 @@
+//! Versioned coherent patch model + factory/user presets + browser (Prompt 16).
+//!
+//! Patch = persistent sound base values (typed physical units), bank id/version,
+//! LFO custom curve, eight modulation routes, ARP, pitch range, internal tempo.
+//! Appearance/device preferences, favorites metadata and transient wheels/notes
+//! are SEPARATE and never serialized into a patch. Legacy five-value arrays and
+//! older 30-parameter host state migrate with neutral defaults; an old enabled
+//! LFO migrates once into explicit route 0 (+/-0.5 octave). All file IO and
+//! validation happen off the audio thread with a bounded file size.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const PATCH_SCHEMA: u32 = 1;
+pub const MAX_PATCH_BYTES: usize = 256 * 1024;
+pub const SEED_BANK: &str = "tide-original";
+pub const TUNED_BANK: &str = "tide-tuned-20261129";
+
+/// Typed physical sound parameters (base values, no modulation/transients).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundParams {
+    pub shape: f32,
+    pub attack: f32,
+    pub release: f32,
+    pub tone: f32,
+    pub level: f32,
+    pub env_decay: f32,
+    pub env_sustain: f32,
+    pub filter_mode: u8,
+    pub filter_resonance: f32,
+    pub filter_drive: f32,
+    pub filter_mix: f32,
+    pub lfo_on: bool,
+    pub lfo_shape: u8,
+    pub lfo_hz: f32,
+    pub lfo_phase: f32,
+    pub lfo_smooth: f32,
+    pub lfo_sync: bool,
+    pub lfo_div: u8,
+    pub a_on: bool,
+    pub a_oct: f32,
+    pub a_semi: f32,
+    pub a_fine: f32,
+    pub a_warp: f32,
+    pub a_uni: u8,
+    pub a_gain: f32,
+    pub b_on: bool,
+    pub b_position: f32,
+    pub b_oct: f32,
+    pub b_semi: f32,
+    pub b_fine: f32,
+    pub b_warp: f32,
+    pub b_uni: u8,
+    pub b_gain: f32,
+    pub chorus_on: bool,
+    pub chorus_rate: f32,
+    pub chorus_depth: f32,
+    pub chorus_mix: f32,
+    pub delay_on: bool,
+    pub delay_time: f32,
+    pub delay_feedback: f32,
+    pub delay_mix: f32,
+    pub reverb_on: bool,
+    pub reverb_size: f32,
+    pub reverb_damp: f32,
+    pub reverb_mix: f32,
+    pub macro_motion: f32,
+    pub macro_tone: f32,
+    pub macro_space: f32,
+    pub macro_texture: f32,
+    pub pitch_range: u8,
+    pub tempo_fallback: f32,
+}
+
+impl Default for SoundParams {
+    fn default() -> Self {
+        Self {
+            shape: 0.5, attack: 12., release: 180., tone: 6000., level: 0.6,
+            env_decay: 0., env_sustain: 1., filter_mode: 0, filter_resonance: 0.,
+            filter_drive: 0., filter_mix: 1., lfo_on: false, lfo_shape: 0, lfo_hz: 1.,
+            lfo_phase: 0., lfo_smooth: 0., lfo_sync: false, lfo_div: 3,
+            a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_warp: 0., a_uni: 1, a_gain: 1.,
+            b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_warp: 0., b_uni: 1, b_gain: 1.,
+            chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
+            delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0.,
+            pitch_range: 2, tempo_fallback: 120.,
+        }
+    }
+}
+
+impl SoundParams {
+    /// Clamp every field to its physical domain; reject non-finite by resetting
+    /// that field to its default. Returns true if any field was corrected.
+    pub fn sanitize(&mut self) -> bool {
+        let d = SoundParams::default();
+        let mut fixed = false;
+        macro_rules! clamp {
+            ($f:ident, $min:expr, $max:expr, $def:expr) => {
+                if !self.$f.is_finite() { self.$f = $def; fixed = true; }
+                let c = self.$f.clamp($min, $max);
+                if c != self.$f { self.$f = c; fixed = true; }
+            };
+        }
+        clamp!(shape, 0., 1., d.shape);
+        clamp!(attack, 1., 500., d.attack);
+        clamp!(release, 5., 1500., d.release);
+        clamp!(tone, 80., 18000., d.tone);
+        clamp!(level, 0., 1., d.level);
+        clamp!(env_decay, 0., 2000., d.env_decay);
+        clamp!(env_sustain, 0., 1., d.env_sustain);
+        clamp!(filter_resonance, 0., 1., d.filter_resonance);
+        clamp!(filter_drive, 0., 24., d.filter_drive);
+        clamp!(filter_mix, 0., 1., d.filter_mix);
+        clamp!(lfo_hz, 0.01, 20., d.lfo_hz);
+        clamp!(lfo_phase, 0., 360., d.lfo_phase);
+        clamp!(lfo_smooth, 0., 1., d.lfo_smooth);
+        clamp!(a_oct, -2., 2., d.a_oct);
+        clamp!(a_semi, -12., 12., d.a_semi);
+        clamp!(a_fine, -100., 100., d.a_fine);
+        clamp!(a_warp, 0., 1., d.a_warp);
+        clamp!(a_gain, 0., 1., d.a_gain);
+        clamp!(b_position, 0., 1., d.b_position);
+        clamp!(b_oct, -2., 2., d.b_oct);
+        clamp!(b_semi, -12., 12., d.b_semi);
+        clamp!(b_fine, -100., 100., d.b_fine);
+        clamp!(b_warp, 0., 1., d.b_warp);
+        clamp!(b_gain, 0., 1., d.b_gain);
+        clamp!(chorus_rate, 0.05, 5., d.chorus_rate);
+        clamp!(chorus_depth, 0., 1., d.chorus_depth);
+        clamp!(chorus_mix, 0., 1., d.chorus_mix);
+        clamp!(delay_time, 1., 2000., d.delay_time);
+        clamp!(delay_feedback, 0., 0.95, d.delay_feedback);
+        clamp!(delay_mix, 0., 1., d.delay_mix);
+        clamp!(reverb_size, 0., 1., d.reverb_size);
+        clamp!(reverb_damp, 0., 1., d.reverb_damp);
+        clamp!(reverb_mix, 0., 1., d.reverb_mix);
+        clamp!(macro_motion, 0., 1., d.macro_motion);
+        clamp!(macro_tone, 0., 1., d.macro_tone);
+        clamp!(macro_space, 0., 1., d.macro_space);
+        clamp!(macro_texture, 0., 1., d.macro_texture);
+        clamp!(tempo_fallback, 30., 300., d.tempo_fallback);
+        if self.filter_mode > 4 { self.filter_mode = 0; fixed = true; }
+        if self.lfo_shape > 5 { self.lfo_shape = 0; fixed = true; }
+        if self.lfo_div > 6 { self.lfo_div = 3; fixed = true; }
+        if self.a_uni < 1 || self.a_uni > 8 { self.a_uni = 1; fixed = true; }
+        if self.b_uni < 1 || self.b_uni > 8 { self.b_uni = 1; fixed = true; }
+        if self.pitch_range < 1 || self.pitch_range > 24 { self.pitch_range = 2; fixed = true; }
+        fixed
+    }
+}
+
+/// One modulation route (structural, typed indices validated against enums).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Route {
+    pub enabled: bool,
+    pub source: u8, // ModSource index 0..5
+    pub dest: u8,   // ModDest index 0..19
+    pub depth: f32, // -1..1
+}
+impl Default for Route {
+    fn default() -> Self { Self { enabled: false, source: 0, dest: 6, depth: 0. } }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArpState {
+    pub on: bool,
+    pub dir: u8,
+    pub div: u8,
+    pub oct: u8,
+    pub gate: f32,
+}
+impl Default for ArpState {
+    fn default() -> Self { Self { on: false, dir: 0, div: 1, oct: 1, gate: 0.5 } }
+}
+
+/// A complete coherent sound patch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Patch {
+    pub schema: u32,
+    pub id: String,
+    pub name: String,
+    pub tags: Vec<String>,
+    pub bank_id: String,
+    pub bank_version: u32,
+    pub params: SoundParams,
+    pub lfo_curve: Vec<(f32, f32)>,
+    pub routes: [Route; 8],
+    pub arp: ArpState,
+}
+impl Default for Patch {
+    fn default() -> Self {
+        Self {
+            schema: PATCH_SCHEMA,
+            id: "init".into(),
+            name: "Init".into(),
+            tags: vec!["Init".into()],
+            bank_id: SEED_BANK.into(),
+            bank_version: 1,
+            params: SoundParams::default(),
+            lfo_curve: Vec::new(),
+            routes: [Route::default(); 8],
+            arp: ArpState::default(),
+        }
+    }
+}
+
+impl Patch {
+    /// Validate + clamp a whole patch atomically. Returns Err on unknown schema
+    /// or invalid structural fields (routes/curve/bank); caller rolls back.
+    pub fn validated(mut self) -> Result<Self, String> {
+        if self.schema != PATCH_SCHEMA {
+            return Err(format!("unsupported patch schema {}", self.schema));
+        }
+        if self.id.is_empty() || self.name.is_empty() {
+            return Err("patch id/name required".into());
+        }
+        if self.bank_id != SEED_BANK && self.bank_id != TUNED_BANK {
+            return Err(format!("unknown bank {}", self.bank_id));
+        }
+        self.params.sanitize();
+        for r in self.routes.iter_mut() {
+            if r.source > 5 || r.dest > 19 {
+                return Err("invalid route source/dest".into());
+            }
+            if !r.depth.is_finite() || r.depth < -1. || r.depth > 1. {
+                return Err("invalid route depth".into());
+            }
+        }
+        if self.arp.dir > 3 || self.arp.div > 3 || self.arp.oct < 1 || self.arp.oct > 3 {
+            return Err("invalid arp state".into());
+        }
+        if !self.arp.gate.is_finite() { return Err("invalid arp gate".into()); }
+        self.arp.gate = self.arp.gate.clamp(0.05, 0.95);
+        // custom curve: 2..32 points, x increasing, endpoints equal, y in [-1,1]
+        if !self.lfo_curve.is_empty() {
+            let c = &self.lfo_curve;
+            if c.len() < 2 || c.len() > 32 { return Err("invalid curve point count".into()); }
+            if (c[0].1 - c[c.len() - 1].1).abs() > 1e-4 { return Err("curve endpoints differ".into()); }
+            for w in c.windows(2) {
+                if w[1].0 <= w[0].0 || w[0].1.abs() > 1. || w[1].1.abs() > 1.
+                    || !w[0].0.is_finite() || !w[1].0.is_finite() {
+                    return Err("invalid curve points".into());
+                }
+            }
+        }
+        Ok(self)
+    }
+
+    /// Migrate a legacy five-value array [shape, attack, release, tone, level].
+    pub fn from_legacy5(name: &str, v: &[f32; 5], bank: &str) -> Self {
+        let mut p = Patch::default();
+        p.id = name.to_lowercase().replace(' ', "-");
+        p.name = name.into();
+        p.bank_id = bank.into();
+        p.params.shape = v[0];
+        p.params.attack = v[1];
+        p.params.release = v[2];
+        p.params.tone = v[3];
+        p.params.level = v[4];
+        p.tags = vec![derive_tag(name)];
+        p.params.sanitize();
+        p
+    }
+
+    /// Migrate older 30-parameter host state (id -> physical value map). New
+    /// fields stay neutral; an old enabled LFO migrates once into route 0.
+    pub fn from_legacy_map(name: &str, map: &BTreeMap<String, f64>, bank: &str) -> Self {
+        let mut p = Patch::default();
+        p.id = name.to_lowercase().replace(' ', "-");
+        p.name = name.into();
+        p.bank_id = bank.into();
+        apply_map(&mut p.params, map);
+        p.params.sanitize();
+        if p.params.lfo_on {
+            // explicit visible route 0: LFO1 -> cutoff, depth 0.25 (= +/-0.5 oct)
+            p.routes[0] = Route { enabled: true, source: 0, dest: 6, depth: 0.25 };
+        }
+        p
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+    pub fn from_json(s: &str) -> Result<Self, String> {
+        if s.len() > MAX_PATCH_BYTES { return Err("patch too large".into()); }
+        let p: Patch = serde_json::from_str(s).map_err(|e| e.to_string())?;
+        p.validated()
+    }
+}
+
+fn derive_tag(name: &str) -> String {
+    let n = name.to_lowercase();
+    if n.starts_with("bass") { "Bass".into() }
+    else if n.starts_with("keys") { "Keys".into() }
+    else if n.starts_with("lead") { "Lead".into() }
+    else if n.starts_with("pad") { "Pads".into() }
+    else if n.starts_with("init") { "Init".into() }
+    else { "Textures".into() }
+}
+
+fn apply_map(p: &mut SoundParams, map: &BTreeMap<String, f64>) {
+    macro_rules! setf { ($id:expr, $f:ident) => { if let Some(v) = map.get($id) { p.$f = *v as f32; } }; }
+    macro_rules! setb { ($id:expr, $f:ident) => { if let Some(v) = map.get($id) { p.$f = *v != 0.0; } }; }
+    macro_rules! setu { ($id:expr, $f:ident) => { if let Some(v) = map.get($id) { p.$f = *v as u8; } }; }
+    setf!("shape", shape); setf!("attack", attack); setf!("release", release);
+    setf!("tone", tone); setf!("level", level); setf!("env_decay", env_decay);
+    setf!("env_sustain", env_sustain); setu!("filter_mode", filter_mode);
+    setf!("filter_resonance", filter_resonance); setf!("filter_drive", filter_drive);
+    setf!("filter_mix", filter_mix); setb!("lfo_on", lfo_on); setu!("lfo_shape", lfo_shape);
+    setf!("lfo_hz", lfo_hz); setf!("lfo_phase", lfo_phase); setf!("lfo_smooth", lfo_smooth);
+    setb!("a_on", a_on); setf!("a_oct", a_oct); setf!("a_semi", a_semi); setf!("a_fine", a_fine);
+    setf!("a_warp", a_warp); setu!("a_uni", a_uni); setf!("a_gain", a_gain);
+    setb!("b_on", b_on); setf!("b_oct", b_oct); setf!("b_semi", b_semi); setf!("b_fine", b_fine);
+    setf!("b_warp", b_warp); setu!("b_uni", b_uni); setf!("b_gain", b_gain);
+}
+
+/// Embedded factory recovery asset (tracked source data; never reads `latest`).
+const FACTORY_JSON: &str = include_str!("../assets/factory/tide-tuned-20261129.json");
+
+#[derive(Deserialize)]
+struct FactoryFile {
+    bank_id: String,
+    presets: Vec<FactoryPreset>,
+}
+#[derive(Deserialize)]
+struct FactoryPreset {
+    name: String,
+    tag: String,
+    bank: String,
+    physical: FactoryPhysical,
+}
+#[derive(Deserialize)]
+struct FactoryPhysical {
+    shape: f32,
+    attack_ms: f32,
+    release_ms: f32,
+    tone_hz: f32,
+    level: f32,
+}
+
+/// Load the 13 factory patches (Init seed + 12 tuned). Off-RT, bounded.
+pub fn factory_patches() -> Vec<Patch> {
+    let file: FactoryFile = match serde_json::from_str(FACTORY_JSON) {
+        Ok(f) => f,
+        Err(_) => return vec![Patch::default()],
+    };
+    let mut out = Vec::new();
+    for (i, fp) in file.presets.iter().enumerate() {
+        let v = [fp.physical.shape, fp.physical.attack_ms, fp.physical.release_ms, fp.physical.tone_hz, fp.physical.level];
+        // Preserve legacy seed Init sound; recovered tuned sounds use tuned bank.
+        let bank = if i == 0 { SEED_BANK.to_string() } else { file.bank_id.clone() };
+        let mut p = Patch::from_legacy5(&fp.name, &v, &bank);
+        p.tags = vec![fp.tag.clone()];
+        p.bank_version = 1;
+        out.push(p);
+    }
+    out
+}
+
+/// Browser category filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Category { All, Pads, Keys, Bass, Leads, Textures }
+impl Category {
+    pub fn matches(self, tags: &[String]) -> bool {
+        match self {
+            Category::All => true,
+            Category::Pads => tags.iter().any(|t| t == "Pads" || t == "Pad"),
+            Category::Keys => tags.iter().any(|t| t == "Keys"),
+            Category::Bass => tags.iter().any(|t| t == "Bass"),
+            Category::Leads => tags.iter().any(|t| t == "Lead" || t == "Leads"),
+            Category::Textures => tags.iter().any(|t| t == "Textures"),
+        }
+    }
+}
+
+/// Preset browser state: real list, search/category filter, favorites (separate
+/// metadata), current selection by stable ID, dirty marker. Navigation wraps the
+/// filtered list; changing query/category alone never loads a patch.
+pub struct Browser {
+    pub presets: Vec<Patch>,
+    pub favorites: Vec<String>,
+    pub query: String,
+    pub category: Category,
+    pub current_id: Option<String>,
+    pub dirty: bool,
+}
+
+impl Browser {
+    pub fn new() -> Self {
+        let presets = factory_patches();
+        let current_id = presets.first().map(|p| p.id.clone());
+        Self { presets, favorites: Vec::new(), query: String::new(), category: Category::All, current_id, dirty: false }
+    }
+    pub fn filtered(&self) -> Vec<&Patch> {
+        let q = self.query.to_lowercase();
+        self.presets.iter().filter(|p| {
+            self.category.matches(&p.tags)
+                && (q.is_empty() || p.name.to_lowercase().contains(&q) || p.tags.iter().any(|t| t.to_lowercase().contains(&q)))
+        }).collect()
+    }
+    fn current_index(&self) -> Option<usize> {
+        let id = self.current_id.as_ref()?;
+        self.filtered().iter().position(|p| &p.id == id)
+    }
+    /// Move to next/prev in the filtered list (wraps). Returns the new current
+    /// patch id, or None if the filtered list is empty. Does NOT mark dirty.
+    pub fn navigate(&mut self, forward: bool) -> Option<String> {
+        let list = self.filtered();
+        if list.is_empty() { return None; }
+        let idx = self.current_index().unwrap_or(0);
+        let n = list.len();
+        let next = if forward { (idx + 1) % n } else { (idx + n - 1) % n };
+        let id = list[next].id.clone();
+        self.current_id = Some(id.clone());
+        Some(id)
+    }
+    pub fn select(&mut self, id: &str) -> bool {
+        if self.presets.iter().any(|p| p.id == id) {
+            self.current_id = Some(id.into());
+            true
+        } else { false }
+    }
+    pub fn current(&self) -> Option<&Patch> {
+        self.presets.iter().find(|p| Some(&p.id) == self.current_id.as_ref())
+    }
+    pub fn toggle_favorite(&mut self, id: &str) {
+        if let Some(pos) = self.favorites.iter().position(|f| f == id) {
+            self.favorites.remove(pos);
+        } else {
+            self.favorites.push(id.into());
+        }
+    }
+    pub fn is_favorite(&self, id: &str) -> bool { self.favorites.iter().any(|f| f == id) }
+    pub fn mark_dirty(&mut self) { self.dirty = true; }
+    pub fn clear_dirty(&mut self) { self.dirty = false; }
+    /// Add a user patch (Save As) with a unique id; never overwrites factory.
+    pub fn save_as(&mut self, mut patch: Patch, base_name: &str) -> Result<String, String> {
+        let mut name = base_name.to_string();
+        let mut id = name.to_lowercase().replace(' ', "-");
+        let mut n = 1;
+        while self.presets.iter().any(|p| p.id == id) {
+            n += 1;
+            name = format!("{} {}", base_name, n);
+            id = format!("{}-{}", base_name.to_lowercase().replace(' ', "-"), n);
+        }
+        patch.id = id.clone();
+        patch.name = name;
+        patch.schema = PATCH_SCHEMA;
+        let patch = patch.validated()?;
+        self.presets.push(patch);
+        self.current_id = Some(id.clone());
+        self.dirty = false;
+        Ok(id)
+    }
+}
+
+/// Atomic save: write temp sibling then replace. Off-RT. Factory is read-only.
+pub fn save_patch_atomic(path: &std::path::Path, patch: &Patch) -> Result<(), String> {
+    let json = patch.to_json();
+    if json.len() > MAX_PATCH_BYTES { return Err("patch too large".into()); }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json.as_bytes()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| { let _ = std::fs::remove_file(&tmp); e.to_string() })?;
+    Ok(())
+}
+
+/// Bounded load + validate; on any failure return Err and leave state untouched.
+pub fn load_patch(path: &std::path::Path) -> Result<Patch, String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if meta.len() as usize > MAX_PATCH_BYTES { return Err("patch too large".into()); }
+    let s = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    Patch::from_json(&s)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn factory_has_13_real_presets() {
+        let f = factory_patches();
+        assert_eq!(f.len(), 13);
+        assert_eq!(f[0].name, "Init");
+        assert_eq!(f[0].bank_id, SEED_BANK); // legacy seed Init preserved
+        assert_eq!(f[1].bank_id, TUNED_BANK);
+        assert_eq!(f[1].name, "Bass I");
+        assert!((f[1].params.shape - 0.22).abs() < 1e-6);
+        assert!((f[1].params.tone - 1450.).abs() < 1e-3);
+        // no duplicate ids
+        let mut ids: Vec<&str> = f.iter().map(|p| p.id.as_str()).collect();
+        ids.sort(); ids.dedup();
+        assert_eq!(ids.len(), 13);
+    }
+
+    #[test]
+    fn legacy5_migration_neutral_defaults() {
+        let p = Patch::from_legacy5("Bass I", &[0.22, 6., 95., 1450., 0.78], TUNED_BANK);
+        assert!((p.params.shape - 0.22).abs() < 1e-6);
+        assert!((p.params.attack - 6.).abs() < 1e-6);
+        assert!(!p.params.b_on); // new fields neutral
+        assert!(!p.params.reverb_on);
+        assert!(!p.routes[0].enabled);
+        assert_eq!(p.params.pitch_range, 2);
+    }
+
+    #[test]
+    fn legacy_enabled_lfo_migrates_to_route0_once() {
+        let mut m = BTreeMap::new();
+        m.insert("lfo_on".to_string(), 1.0);
+        m.insert("tone".to_string(), 3000.0);
+        let p = Patch::from_legacy_map("Old", &m, SEED_BANK);
+        assert!(p.routes[0].enabled);
+        assert_eq!(p.routes[0].source, 0); // Lfo1
+        assert_eq!(p.routes[0].dest, 6); // Cutoff
+        assert!((p.routes[0].depth - 0.25).abs() < 1e-6); // +/-0.5 oct
+        assert!(!p.routes[1].enabled);
+        // neutral new state has no hidden route
+        let q = Patch::from_legacy_map("New", &BTreeMap::new(), SEED_BANK);
+        assert!(!q.routes[0].enabled);
+    }
+
+    #[test]
+    fn json_roundtrip_deterministic() {
+        let p = factory_patches()[3].clone();
+        let j1 = p.to_json();
+        let q = Patch::from_json(&j1).unwrap();
+        assert_eq!(p, q);
+        assert_eq!(j1, q.to_json());
+    }
+
+    #[test]
+    fn invalid_patch_rejected_atomically() {
+        let mut p = Patch::default();
+        p.schema = 99;
+        assert!(p.validated().is_err());
+        let mut q = Patch::default();
+        q.routes[0].depth = 5.0;
+        assert!(q.validated().is_err());
+        let mut r = Patch::default();
+        r.bank_id = "bogus".into();
+        assert!(r.validated().is_err());
+        let mut c = Patch::default();
+        c.lfo_curve = vec![(0., 0.), (1., 0.5)]; // endpoints differ
+        assert!(c.validated().is_err());
+        // oversized input rejected
+        let big = "x".repeat(MAX_PATCH_BYTES + 1);
+        assert!(Patch::from_json(&big).is_err());
+    }
+
+    #[test]
+    fn sanitize_clamps_nonfinite_and_out_of_range() {
+        let mut p = SoundParams::default();
+        p.tone = f32::NAN;
+        p.level = 5.0;
+        p.pitch_range = 99;
+        let fixed = p.sanitize();
+        assert!(fixed);
+        assert!((p.tone - 6000.).abs() < 1e-3);
+        assert!((p.level - 1.0).abs() < 1e-6);
+        assert_eq!(p.pitch_range, 2);
+    }
+
+    #[test]
+    fn browser_filter_search_navigate_wraps() {
+        let mut b = Browser::new();
+        assert_eq!(b.filtered().len(), 13);
+        b.category = Category::Bass;
+        assert_eq!(b.filtered().len(), 3); // Bass I/II/III
+        b.query = "iii".into();
+        assert_eq!(b.filtered().len(), 1);
+        assert_eq!(b.filtered()[0].name, "Bass III");
+        b.query.clear(); b.category = Category::All;
+        b.select("init");
+        let n1 = b.navigate(true).unwrap();
+        assert_eq!(n1, "bass-i");
+        let back = b.navigate(false).unwrap();
+        assert_eq!(back, "init");
+        // wrap from first prev -> last
+        b.select("init");
+        let last = b.navigate(false).unwrap();
+        assert_eq!(last, "pad-iii");
+        // category/search change alone does not load
+        let cur = b.current_id.clone();
+        b.category = Category::Keys;
+        assert_eq!(b.current_id, cur);
+    }
+
+    #[test]
+    fn browser_empty_filter_navigation_none() {
+        let mut b = Browser::new();
+        b.query = "zzzznomatch".into();
+        assert!(b.filtered().is_empty());
+        assert!(b.navigate(true).is_none());
+    }
+
+    #[test]
+    fn favorites_separate_and_save_as_unique() {
+        let mut b = Browser::new();
+        b.toggle_favorite("bass-i");
+        assert!(b.is_favorite("bass-i"));
+        // favorites not in patch json
+        let j = b.presets[1].to_json();
+        assert!(!j.contains("favorite"));
+        b.toggle_favorite("bass-i");
+        assert!(!b.is_favorite("bass-i"));
+        let p = Patch::default();
+        let id1 = b.save_as(p.clone(), "My Sound").unwrap();
+        let id2 = b.save_as(p, "My Sound").unwrap();
+        assert_ne!(id1, id2); // unique, no silent overwrite
+        assert_eq!(b.presets.len(), 15);
+    }
+
+    #[test]
+    fn atomic_save_load_roundtrip_and_failure_retains() {
+        let dir = std::env::temp_dir().join(format!("tide-patch-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.json");
+        let p = factory_patches()[5].clone();
+        save_patch_atomic(&path, &p).unwrap();
+        let q = load_patch(&path).unwrap();
+        assert_eq!(p, q);
+        assert!(!path.with_extension("json.tmp").exists());
+        // invalid file -> Err, no panic
+        std::fs::write(&path, b"{ not json").unwrap();
+        assert!(load_patch(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
