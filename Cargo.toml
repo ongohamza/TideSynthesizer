@@ -25,6 +25,8 @@ lightningcss = { version = "=1.0.0-alpha.72", default-features = false }
 rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+ciborium = "0.2.2"
+ruzstd = "0.9.1"
 
 [profile.release]
 opt-level = 2

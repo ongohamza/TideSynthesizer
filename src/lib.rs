@@ -6,6 +6,7 @@ mod bank;
 mod frames;
 mod patch;
 mod presets;
+pub mod serum;
 pub mod protected;
 mod editor;
 mod envelope;
