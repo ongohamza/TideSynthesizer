@@ -243,7 +243,7 @@ pub fn preset_menu(p: &Palette, browser: &crate::patch::Browser) -> Element<'sta
             .spacing(6)
             .align_y(nice_plug_iced::iced::Center),
             browser_categories(&p, false, browser),
-            container(scrollable(browser_preset_list(&p, true, browser)).height(300)).width(Fill),
+            container(scrollable(browser_preset_list(&p, true, browser)).height(300.0 * p.scale)).width(Fill),
             row![
                 mono(format!("{} PRESET{}", count, if count == 1 { "" } else { "S" }), 11, p.muted),
                 Space::new().width(Fill),
@@ -410,6 +410,10 @@ fn theme_workspace<'a>(p: &Palette, ui: &'a UiState) -> Element<'a, Message> {
             row(styles).spacing(4),
             mono("QUALITY", 11, p.muted),
             row(qualities).spacing(4),
+            mono("UI SCALE", 11, p.muted),
+            row([0.5f32, 0.75, 1.0, 1.25, 1.5, 2.0].iter().map(|z| {
+                pill(p, &format!("{:.0}%", z * 100.0), (ui.zoom - z).abs() < 0.01, Message::SetZoom(*z))
+            }).collect::<Vec<_>>()).spacing(4),
             row![
                 pill(
                     p,

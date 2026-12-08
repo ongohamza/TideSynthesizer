@@ -55,14 +55,15 @@ fn scope_box(p: &Palette, height: f32) -> Element<'static, Message> {
 
 fn bank_selector(p: &Palette, controls: &Controls, which: char) -> Element<'static, Message> {
     let p = *p;
-    let idx = if which == 'A' { controls.a_bank.value() } else { controls.b_bank.value() } as usize;
+    let pre = match which { 'A' => "a", 'B' => "b", 'C' => "c", _ => "d" };
+    let idx = match which { 'A' => controls.a_bank.value(), 'B' => controls.b_bank.value(), 'C' => controls.c_bank.value(), _ => controls.d_bank.value() } as usize;
     let reg = crate::engine::wavetables::registry();
     let name = reg.get(idx).map(|b| b.name).unwrap_or("—");
-    let pid = if which == 'A' { "a_bank" } else { "b_bank" };
+    let pid = format!("{pre}_bank");
     let btn = button(container(mono(name.to_string(), p.font_small as u32, p.display_text))
         .padding([3, 8]).style(move |_| widgets::box_style(p.display, p.border, p.control_radius)))
         .padding(0).style(|_, _| button::Style::default())
-        .on_press(Message::ParamGestureById(pid.to_string(), super::GestureAction::Step(1)));
+        .on_press(Message::ParamGestureById(pid, super::GestureAction::Step(1)));
     widgets::hint_tooltip(&p, btn, "Wavetable bank — click to cycle".to_string())
 }
 
@@ -76,56 +77,63 @@ fn wave_selector(p: &Palette, which: u8, mode: u8) -> Element<'static, Message> 
     widgets::hint_tooltip(&p, btn, "Wave view — click 2D/3D".to_string())
 }
 
-fn osc_panel(p: &Palette, controls: &Controls, which: char, wave_mode: u8) -> Element<'static, Message> {
-    let (power, bank, wave, oct, semi, fine, warp, uni, level, position) = match which {
-        'A' => (
-            ControlId::OscAPower,
-            ControlId::OscABank,
-            ControlId::OscAWave,
-            ControlId::OscAOct,
-            ControlId::OscASemi,
-            ControlId::OscAFine,
-            ControlId::OscAWarp,
-            ControlId::OscAUnison,
-            ControlId::OscALevel,
-            ControlId::OscAPosition,
-        ),
-        _ => (
-            ControlId::OscBPower,
-            ControlId::OscBBank,
-            ControlId::OscBWave,
-            ControlId::OscBOct,
-            ControlId::OscBSemi,
-            ControlId::OscBFine,
-            ControlId::OscBWarp,
-            ControlId::OscBUnison,
-            ControlId::OscBLevel,
-            ControlId::OscAPosition,
-        ),
+fn osc_scope_box(p: &Palette, controls: &Controls, which: char, view3d: bool, h: f32) -> Element<'static, Message> {
+    let reg = crate::engine::wavetables::registry();
+    let (bank, pos, warp, mode) = match which {
+        'A' => (controls.a_bank.value(), controls.shape.value(), controls.a_warp.value(), controls.a_wmode.value()),
+        'B' => (controls.b_bank.value(), controls.shape.value(), controls.b_warp.value(), controls.b_wmode.value()),
+        'C' => (controls.c_bank.value(), controls.c_pos.value(), controls.c_warp.value(), controls.c_wmode.value()),
+        _ => (controls.d_bank.value(), controls.d_pos.value(), controls.d_warp.value(), controls.d_wmode.value()),
     };
+    let frames = reg[(bank as usize).min(reg.len() - 1)].frames.clone();
+    let p = *p;
+    container(canvas(super::bank_scope::OscScope { frames, pos, warp, mode: mode as u8, view3d, p })
+        .width(Fill).height(h))
+        .width(Fill)
+        .style(move |_| widgets::box_style(p.display, p.border, 6.0))
+        .into()
+}
+
+fn osc_panel(p: &Palette, controls: &Controls, which: char, wave_mode: u8) -> Element<'static, Message> {
+    let pre = match which { 'A' => "a", 'B' => "b", 'C' => "c", _ => "d" };
+    let idx = match which { 'A' => 0u8, 'B' => 1, 'C' => 2, _ => 3 };
     let d = p.knob_diameter;
+    let lb = |suffix: &str, label: &str| live_by_id(p, controls, &format!("{pre}_{suffix}"), label, d);
     panel(
         p,
         &format!("OSC {which}"),
         column![
             row![
-                live_control(p, controls, power, d),
+                lb("on", "PWR"),
                 bank_selector(p, controls, which),
-                wave_selector(p, if which == 'A' { 0 } else { 1 }, wave_mode),
+                wave_selector(p, idx, wave_mode),
                 Space::new().width(Fill),
-                live_control(p, controls, oct, d),
-                live_control(p, controls, semi, d),
+                lb("oct", "OCT"),
+                lb("semi", "SEMI"),
+                lb("fine", "FINE"),
             ]
             .spacing(6),
-            scope_box(p, 30.0),
+            osc_scope_box(p, controls, which, wave_mode == 1, 100.0 * p.scale),
             row![
-                live_control(p, controls, position, d),
-                live_control(p, controls, warp, d),
-                live_control(p, controls, uni, d),
-                live_control(p, controls, level, d),
-                live_control(p, controls, fine, d),
+                lb("pos", "POS"),
+                lb("warp", "WARP"),
+                lb("uni", "UNISON"),
+                lb("gain", "LEVEL"),
+                lb("pan", "PAN"),
             ]
             .spacing(8),
+            row![
+                mono("WARP", 9, p.muted),
+                lb("wmode", "mode"),
+                mono("DET", 9, p.muted),
+                lb("detune", "ct"),
+                lb("blend", "blend"),
+                lb("width", "width"),
+                lb("stack", "stack"),
+                lb("umode", "umode"),
+                lb("phase", "phase"),
+            ]
+            .spacing(6),
         ]
         .spacing(4)
         .into(),
@@ -339,7 +347,55 @@ fn macros_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
 }
 
 /// The SYNTH page for one scene arrangement.
-pub fn synth(p: &Palette, controls: &Controls, arrangement: SynthArrangement, wave_a: u8, wave_b: u8, env_scale: u8) -> Element<'static, Message> {
+/// XY joystick pad controlling the 4-oscillator bilinear mix. Drag to move.
+struct Joystick { x: f32, y: f32, p: Palette }
+impl canvas::Program<Message> for Joystick {
+    type State = ();
+    fn draw(&self, _: &(), renderer: &nice_plug_iced::iced::Renderer, _: &nice_plug_iced::iced::Theme, rect: Rectangle, _: nice_plug_iced::iced::mouse::Cursor) -> Vec<canvas::Geometry> {
+        let p = &self.p;
+        let mut f = canvas::Frame::new(renderer, rect.size());
+        f.fill_rectangle(Point::ORIGIN, rect.size(), widgets::color(p.display));
+        let cx = rect.width / 2.0; let cy = rect.height / 2.0;
+        let grid = widgets::color(p.border).scale_alpha(0.4);
+        f.stroke(&canvas::Path::line(Point::new(cx, 0.), Point::new(cx, rect.height)), canvas::Stroke::default().with_color(grid).with_width(0.75));
+        f.stroke(&canvas::Path::line(Point::new(0., cy), Point::new(rect.width, cy)), canvas::Stroke::default().with_color(grid).with_width(0.75));
+        // corner labels A B C D
+        let hx = self.x * rect.width; let hy = (1.0 - self.y) * rect.height;
+        f.stroke(&canvas::Path::line(Point::new(cx, cy), Point::new(hx, hy)), canvas::Stroke::default().with_color(widgets::color(p.accent).scale_alpha(0.6)).with_width(1.5));
+        f.fill(&canvas::Path::circle(Point::new(hx, hy), 6.0), widgets::color(p.accent));
+        vec![f.into_geometry()]
+    }
+    fn update(&self, _: &mut (), event: &canvas::Event, rect: Rectangle, cursor: nice_plug_iced::iced::mouse::Cursor) -> Option<canvas::Action<Message>> {
+        use nice_plug_iced::iced::mouse;
+        let pos = cursor.position_in(rect)?;
+        match event {
+            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                let x = (pos.x / rect.width).clamp(0.0, 1.0);
+                let y = (1.0 - pos.y / rect.height).clamp(0.0, 1.0);
+                Some(canvas::Action::publish(Message::JoyXY { x, y }).and_capture())
+            }
+            _ => None,
+        }
+    }
+}
+
+fn joystick_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
+    let pc = compact(p);
+    let p = &pc;
+    panel(p, "JOYSTICK / OSC MIX", column![
+        canvas(Joystick { x: controls.joy_x.value(), y: controls.joy_y.value(), p: *p }).width(Fill).height(120.0 * p.scale),
+        row![
+            mono("X SRC", 9, p.muted),
+            live_by_id(p, controls, "joy_xsrc", "x", p.knob_diameter),
+            mono("Y SRC", 9, p.muted),
+            live_by_id(p, controls, "joy_ysrc", "y", p.knob_diameter),
+        ].spacing(6),
+        note("Drag to blend osc A/B/C/D (corners). Assign LFO/macro to X or Y.", 10, p.muted),
+    ].spacing(6).into())
+}
+
+pub fn synth(p: &Palette, controls: &Controls, arrangement: SynthArrangement, wave_a: u8, wave_b: u8, wave_c: u8, wave_d: u8, env_scale: u8) -> Element<'static, Message> {
     let pc = compact(p);
     let p = &pc;
     let gap = p.panel_gap;
@@ -430,7 +486,7 @@ pub fn synth(p: &Palette, controls: &Controls, arrangement: SynthArrangement, wa
             row![fx_strip(p, controls), Space::new().width(Fill)].spacing(gap),
         ],
     };
-    scrollable(column![body].spacing(gap).padding(p.panel_padding as u16)).into()
+    scrollable(column![body, row![osc_panel(p, controls, 'C', wave_c), osc_panel(p, controls, 'D', wave_d), joystick_panel(p, controls)].spacing(gap)].spacing(gap).padding(p.panel_padding as u16)).into()
 }
 
 pub fn play(
@@ -634,7 +690,7 @@ pub fn arp(p: &Palette, controls: &Controls, perf: &std::sync::Arc<crate::engine
     let pc = compact(p);
     let p = &pc;
     let d = p.knob_diameter;
-    let grid = canvas(ArpGrid { perf: perf.clone(), p: *p }).width(Fill).height(160);
+    let grid = canvas(ArpGrid { perf: perf.clone(), p: *p }).width(Fill).height(160.0 * p.scale);
     scrollable(
         column![
             panel(

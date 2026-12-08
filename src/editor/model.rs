@@ -397,6 +397,8 @@ pub struct UiState {
     pub settings_open: bool,
     /// The palette the shell paints with (committed, or live preview).
     pub palette: Palette,
+    /// Auto-fit/zoom-scaled palette used for rendering (refreshed each view).
+    pub scaled_palette: std::cell::RefCell<Palette>,
     /// The committed theme (what persistence records).
     pub committed: CompiledTheme,
     /// The committed theme's source text and origin (for Revert / persistence).
@@ -416,10 +418,14 @@ pub struct UiState {
     /// Waveform visualization mode per osc (0=2D wireframe, 1=3D family).
     pub wave_a_mode: u8,
     pub wave_b_mode: u8,
+    pub wave_c_mode: u8,
+    pub wave_d_mode: u8,
     /// Envelope graph display scale (0=FIT, 1=0..2s, 2=0..5s).
     pub env_scale: u8,
     /// Pigments-style preset dropdown open (overlay below header).
     pub preset_open: bool,
+    /// User UI zoom multiplier (auto-fit multiplies this).
+    pub zoom: f32,
     /// Last consumed visual snapshot, retained so a view rebuild landing between
     /// worker publishes never renders a blank frame (flicker-free, monotonic time).
     pub last_visual: std::cell::RefCell<Option<super::visual::analysis::VisualSnapshot>>,
@@ -438,6 +444,7 @@ impl Default for UiState {
             animation_pause: false,
             settings_open: false,
             palette: Palette::from_theme(&committed),
+            scaled_palette: std::cell::RefCell::new(Palette::from_theme(&committed)),
             committed,
             committed_source: source.to_string(),
             committed_origin: ThemeOrigin::Builtin(SceneId::MidnightMatrix),
@@ -448,8 +455,11 @@ impl Default for UiState {
             pointer_held_token: None,
             wave_a_mode: 0,
             wave_b_mode: 0,
+            wave_c_mode: 0,
+            wave_d_mode: 0,
             env_scale: 0,
             preset_open: false,
+            zoom: 1.0,
             last_visual: std::cell::RefCell::new(None),
         }
     }

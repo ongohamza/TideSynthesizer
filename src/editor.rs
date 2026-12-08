@@ -49,6 +49,10 @@ use std::time::Duration;
 
 use iced::futures::{SinkExt as _, StreamExt as _};
 
+thread_local! {
+    static FRAME_PAL: std::cell::RefCell<Option<Box<Palette>>> = std::cell::RefCell::new(None);
+}
+
 pub const WIDTH: u32 = 1280;
 pub const HEIGHT: u32 = 800;
 pub const BODY: Font = Font::with_name("Barlow");
@@ -90,6 +94,10 @@ pub enum Message {
     TogglePresetMenu,
     /// Edit an ARP piano-roll cell (step, midi note, on).
     ArpPattern { step: usize, note: u8, on: bool },
+    /// Joystick XY drag (normalized 0..1).
+    JoyXY { x: f32, y: f32 },
+    /// Set user UI zoom (0.5..2.0).
+    SetZoom(f32),
     Poll,
 }
 
@@ -598,6 +606,16 @@ impl Panel {
             Message::TogglePresetMenu => {
                 self.ui.preset_open = !self.ui.preset_open;
             }
+            Message::SetZoom(z) => {
+                self.ui.zoom = z.clamp(0.5, 2.0);
+            }
+            Message::JoyXY { x, y } => {
+                for (id, v) in [("joy_x", x), ("joy_y", y)] {
+                    self.boundary.begin(id);
+                    self.boundary.set_normalized(id, v.clamp(0.0, 1.0));
+                    self.boundary.end(id);
+                }
+            }
             Message::ArpPattern { step, note, on } => {
                 if step < 16 {
                     let vel = 200u32;
@@ -609,6 +627,8 @@ impl Panel {
                 match which {
                     0 => self.ui.wave_a_mode = (self.ui.wave_a_mode + 1) % 2,
                     1 => self.ui.wave_b_mode = (self.ui.wave_b_mode + 1) % 2,
+                    2 => self.ui.wave_c_mode = (self.ui.wave_c_mode + 1) % 2,
+                    3 => self.ui.wave_d_mode = (self.ui.wave_d_mode + 1) % 2,
                     _ => self.ui.env_scale = (self.ui.env_scale + 1) % 3,
                 }
             }
@@ -1054,7 +1074,31 @@ impl Panel {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let p = &self.ui.palette;
+        if self.ui.settings_open || self.ui.page == Page::Settings {
+            return self.view_inner(&self.ui.palette);
+        }
+        let zoom = self.ui.zoom;
+        let design_h = match self.ui.page {
+            Page::Synth => 1300.0,
+            Page::Play => 760.0,
+            _ => 700.0,
+        };
+        nice_plug_iced::iced::widget::responsive(move |size| {
+            let avail = (size.height - 150.0).max(200.0);
+            let auto = (size.width / 1280.0).min(avail / design_h).clamp(0.5, 2.0);
+            let scale = (auto * zoom).clamp(0.5, 2.5);
+            FRAME_PAL.with(|c| *c.borrow_mut() = Some(Box::new(self.ui.palette.scaled(scale))));
+            // GUI is single-threaded; the frame palette lives until the next view.
+            let p: &'static Palette = FRAME_PAL.with(|c| {
+                let b = c.borrow();
+                unsafe { &*(b.as_ref().unwrap().as_ref() as *const Palette) }
+            });
+            self.view_inner(p)
+        })
+        .into()
+    }
+
+    fn view_inner<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
         let layout = self.ui.scene.layout();
         let settings_open = self.ui.settings_open || self.ui.page == Page::Settings;
         #[cfg(feature = "standalone")]
@@ -1066,7 +1110,7 @@ impl Panel {
         } else {
             match self.ui.page {
                 Page::Play => pages::play(p, &self.ui, &self.controls, &self.snapshots, self.shader_ok),
-                Page::Synth => pages::synth(p, &self.controls, layout.synth, self.ui.wave_a_mode, self.ui.wave_b_mode, self.ui.env_scale),
+                Page::Synth => pages::synth(p, &self.controls, layout.synth, self.ui.wave_a_mode, self.ui.wave_b_mode, self.ui.wave_c_mode, self.ui.wave_d_mode, self.ui.env_scale),
                 Page::Fx => pages::fx(p, &self.controls),
                 Page::Mod => pages::mod_page(p, &self.controls),
                 Page::Arp => pages::arp(p, &self.controls, &self.perf),

@@ -717,7 +717,10 @@ impl Default for Tide {
         Self {
             controls: Arc::default(),
             editor: IcedEditorState::from_size(
-                LogicalSize::new(editor::WIDTH as f32, editor::HEIGHT as f32),
+                LogicalSize::new(
+                    std::env::var("TIDE_CAPTURE_W").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(editor::WIDTH as f32),
+                    std::env::var("TIDE_CAPTURE_H").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(editor::HEIGHT as f32),
+                ),
                 // Capture aid: TIDE_CAPTURE_SCALE sets the editor zoom factor so
                 // the native capture matrix can exercise 100/125/150/200%.
                 std::env::var("TIDE_CAPTURE_SCALE")
@@ -1004,7 +1007,7 @@ impl Plugin for Tide {
         let snapshots = self.snapshots.clone();
         let clock = self.clock.clone();
         let resize_hint = ResizeHint::resizable()
-            .with_min_logical_size(LogicalSize::new(960.0, 600.0));
+            .with_min_logical_size(LogicalSize::new(640.0, 400.0));
         create_iced_editor(
             self.editor.clone(),
             self.controls.clone(),

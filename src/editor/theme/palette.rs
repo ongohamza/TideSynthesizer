@@ -49,6 +49,8 @@ pub struct Palette {
     pub header_height: f32,
     pub control_height: f32,
     pub glow: f32,
+    /// Global UI scale multiplier (auto-fit + user zoom). Scales density tokens.
+    pub scale: f32,
     pub shadow: f32,
     pub waveform_opacity: f32,
     pub material: &'static str,
@@ -168,6 +170,7 @@ impl Palette {
             glow: i[tokens::IDX_IV_GLOW],
             shadow: i[tokens::IDX_IV_SHADOW],
             waveform_opacity: i[tokens::IDX_IV_WAVEFORM_OPACITY],
+            scale: 1.0,
             material: tokens::TOKENS[39]
                 .enums
                 .get(theme.enumer[tokens::IDX_ENUM_MATERIAL] as usize)
@@ -204,5 +207,18 @@ impl Palette {
     #[allow(dead_code)]
     pub fn midnight() -> Self {
         Self::from_theme(&builtin(SceneId::MidnightMatrix))
+    }
+}
+impl Palette {
+    /// Return a copy with density tokens + fonts multiplied by `s` (optimal resize).
+    pub fn scaled(&self, s: f32) -> Palette {
+        let mut c = *self;
+        c.scale = s;
+        c.font_size *= s; c.font_small *= s; c.font_title *= s;
+        c.panel_padding *= s; c.panel_gap *= s;
+        c.knob_diameter *= s; c.macro_diameter *= s;
+        c.keyboard_height *= s; c.sidebar_width *= s;
+        c.header_height *= s; c.control_height *= s;
+        c
     }
 }
