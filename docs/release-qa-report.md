@@ -221,3 +221,26 @@ one (same path) to update an existing install; NSIS overwrites in place and pres
   hover 2/2; 214/214 unit; Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12.
 - Harness coordinates recalibrated for the removed browser strip / settings layout.
 - Release candidates + installer rebuilt (installer SHA-256 567d1c84…).
+
+---
+
+## UPDATE — Functional fixes: ADSR, macros, FX, wavetables, ARP piano roll
+
+1. **ADSR fixed (root cause):** envelope `v.level` was computed but never multiplied into the
+   oscillator gains. Now `g = amp*gain*level*velocity/n`. Attack fades in, decay falls to sustain,
+   release fades to silence (render-tests 3/3).
+2. **Macros functional:** Motion now audible with LFO off (internal fallback modulator); Tone/Space/
+   Texture verified by render-tests (brighten / wave-change / release-lengthen) 4/4.
+3. **FX verified:** chorus/delay/reverb render-tests (echo after source stops, reverb tail, chorus
+   modulation, off-transparent) 4/4. Chain functional when enabled.
+4. **Wavetables:** multi-bank oscillator — procedural sine/saw/square/tri/pulse25/supersaw + 9 imported
+   Pigments wavetables (compacted ≤8×2048 frames at build time from `~/.wine/.../Arturia/Samples/Pigments`);
+   Serum-compatible `.wav`/`.raw` importer; per-osc `a_bank`/`b_bank` + UI bank selector (index 0 = original
+   seed bank). Serum 2's own factory wavetables are embedded in `Serum2.vst3` (not loose files), so the
+   installed Pigments library + procedural shapes + importer were used (user-approved). Render-test sine-vs-saw.
+5. **ARP piano roll + routing:** 16-step × 8-row click-to-place grid (pattern mode), `arp_route` Both/A/B
+   gating per-osc; pattern persisted in patch; lock-free GUI→audio pattern. Render-tests 2/2.
+
+**Verification:** 232/232 standalone; controls 8/8; preset-menu 4/4; input 15/15; visual 40/40;
+Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + installer rebuilt
+(installer SHA-256 bfa7fc4d…). Commits c774a0c, 01e949a, f16a5e7, 8b627a1 + this.
