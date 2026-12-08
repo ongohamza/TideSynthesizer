@@ -326,6 +326,167 @@ fn derive_tag(name: &str) -> String {
     else { "Textures".into() }
 }
 
+/// Patch schema v2 (Serum-2 parity program). The legacy param-core maps 1:1 to
+/// the host params (façade); `content` holds runtime-resolved asset path refs
+/// (populated by the P4 converter, resolved by the P2b registry); `modules` is
+/// an extensible tree that later phases populate as their engines land (empty
+/// in P2a). Each state field has exactly one owner — core fields migrate into
+/// modules incrementally, never duplicated.
+pub const PATCH_SCHEMA_V2: u32 = 2;
+
+/// Relative content path references (Serum `relativePathToWT` etc.), resolved
+/// at runtime against the Serum content root. Empty until the P4 converter.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ContentRefs {
+    pub wavetables: Vec<String>,
+    pub samples: Vec<String>,
+    pub impulses: Vec<String>,
+    pub sfz: Vec<String>,
+}
+
+/// Extensible Serum-style module tree. Empty scaffolding in P2a; phases P3+
+/// add typed module fields (serde-default keeps older v2 documents parseable).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModuleTree {}
+
+impl ModuleTree {
+    pub fn is_empty(&self) -> bool {
+        true
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PatchV2 {
+    pub schema: u32,
+    pub id: String,
+    pub name: String,
+    pub tags: Vec<String>,
+    pub bank_id: String,
+    pub bank_version: u32,
+    pub params: SoundParams,
+    pub lfo_curve: Vec<(f32, f32)>,
+    pub routes: [Route; 8],
+    pub arp: ArpState,
+    pub osc_c: crate::engine::osc::OscBase,
+    pub osc_d: crate::engine::osc::OscBase,
+    pub oscx: [crate::engine::osc::OscExtra; 4],
+    pub joy_x: f32,
+    pub joy_y: f32,
+    pub joy_xsrc: u8,
+    pub joy_ysrc: u8,
+    pub content: ContentRefs,
+    pub modules: ModuleTree,
+}
+
+impl Default for PatchV2 {
+    fn default() -> Self {
+        let v1 = Patch::default();
+        Self {
+            schema: PATCH_SCHEMA_V2,
+            id: v1.id,
+            name: v1.name,
+            tags: v1.tags,
+            bank_id: v1.bank_id,
+            bank_version: v1.bank_version,
+            params: v1.params,
+            lfo_curve: v1.lfo_curve,
+            routes: v1.routes,
+            arp: v1.arp,
+            osc_c: v1.osc_c,
+            osc_d: v1.osc_d,
+            oscx: v1.oscx,
+            joy_x: v1.joy_x,
+            joy_y: v1.joy_y,
+            joy_xsrc: v1.joy_xsrc,
+            joy_ysrc: v1.joy_ysrc,
+            content: ContentRefs::default(),
+            modules: ModuleTree::default(),
+        }
+    }
+}
+
+impl PatchV2 {
+    /// Lossless lift of a v1 patch into the v2 envelope (content/modules empty).
+    pub fn from_v1(p: &Patch) -> Self {
+        Self {
+            schema: PATCH_SCHEMA_V2,
+            id: p.id.clone(),
+            name: p.name.clone(),
+            tags: p.tags.clone(),
+            bank_id: p.bank_id.clone(),
+            bank_version: p.bank_version,
+            params: p.params.clone(),
+            lfo_curve: p.lfo_curve.clone(),
+            routes: p.routes,
+            arp: p.arp,
+            osc_c: p.osc_c,
+            osc_d: p.osc_d,
+            oscx: p.oscx,
+            joy_x: p.joy_x,
+            joy_y: p.joy_y,
+            joy_xsrc: p.joy_xsrc,
+            joy_ysrc: p.joy_ysrc,
+            content: ContentRefs::default(),
+            modules: ModuleTree::default(),
+        }
+    }
+
+    /// Project back to the v1 core (drops content/modules; lossless while the
+    /// module tree is empty, which holds throughout P2a).
+    pub fn to_v1(&self) -> Patch {
+        Patch {
+            schema: PATCH_SCHEMA,
+            id: self.id.clone(),
+            name: self.name.clone(),
+            tags: self.tags.clone(),
+            bank_id: self.bank_id.clone(),
+            bank_version: self.bank_version,
+            params: self.params.clone(),
+            lfo_curve: self.lfo_curve.clone(),
+            routes: self.routes,
+            arp: self.arp,
+            osc_c: self.osc_c,
+            osc_d: self.osc_d,
+            oscx: self.oscx,
+            joy_x: self.joy_x,
+            joy_y: self.joy_y,
+            joy_xsrc: self.joy_xsrc,
+            joy_ysrc: self.joy_ysrc,
+        }
+    }
+
+    /// Validate + clamp atomically. Reuses the v1 core validation; rejects an
+    /// unknown schema. Caller rolls back on Err.
+    pub fn validated(mut self) -> Result<Self, String> {
+        if self.schema != PATCH_SCHEMA_V2 {
+            return Err(format!("unsupported patch schema {}", self.schema));
+        }
+        let core = self.to_v1().validated()?;
+        self.params = core.params;
+        self.routes = core.routes;
+        self.arp = core.arp;
+        self.lfo_curve = core.lfo_curve;
+        self.id = core.id;
+        self.name = core.name;
+        self.bank_id = core.bank_id;
+        Ok(self)
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+    pub fn from_json(s: &str) -> Result<Self, String> {
+        if s.len() > MAX_PATCH_BYTES {
+            return Err("patch too large".into());
+        }
+        let p: PatchV2 = serde_json::from_str(s).map_err(|e| e.to_string())?;
+        p.validated()
+    }
+}
+
 fn apply_map(p: &mut SoundParams, map: &BTreeMap<String, f64>) {
     macro_rules! setf { ($id:expr, $f:ident) => { if let Some(v) = map.get($id) { p.$f = *v as f32; } }; }
     macro_rules! setb { ($id:expr, $f:ident) => { if let Some(v) = map.get($id) { p.$f = *v != 0.0; } }; }
@@ -499,6 +660,62 @@ pub fn load_patch(path: &std::path::Path) -> Result<Patch, String> {
     let s = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     Patch::from_json(&s)
 }
+#[cfg(test)]
+mod v2_tests {
+    use super::*;
+
+    #[test]
+    fn v2_roundtrip_deterministic() {
+        let p = PatchV2::from_v1(&factory_patches()[3]);
+        let j = p.to_json();
+        let q = PatchV2::from_json(&j).unwrap();
+        assert_eq!(p, q);
+        assert_eq!(j, q.to_json());
+    }
+
+    #[test]
+    fn v1_to_v2_lossless_core() {
+        let v1 = factory_patches()[5].clone();
+        let v2 = PatchV2::from_v1(&v1);
+        assert_eq!(v2.schema, PATCH_SCHEMA_V2);
+        assert_eq!(v2.params, v1.params);
+        assert_eq!(v2.routes, v1.routes);
+        assert_eq!(v2.arp, v1.arp);
+        assert_eq!(v2.osc_c, v1.osc_c);
+        assert_eq!(v2.osc_d, v1.osc_d);
+        assert_eq!(v2.oscx, v1.oscx);
+        assert_eq!(v2.joy_x, v1.joy_x);
+        assert_eq!(v2.lfo_curve, v1.lfo_curve);
+        let back = v2.to_v1();
+        assert_eq!(back.params, v1.params);
+        assert_eq!(back.routes, v1.routes);
+        assert_eq!(back.arp, v1.arp);
+    }
+
+    #[test]
+    fn v2_content_modules_default_empty() {
+        let v2 = PatchV2::from_v1(&Patch::default());
+        assert!(v2.content.wavetables.is_empty());
+        assert!(v2.content.samples.is_empty());
+        assert!(v2.content.impulses.is_empty());
+        assert!(v2.content.sfz.is_empty());
+        assert!(v2.modules.is_empty());
+    }
+
+    #[test]
+    fn v2_rejects_bad_schema() {
+        let mut v2 = PatchV2::from_v1(&Patch::default());
+        v2.schema = 99;
+        assert!(v2.validated().is_err());
+    }
+
+    #[test]
+    fn v2_from_json_bounded() {
+        let big = "x".repeat(MAX_PATCH_BYTES + 1);
+        assert!(PatchV2::from_json(&big).is_err());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
