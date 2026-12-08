@@ -197,3 +197,10 @@ hardware proof (real-hardware install UNVERIFIED); worker bundled but live Prote
 - **Regression:** 214/214 standalone; visual 40/40; controls 8/8; input/lifecycle 15/15; style 4/4;
   flicker 2/2; hover 2/2; Linux validator 36/0/8; Wine 35/0/9; gate 7/0/0; playback PASS;
   installer 12/12. Release candidates + installer rebuilt with the new UI (checksums refreshed).
+
+### Installer refresh (verified current)
+Rebuilt `Tide-0.1.0-win64-setup.exe` from the current UI source (SHA-256
+`1dab2f32d5390390a74a37238935f76d68a709a5be6337a5f239746c6a8482c9`). Proven current by installing
+under Wine and checksumming the result: installed `Tide.exe` and `Common Files\CLAP\Tide.clap`
+match the fresh release build byte-for-byte. If an older setup.exe was run previously, re-run this
+one (same path) to update an existing install; NSIS overwrites in place and preserves the CLAP folder.
