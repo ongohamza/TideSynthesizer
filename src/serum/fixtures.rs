@@ -90,6 +90,11 @@ pub fn map(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
 }
 
 pub fn preset(meta_json: &str, cbor: &[u8]) -> Vec<u8> {
+    preset_raw(meta_json, cbor, cbor.len() as u32, 2)
+}
+
+/// Container builder with overridable declared size / encoding (guard tests).
+pub fn preset_raw(meta_json: &str, cbor: &[u8], declared: u32, enc: u32) -> Vec<u8> {
     let payload = ruzstd::encoding::compress_to_vec(
         cbor,
         ruzstd::encoding::CompressionLevel::Uncompressed,
@@ -97,8 +102,8 @@ pub fn preset(meta_json: &str, cbor: &[u8]) -> Vec<u8> {
     let mut v = b"XferJson\x00".to_vec();
     v.extend_from_slice(&(meta_json.len() as u64).to_le_bytes());
     v.extend_from_slice(meta_json.as_bytes());
-    v.extend_from_slice(&(cbor.len() as u32).to_le_bytes());
-    v.extend_from_slice(&2u32.to_le_bytes());
+    v.extend_from_slice(&declared.to_le_bytes());
+    v.extend_from_slice(&enc.to_le_bytes());
     v.extend_from_slice(&payload);
     v
 }

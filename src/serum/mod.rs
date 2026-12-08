@@ -365,4 +365,78 @@ mod tests {
         );
         assert!(m.plain.is_empty());
     }
+
+    fn minimal_cbor() -> Vec<u8> {
+        fixtures::map(&[(
+            "Env0",
+            fixtures::map(&[(
+                "plainParams",
+                fixtures::map(&[("kParamAttack", fixtures::f64v(0.5))]),
+            )]),
+        )])
+    }
+
+    #[test]
+    fn rejects_bad_magic() {
+        assert_eq!(parse(b"").unwrap_err(), SerumError::Magic);
+        assert_eq!(parse(b"NOTXFER\x00\x00").unwrap_err(), SerumError::Magic);
+    }
+
+    #[test]
+    fn rejects_truncated_json() {
+        let cbor = minimal_cbor();
+        let mut b = fixtures::preset(meta(), &cbor);
+        b.truncate(20);
+        assert_eq!(parse(&b).unwrap_err(), SerumError::Json);
+        let bad = fixtures::preset("not json", &cbor);
+        assert_eq!(parse(&bad).unwrap_err(), SerumError::Json);
+    }
+
+    #[test]
+    fn rejects_lying_uncompressed_size() {
+        let cbor = minimal_cbor();
+        let smaller = fixtures::preset_raw(meta(), &cbor, (cbor.len() - 1) as u32, 2);
+        assert_eq!(parse(&smaller).unwrap_err(), SerumError::Size);
+        let larger = fixtures::preset_raw(meta(), &cbor, (cbor.len() + 1) as u32, 2);
+        assert_eq!(parse(&larger).unwrap_err(), SerumError::Size);
+    }
+
+    #[test]
+    fn rejects_unknown_encoding() {
+        let cbor = minimal_cbor();
+        let b = fixtures::preset_raw(meta(), &cbor, cbor.len() as u32, 3);
+        assert_eq!(parse(&b).unwrap_err(), SerumError::Encoding);
+    }
+
+    #[test]
+    fn rejects_truncated_zstd() {
+        let cbor = minimal_cbor();
+        let mut b = fixtures::preset(meta(), &cbor);
+        let n = b.len();
+        b.truncate(n - 5);
+        assert_eq!(parse(&b).unwrap_err(), SerumError::Zstd);
+    }
+
+    #[test]
+    fn rejects_oversized_json() {
+        let cbor = minimal_cbor();
+        let mut b = fixtures::preset(meta(), &cbor);
+        b[9..17].copy_from_slice(&(17u64 * 1024 * 1024).to_le_bytes());
+        assert_eq!(parse(&b).unwrap_err(), SerumError::TooLarge);
+    }
+
+    #[test]
+    fn rejects_oversized_cbor() {
+        let cbor = minimal_cbor();
+        let b = fixtures::preset_raw(meta(), &cbor, 65 * 1024 * 1024, 2);
+        assert_eq!(parse(&b).unwrap_err(), SerumError::TooLarge);
+    }
+
+    #[test]
+    fn rejects_truncated_cbor() {
+        let cbor = minimal_cbor();
+        let cut = &cbor[..cbor.len() - 2];
+        let b = fixtures::preset(meta(), cut);
+        assert_eq!(parse(&b).unwrap_err(), SerumError::Cbor);
+    }
 }
