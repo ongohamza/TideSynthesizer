@@ -231,6 +231,8 @@ pub struct Engine {
     ui_bend: f32,
     /// Sample-clock arpeggiator (fixed pool, no heap).
     arp: arp::Arp,
+    /// Internal fallback modulator for the Motion macro when the LFO is off.
+    motion_lfo: modulation::Lfo,
 }
 
 impl Engine {
@@ -261,6 +263,7 @@ impl Engine {
             sustain: [false; 16],
             ui_bend: 0.0,
             arp: arp::Arp::new(),
+            motion_lfo: modulation::Lfo::default(),
         }
     }
 
@@ -305,6 +308,7 @@ impl Engine {
         self.sustain = [false; 16];
         self.ui_bend = 0.0;
         self.arp.reset();
+        self.motion_lfo = modulation::Lfo::default();
     }
 
     pub fn active_count(&self) -> usize {
@@ -597,6 +601,13 @@ impl Engine {
             mod_wheel: self.mod_wheel,
         };
         let motion_eff = mi.motion_eff();
+        // Motion stays audible even with the LFO off: fall back to an internal
+        // free-running modulator at the LFO rate/shape.
+        let motion_mod = if sc.lfo_on {
+            lfo_output
+        } else {
+            self.motion_lfo.tick(lfo_hz, sc.lfo_smooth, self.rate, sc.lfo_phase, sc.lfo_shape, true)
+        };
         self.macro_space_latched = sc.macro_space;
         let bend_ramp = 1.0 - (-1.0 / (self.rate * 0.005)).exp();
         for ch in 0..16 {
@@ -617,13 +628,13 @@ impl Engine {
             ms.add(r.dest, self.mod_offset[i]);
         }
         let nyq = (0.45 * self.rate).min(18000.0);
-        let cutoff_oct = 2.0 * sc.macro_tone + 0.75 * motion_eff * lfo_output + ms.cutoff_oct;
+        let cutoff_oct = 2.0 * sc.macro_tone + 0.75 * motion_eff * motion_mod + ms.cutoff_oct;
         let cutoff = (sc.cutoff * 2.0_f32.powf(cutoff_oct)).clamp(80.0, nyq);
         let resonance = (sc.resonance + 0.10 * sc.macro_tone + ms.res).clamp(0.0, 1.0);
         let drive = (sc.drive + 9.0 * sc.macro_texture + ms.drive_db).clamp(0.0, 24.0);
         let mix = if sc.filter_on { (sc.mix + ms.filter_mix).clamp(0.0, 1.0) } else { 0.0 };
-        let shape_eff = (sc.shape + 0.08 * motion_eff * lfo_output + ms.a_pos).clamp(0.0, 1.0);
-        let b_pos_eff = (sc.b_position + 0.05 * motion_eff * lfo_output + ms.b_pos).clamp(0.0, 1.0);
+        let shape_eff = (sc.shape + 0.08 * motion_eff * motion_mod + ms.a_pos).clamp(0.0, 1.0);
+        let b_pos_eff = (sc.b_position + 0.05 * motion_eff * motion_mod + ms.b_pos).clamp(0.0, 1.0);
         let a_warp_eff = (sc.a_warp + 0.35 * sc.macro_texture + ms.a_warp).clamp(0.0, 1.0);
         let b_warp_eff = (sc.b_warp + 0.50 * sc.macro_texture + ms.b_warp).clamp(0.0, 1.0);
         let a_gain_eff = (sc.a_gain + ms.a_gain).clamp(0.0, 1.0);
@@ -1530,5 +1541,98 @@ mod adsr_render_tests {
         assert!(r_late < r_early * 0.2, "release must fade: early={} late={}", r_early, r_late);
         let tail = block_rms(&mut e, &s, 2400);
         assert!(tail < 1e-4, "release must reach silence: {}", tail);
+    }
+}
+
+#[cfg(test)]
+mod macro_render_tests {
+    use super::*;
+
+    fn engine() -> Engine {
+        Engine::new(assets::tables(), assets::warp_grid(), 48000.0)
+    }
+    fn base() -> SampleControls {
+        let mut s = SampleControls::neutral();
+        s.level = 1.0;
+        s.filter_mode = FilterMode::LP12;
+        s.cutoff = 800.0;
+        s
+    }
+    fn rms(e: &mut Engine, s: &SampleControls, n: usize) -> f32 {
+        let mut a = 0.0f64;
+        for _ in 0..n { let l = e.process_sample(s)[0]; a += (l * l) as f64; }
+        (a / n as f64).sqrt() as f32
+    }
+    fn hf(e: &mut Engine, s: &SampleControls, n: usize) -> f32 {
+        let mut prev = 0.0f32; let mut a = 0.0f64;
+        for _ in 0..n { let l = e.process_sample(s)[0]; a += ((l - prev) * (l - prev)) as f64; prev = l; }
+        a as f32
+    }
+
+    #[test]
+    fn tone_macro_brightens() {
+        let mut e0 = engine(); let mut e1 = engine();
+        let mut s = base();
+        e0.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        e1.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        let h0 = hf(&mut e0, &s, 4000);
+        s.macro_tone = 1.0;
+        let h1 = hf(&mut e1, &s, 4000);
+        assert!(h1 > h0 * 1.2, "tone macro must brighten: {} vs {}", h0, h1);
+    }
+
+    #[test]
+    fn texture_macro_changes_wave() {
+        let mut e0 = engine(); let mut e1 = engine();
+        let mut s = base();
+        e0.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        e1.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        let a = rms(&mut e0, &s, 3000);
+        s.macro_texture = 1.0;
+        let b = rms(&mut e1, &s, 3000);
+        let mut diff = 0.0f32;
+        // re-render both aligned to compare waveform difference
+        let mut e2 = engine(); let mut e3 = engine();
+        e2.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        e3.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        let s0 = base(); let mut s1 = base(); s1.macro_texture = 1.0;
+        for _ in 0..3000 { diff += (e2.process_sample(&s0)[0] - e3.process_sample(&s1)[0]).abs(); }
+        assert!(diff > 1.0, "texture macro must alter wave: {} (a={} b={})", diff, a, b);
+    }
+
+    #[test]
+    fn motion_macro_modulates_without_lfo() {
+        let mut e0 = engine(); let mut e1 = engine();
+        let mut s = base();
+        s.lfo_on = false;
+        s.lfo_hz = 4.0;
+        e0.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        e1.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        let _ = rms(&mut e0, &s, 2400);
+        let _ = rms(&mut e1, &s, 2400);
+        s.macro_motion = 0.0;
+        let mut var0 = 0.0f32; let mut prev = rms(&mut e0, &s, 1200);
+        for _ in 0..8 { let r = rms(&mut e0, &s, 1200); var0 += (r - prev).abs(); prev = r; }
+        s.macro_motion = 1.0;
+        let mut var1 = 0.0f32; let mut prev = rms(&mut e1, &s, 1200);
+        for _ in 0..8 { let r = rms(&mut e1, &s, 1200); var1 += (r - prev).abs(); prev = r; }
+        assert!(var1 > var0 * 1.5 + 1e-4, "motion must modulate with LFO off: {} vs {}", var0, var1);
+    }
+
+    #[test]
+    fn space_macro_lengthens_release() {
+        let tail = |space: f32| -> f32 {
+            let mut e = engine();
+            let mut s = base();
+            s.macro_space = space;
+            e.start_note(69, 0, None, 1.0, 12., 0.8, Origin::Host, 0);
+            let _ = rms(&mut e, &s, 4800);
+            e.stop_note(Some(69), None, None, false, 180.0);
+            let _ = rms(&mut e, &s, 2400);
+            rms(&mut e, &s, 4800)
+        };
+        let t0 = tail(0.0);
+        let t1 = tail(1.0);
+        assert!(t1 > t0 * 1.3, "space must lengthen release: {} vs {}", t0, t1);
     }
 }
