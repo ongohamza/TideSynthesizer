@@ -1019,7 +1019,7 @@ impl Panel {
         } else {
             match self.ui.page {
                 Page::Play => pages::play(p, &self.ui, &self.controls, &self.snapshots, self.shader_ok),
-                Page::Synth => pages::synth(p, &self.controls, layout.synth, self.perf.bank(), self.ui.wave_a_mode, self.ui.wave_b_mode, self.ui.env_scale),
+                Page::Synth => pages::synth(p, &self.controls, layout.synth, self.ui.wave_a_mode, self.ui.wave_b_mode, self.ui.env_scale),
                 Page::Fx => pages::fx(p, &self.controls),
                 Page::Mod => pages::mod_page(p, &self.controls),
                 Page::Arp => pages::arp(p, &self.controls),

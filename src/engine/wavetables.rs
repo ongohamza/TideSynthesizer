@@ -1,0 +1,290 @@
+//! Multi-bank wavetable oscillator source (Prompt: richer wave shapes).
+//!
+//! Banks = procedural classic shapes + imported wavetables (compacted to <=8
+//! frames of 2048 at build time from installed Arturia Pigments / MiniFreak
+//! libraries; Serum-compatible .wav/.raw import supported). Each bank carries a
+//! prepared bandlimited warp grid. Built once OFF-RT; audio holds Arc refs.
+
+use super::warp::{self, WarpTables};
+use super::N;
+use std::sync::{Arc, OnceLock};
+
+pub struct Bank {
+    pub name: &'static str,
+    pub frames: Arc<[[f32; N]]>,
+    pub warp: Arc<WarpTables>,
+}
+
+/// Procedural single-cycle shapes.
+fn procedural(kind: u8) -> [f32; N] {
+    let mut t = [0.0f32; N];
+    for i in 0..N {
+        let p = i as f32 / N as f32;
+        t[i] = match kind {
+            0 => (2.0 * std::f32::consts::PI * p).sin(),           // sine
+            1 => 2.0 * p - 1.0,                                     // saw
+            2 => if p < 0.5 { 1.0 } else { -1.0 },                  // square
+            3 => 1.0 - 4.0 * (p - 0.5).abs(),                       // triangle
+            4 => if p < 0.25 { 1.0 } else { -1.0 },                 // pulse 25
+            _ => {
+                // supersaw: 7 detuned saws
+                let mut s = 0.0;
+                for k in 0..7 {
+                    let det = (k as f32 - 3.0) * 0.0035;
+                    let q = (p * (1.0 + det)).fract();
+                    s += 2.0 * q - 1.0;
+                }
+                s / 7.0
+            }
+        };
+    }
+    t
+}
+
+fn frames_from_raw(bytes: &[u8]) -> Vec<[f32; N]> {
+    let mut out = Vec::new();
+    let mut off = 0;
+    while off + N * 4 <= bytes.len() {
+        let mut f = [0.0f32; N];
+        for i in 0..N {
+            f[i] = f32::from_le_bytes([
+                bytes[off + i * 4],
+                bytes[off + i * 4 + 1],
+                bytes[off + i * 4 + 2],
+                bytes[off + i * 4 + 3],
+            ]);
+        }
+        for x in f.iter_mut() { if !x.is_finite() { *x = 0.0; } }
+        out.push(f);
+        off += N * 4;
+    }
+    if out.is_empty() {
+        out.push(procedural(0));
+    }
+    out
+}
+
+macro_rules! imported {
+    ($name:expr, $path:expr) => {{
+        let frames: Arc<[[f32; N]]> = Arc::from(frames_from_raw(include_bytes!($path)).into_boxed_slice());
+        let w = warp::build(&frames);
+        Bank { name: $name, frames, warp: w }
+    }};
+}
+
+static REGISTRY: OnceLock<Arc<Vec<Bank>>> = OnceLock::new();
+
+/// All banks (procedural + imported). Built once, off-RT.
+pub fn registry() -> Arc<Vec<Bank>> {
+    REGISTRY
+        .get_or_init(|| {
+            let mut v: Vec<Bank> = Vec::new();
+            // index 0 = original seed morph bank (neutral compatibility)
+            v.push(Bank { name: "Tide Original", frames: super::assets::tables(), warp: super::assets::warp_grid() });
+            for (kind, name) in [
+                (0u8, "Sine"),
+                (1, "Saw"),
+                (2, "Square"),
+                (3, "Triangle"),
+                (4, "Pulse 25"),
+                (5, "Supersaw"),
+            ] {
+                let frames: Arc<[[f32; N]]> = Arc::from(vec![procedural(kind)].into_boxed_slice());
+                let w = warp::build(&frames);
+                v.push(Bank { name, frames, warp: w });
+            }
+            v.push(imported!("Basic Waves", "../../assets/wavetables/pig_basic_waves.raw"));
+            v.push(imported!("Rounded Saw", "../../assets/wavetables/pig_rounded_saw.raw"));
+            v.push(imported!("Rounded Square", "../../assets/wavetables/pig_rounded_square.raw"));
+            v.push(imported!("Sin Saw", "../../assets/wavetables/pig_sin_saw.raw"));
+            v.push(imported!("Sin Tri Saw", "../../assets/wavetables/pig_sin_tri_saw.raw"));
+            v.push(imported!("Square PWM", "../../assets/wavetables/pig_square_pwm.raw"));
+            v.push(imported!("3OSC", "../../assets/wavetables/pig_3osc.raw"));
+            v.push(imported!("Ultrasaw", "../../assets/wavetables/pig_ultrasaw.raw"));
+            v.push(imported!("MB2 Shapes", "../../assets/wavetables/pig_shapes.raw"));
+            Arc::new(v)
+        })
+        .clone()
+}
+
+/// Frame blend indices + fraction for a position within a bank.
+pub fn frame_blend(frames: &[[f32; N]], pos: f32) -> (usize, usize, f32) {
+    let n = frames.len();
+    if n <= 1 {
+        return (0, 0, 0.0);
+    }
+    let x = pos.clamp(0.0, 1.0) * (n - 1) as f32;
+    let l = x as usize;
+    (l, (l + 1).min(n - 1), x.fract())
+}
+
+/// Import a Serum-compatible float32/16-bit .wav or raw float32 wavetable into
+/// frames (off-RT). Returns None on unreadable/empty input.
+pub fn import_bytes(bytes: &[u8]) -> Option<Vec<[f32; N]>> {
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        // parse fmt + data
+        let mut i = 12usize;
+        let mut fmt: Option<(u16, u16)> = None;
+        let mut data: Option<&[u8]> = None;
+        while i + 8 <= bytes.len() {
+            let cid = &bytes[i..i + 4];
+            let sz = u32::from_le_bytes([bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]]) as usize;
+            let body = &bytes[i + 8..(i + 8 + sz).min(bytes.len())];
+            if cid == b"fmt " && body.len() >= 16 {
+                fmt = Some((
+                    u16::from_le_bytes([body[0], body[1]]),
+                    u16::from_le_bytes([body[14], body[15]]),
+                ));
+            }
+            if cid == b"data" {
+                data = Some(body);
+            }
+            i += 8 + sz + (sz & 1);
+        }
+        let (af, bits) = fmt?;
+        let d = data?;
+        let samples: Vec<f32> = if af == 3 && bits == 32 {
+            d.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+        } else if af == 1 && bits == 16 {
+            d.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect()
+        } else {
+            return None;
+        };
+        let fs = if samples.len() % N == 0 { N } else { 1536 };
+        let mut fr: Vec<[f32; N]> = Vec::new();
+        let cnt = samples.len() / fs;
+        for j in 0..cnt.max(1) {
+            let slice = &samples[(j * fs).min(samples.len())..((j + 1) * fs).min(samples.len())];
+            if slice.is_empty() {
+                break;
+            }
+            let mut f = [0.0f32; N];
+            for k in 0..N {
+                let x = k as f32 * (slice.len() - 1) as f32 / (N - 1) as f32;
+                let i0 = x as usize;
+                let fr0 = x - i0 as f32;
+                f[k] = slice[i0] * (1.0 - fr0) + slice[(i0 + 1).min(slice.len() - 1)] * fr0;
+            }
+            fr.push(f);
+        }
+        if fr.is_empty() {
+            return None;
+        }
+        // cap to 8 frames
+        if fr.len() > 8 {
+            fr = (0..8).map(|k| fr[round_idx(k, fr.len())]).collect();
+        }
+        Some(fr)
+    } else {
+        let fr = frames_from_raw(bytes);
+        if fr.is_empty() {
+            None
+        } else {
+            Some(fr)
+        }
+    }
+}
+
+fn round_idx(k: usize, len: usize) -> usize {
+    ((k as f32 * (len - 1) as f32 / 7.0).round() as usize).min(len - 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_has_procedural_and_imported() {
+        let r = registry();
+        assert!(r.len() >= 16);
+        assert_eq!(r[0].name, "Tide Original");
+        assert_eq!(r[1].name, "Sine");
+        assert_eq!(r[2].name, "Saw");
+        assert!(r.iter().any(|b| b.name == "Basic Waves"));
+        for b in r.iter() {
+            assert!(!b.frames.is_empty());
+            for f in b.frames.iter() {
+                for &s in f.iter() {
+                    assert!(s.is_finite());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn procedural_shapes_distinct() {
+        let s = procedural(0);
+        let saw = procedural(1);
+        let sq = procedural(2);
+        let mut d = 0.0;
+        for i in 0..N {
+            d += (s[i] - saw[i]).abs() + (saw[i] - sq[i]).abs();
+        }
+        assert!(d > 100.0);
+    }
+
+    #[test]
+    fn import_wav_roundtrip() {
+        // build a tiny float32 wav (2 frames) and import
+        let mut bytes = Vec::new();
+        let frames = 2;
+        let data_len = frames * N * 4;
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&3u16.to_le_bytes()); // float
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&44100u32.to_le_bytes());
+        bytes.extend_from_slice(&(44100u32 * 4).to_le_bytes());
+        bytes.extend_from_slice(&4u16.to_le_bytes());
+        bytes.extend_from_slice(&32u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&(data_len as u32).to_le_bytes());
+        for f in 0..frames {
+            for i in 0..N {
+                let v = ((i as f32 / N as f32) * 2.0 - 1.0) * (f as f32 + 1.0) * 0.5;
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        let fr = import_bytes(&bytes).unwrap();
+        assert_eq!(fr.len(), 2);
+    }
+
+    #[test]
+    fn frame_blend_bounds() {
+        let r = registry();
+        let b = &r[6];
+        let (l, rr, f) = frame_blend(&b.frames, 1.0);
+        assert!(l < b.frames.len() && rr < b.frames.len() && f <= 1.0);
+        let (l0, _, f0) = frame_blend(&b.frames, 0.0);
+        assert_eq!(l0, 0);
+        assert!(f0 < 1e-6);
+    }
+}
+#[cfg(test)]
+mod bank_render_tests {
+    use super::*;
+    use crate::engine::{Engine, Origin, SampleControls};
+
+    #[test]
+    fn bank_selection_changes_waveform() {
+        let reg = registry();
+        let sine_idx = reg.iter().position(|b| b.name == "Sine").unwrap() as u8;
+        let saw_idx = reg.iter().position(|b| b.name == "Saw").unwrap() as u8;
+        let mut e0 = Engine::with_banks(reg.clone(), 48000.0);
+        let mut e1 = Engine::with_banks(reg, 48000.0);
+        let mut s = SampleControls::neutral();
+        s.level = 1.0;
+        s.a_bank = sine_idx;
+        let mut s1 = s.clone();
+        s1.a_bank = saw_idx;
+        e0.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        e1.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        let mut diff = 0.0f32;
+        for _ in 0..4000 {
+            diff += (e0.process_sample(&s)[0] - e1.process_sample(&s1)[0]).abs();
+        }
+        assert!(diff > 10.0, "sine vs saw bank must differ: {}", diff);
+    }
+}

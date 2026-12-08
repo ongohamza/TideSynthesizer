@@ -119,6 +119,10 @@ struct Controls {
     filter_on: BoolParam,
     #[id = "env_on"]
     env_on: BoolParam,
+    #[id = "a_bank"]
+    a_bank: IntParam,
+    #[id = "b_bank"]
+    b_bank: IntParam,
     #[id = "mod_en_0"]
     mod_en_0: BoolParam,
     #[id = "mod_src_0"]
@@ -313,6 +317,8 @@ impl Default for Controls {
             arp_gate: param("Arp gate", 0.5, 0., 0.95, ""),
             filter_on: BoolParam::new("Filter on", true),
             env_on: BoolParam::new("Env on", true),
+            a_bank: IntParam::new("Osc A bank", 0, IntRange::Linear { min: 0, max: 16 }),
+            b_bank: IntParam::new("Osc B bank", 0, IntRange::Linear { min: 0, max: 16 }),
             mod_en_0: BoolParam::new("Mod 0 enable", false),
             mod_src_0: EnumParam::new("Mod 0 source", ModSource::Lfo1),
             mod_dst_0: EnumParam::new("Mod 0 dest", ModDest::Cutoff),
@@ -402,7 +408,6 @@ pub struct Tide {
     pub process_mode: ProcessMode,
     /// GUI -> engine transient wheel input (shared with the editor Panel).
     perf: Arc<engine::telemetry::PerfInput>,
-    last_bank: u32,
 }
 
 impl Drop for Tide {
@@ -555,7 +560,7 @@ impl Default for Tide {
             ),
             notifier,
             tables: tables.clone(),
-            engine: engine::Engine::new(tables, warp, 48000.),
+            engine: engine::Engine::with_banks(engine::wavetables::registry(), 48000.),
             telemetry: telemetry.clone(),
             last_ui_gen: 0,
             note_consumer: Some(note_consumer),
@@ -570,7 +575,6 @@ impl Default for Tide {
             mode_delay: None,
             process_mode: ProcessMode::Realtime,
             perf: engine::telemetry::PerfInput::new(),
-            last_bank: 0,
         }
     }
 }
@@ -710,6 +714,8 @@ impl Tide {
             arp_gate: p.arp_gate.value(),
             filter_on: p.filter_on.value(),
             env_on: p.env_on.value(),
+            a_bank: p.a_bank.value() as u8,
+            b_bank: p.b_bank.value() as u8,
             routes: [
                 ModRouteSample { enabled: p.mod_en_0.value(), source: p.mod_src_0.value(), dest: p.mod_dst_0.value(), depth: p.mod_depth_0.value() },
                 ModRouteSample { enabled: p.mod_en_1.value(), source: p.mod_src_1.value(), dest: p.mod_dst_1.value(), depth: p.mod_depth_1.value() },
@@ -963,16 +969,6 @@ impl Plugin for Tide {
         // Apply transient GUI wheel input (lock-free read; pitch springs via GUI).
         self.engine.set_ui_bend(self.perf.ui_bend());
         self.engine.set_mod_wheel(self.perf.mod_wheel());
-        let bank = self.perf.bank();
-        if bank != self.last_bank {
-            let (t, w) = if bank == 1 {
-                (engine::assets::tuned_tables(), engine::assets::tuned_warp_grid())
-            } else {
-                (engine::assets::tables(), engine::assets::warp_grid())
-            };
-            self.engine.set_bank(t, w);
-            self.last_bank = bank;
-        }
         let cb_start = std::time::Instant::now();
         let mut event = ctx.next_event();
         let mut peak_l = 0f32;

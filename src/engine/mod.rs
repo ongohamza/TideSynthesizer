@@ -16,6 +16,7 @@
 
 pub mod arp;
 pub mod assets;
+pub mod wavetables;
 pub mod modmatrix;
 pub mod params;
 pub mod telemetry;
@@ -99,6 +100,8 @@ pub struct SampleControls {
     pub arp_gate: f32,
     pub filter_on: bool,
     pub env_on: bool,
+    pub a_bank: u8,
+    pub b_bank: u8,
     pub routes: [ModRouteSample; 8],
 }
 
@@ -116,7 +119,7 @@ impl SampleControls {
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
-            arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true,
+            arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -140,7 +143,7 @@ impl Default for SampleControls {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -233,10 +236,17 @@ pub struct Engine {
     arp: arp::Arp,
     /// Internal fallback modulator for the Motion macro when the LFO is off.
     motion_lfo: modulation::Lfo,
+    /// Wavetable banks (per-osc selection); audio holds Arc refs.
+    banks: Arc<Vec<wavetables::Bank>>,
 }
 
 impl Engine {
     pub fn new(tables: Arc<[[f32; N]]>, warp: Arc<warp::WarpTables>, rate: f32) -> Self {
+        let banks = Arc::new(vec![wavetables::Bank {
+            name: "Seed",
+            frames: tables.clone(),
+            warp: warp.clone(),
+        }]);
         Self {
             tables,
             warp,
@@ -264,11 +274,20 @@ impl Engine {
             ui_bend: 0.0,
             arp: arp::Arp::new(),
             motion_lfo: modulation::Lfo::default(),
+            banks,
         }
     }
 
     pub fn rate(&self) -> f32 {
         self.rate
+    }
+
+    /// Construct with the full wavetable bank registry (off-RT).
+    pub fn with_banks(banks: Arc<Vec<wavetables::Bank>>, rate: f32) -> Self {
+        let (t, w) = (banks[0].frames.clone(), banks[0].warp.clone());
+        let mut e = Self::new(t, w, rate);
+        e.banks = banks;
+        e
     }
 
     /// Swap the immutable bank assets (seed/tuned). Cheap Arc pointer swap; the
@@ -653,8 +672,7 @@ impl Engine {
         let legacy_filter = matches!(sc.filter_mode, FilterMode::LegacyLP6);
         let alpha = 1. - (-std::f32::consts::TAU * cutoff / self.rate).exp();
 
-        let tables = &self.tables;
-        let warp = &self.warp;
+        let banks = self.banks.clone();
         // ~5 ms bounded copy-amp ramp for unison count transitions while held.
         let ramp = 1.0 - (-1.0 / (self.rate * 0.005)).exp();
         let na = (sc.a_uni.round() as usize).clamp(1, 8);
@@ -689,13 +707,13 @@ impl Engine {
                     let (det, _pan, gl, gr) = oscillator::unison_subvoice(i, na);
                     let f = oscillator::frequency(v.key, sc.a_oct as i32, sc.a_semi as i32, sc.a_fine, det, (self.bend[v.channel as usize & 15] * sc.pitch_range + self.ui_bend * 2.0));
                     let inc = f / self.rate;
+                    let ba = &banks[(sc.a_bank as usize).min(banks.len() - 1)];
                     let wave = if a_warp_eff <= 0.0 && na == 1 {
-                        // Exact original neutral path (no warp, one copy).
-                        let (l, r, fr) = bank::position(shape_eff);
-                        Self::osc_sample(tables, v.phase_a[i], inc, l, r, fr)
+                        let (l, r, fr) = wavetables::frame_blend(&ba.frames, shape_eff);
+                        Self::osc_sample(&ba.frames, v.phase_a[i], inc, l, r, fr)
                     } else {
-                        match warp.safe_cap(f, self.rate) {
-                            Some(cap) => warp::sample(warp, shape_eff, a_warp_eff, cap, v.phase_a[i]),
+                        match ba.warp.safe_cap(f, self.rate) {
+                            Some(cap) => warp::sample(&ba.warp, shape_eff, a_warp_eff, cap, v.phase_a[i]),
                             None => 0.0,
                         }
                     };
@@ -713,12 +731,13 @@ impl Engine {
                     let (det, _pan, gl, gr) = oscillator::unison_subvoice(i, nb);
                     let f = oscillator::frequency(v.key, sc.b_oct as i32, sc.b_semi as i32, sc.b_fine, det, (self.bend[v.channel as usize & 15] * sc.pitch_range + self.ui_bend * 2.0));
                     let inc = f / self.rate;
+                    let bb = &banks[(sc.b_bank as usize).min(banks.len() - 1)];
                     let wave = if b_warp_eff <= 0.0 && nb == 1 {
-                        let (l, r, fr) = bank::position(b_pos_eff);
-                        Self::osc_sample(tables, v.phase_b[i], inc, l, r, fr)
+                        let (l, r, fr) = wavetables::frame_blend(&bb.frames, b_pos_eff);
+                        Self::osc_sample(&bb.frames, v.phase_b[i], inc, l, r, fr)
                     } else {
-                        match warp.safe_cap(f, self.rate) {
-                            Some(cap) => warp::sample(warp, b_pos_eff, b_warp_eff, cap, v.phase_b[i]),
+                        match bb.warp.safe_cap(f, self.rate) {
+                            Some(cap) => warp::sample(&bb.warp, b_pos_eff, b_warp_eff, cap, v.phase_b[i]),
                             None => 0.0,
                         }
                     };
@@ -782,7 +801,7 @@ mod tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -958,7 +977,7 @@ mod rt_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0,
             routes: [ModRouteSample::default(); 8],
         };
         crate::rt_guard::arm();
@@ -990,7 +1009,7 @@ mod osc_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -1069,7 +1088,7 @@ mod unison_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
