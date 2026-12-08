@@ -18,6 +18,8 @@ pub const WT_FRAME: usize = 2048;
 pub const MAX_WT_FRAMES: usize = 4096;
 /// Hard bound on decoded sample frames per channel (guards OOM).
 pub const MAX_SAMPLE_FRAMES: usize = 64 * 1024 * 1024;
+/// Hard bound on a single content file read (guards OOM before decode).
+pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContentError {
@@ -84,7 +86,13 @@ impl AreaIndex {
             let Ok(entries) = std::fs::read_dir(&dir) else { continue };
             for e in entries.flatten() {
                 let p = e.path();
-                if p.is_dir() {
+                // Skip symlinks so the index stays physically within the root
+                // (a symlinked dir/file could point outside or to a huge tree).
+                let Ok(md) = std::fs::symlink_metadata(&p) else { continue };
+                if md.file_type().is_symlink() {
+                    continue;
+                }
+                if md.is_dir() {
                     stack.push(p);
                 } else if let Ok(rel) = p.strip_prefix(root) {
                     let rel = rel.to_string_lossy().replace('\\', "/").to_lowercase();
@@ -160,32 +168,38 @@ pub struct ContentRegistry {
     sfz_cache: Mutex<Cache<Arc<SfzInstrument>>>,
 }
 
-/// Bounded insertion-order cache (FIFO eviction). Off-RT (Mutex) only.
+/// Bounded insertion-order cache (FIFO eviction) with BOTH an entry cap and a
+/// byte budget, so large legal content cannot OOM the host. Off-RT (Mutex) only.
 struct Cache<V> {
-    map: HashMap<String, V>,
+    map: HashMap<String, (V, usize)>,
     order: std::collections::VecDeque<String>,
     cap: usize,
+    byte_cap: usize,
+    bytes: usize,
 }
 impl<V: Clone> Cache<V> {
-    fn new(cap: usize) -> Self {
-        Self { map: HashMap::new(), order: std::collections::VecDeque::new(), cap }
+    fn new(cap: usize, byte_cap: usize) -> Self {
+        Self { map: HashMap::new(), order: std::collections::VecDeque::new(), cap, byte_cap, bytes: 0 }
     }
     fn get(&self, k: &str) -> Option<V> {
-        self.map.get(k).cloned()
+        self.map.get(k).map(|(v, _)| v.clone())
     }
-    fn insert(&mut self, k: String, v: V) {
+    fn insert(&mut self, k: String, v: V, bytes: usize) {
         if self.map.contains_key(&k) {
             return;
         }
-        while self.map.len() >= self.cap {
+        while (self.map.len() >= self.cap || self.bytes + bytes > self.byte_cap)
+            && !self.order.is_empty()
+        {
             if let Some(old) = self.order.pop_front() {
-                self.map.remove(&old);
-            } else {
-                break;
+                if let Some((_, b)) = self.map.remove(&old) {
+                    self.bytes = self.bytes.saturating_sub(b);
+                }
             }
         }
         self.order.push_back(k.clone());
-        self.map.insert(k, v);
+        self.bytes += bytes;
+        self.map.insert(k, (v, bytes));
     }
     fn len(&self) -> usize {
         self.map.len()
@@ -197,9 +211,9 @@ impl ContentRegistry {
         Self {
             root,
             index: OnceLock::new(),
-            wt_cache: Mutex::new(Cache::new(64)),
-            sample_cache: Mutex::new(Cache::new(128)),
-            sfz_cache: Mutex::new(Cache::new(64)),
+            wt_cache: Mutex::new(Cache::new(64, 256 * 1024 * 1024)),
+            sample_cache: Mutex::new(Cache::new(128, 512 * 1024 * 1024)),
+            sfz_cache: Mutex::new(Cache::new(64, 16 * 1024 * 1024)),
         }
     }
 
@@ -235,10 +249,12 @@ impl ContentRegistry {
         None
     }
 
-    /// Resolve a wavetable path (Tables area, cross-area fallback).
+    /// Resolve a wavetable path. Restricted to the Tables area (wavetable refs
+    /// are Tables-relative; cross-area fallback would risk resolving non-WT
+    /// content as a wavetable on a basename collision).
     pub fn resolve_wt_path(&self, rel: &str) -> Result<PathBuf, ContentError> {
         let i = self.index();
-        self.resolve_in(&[&i.tables, &i.samples, &i.multisamples, &i.impulses], rel)
+        self.resolve_in(&[&i.tables], rel)
             .ok_or_else(|| ContentError::Missing(rel.to_string()))
     }
     /// Resolve a sample path (Samples area, cross-area fallback).
@@ -365,20 +381,30 @@ pub fn load_wav_wt(bytes: &[u8], name: &str) -> Result<WtTable, ContentError> {
     let bits = u16le(&fmt[14..16]);
     let data = chunks.iter().find(|(id, _)| id == b"data").map(|(_, d)| *d)
         .ok_or_else(|| ContentError::Format("no data chunk".into()))?;
-    let frame_size = chunks.iter().find(|(id, _)| id == b"clm ")
-        .and_then(|(_, d)| clm_frame_size(d))
-        .unwrap_or(WT_FRAME);
+    let clm = chunks.iter().find(|(id, _)| id == b"clm ").map(|(_, d)| *d);
+    let frame_size = match clm {
+        Some(d) => clm_frame_size(d)
+            .ok_or_else(|| ContentError::Format("bad clm declaration".into()))?,
+        None => WT_FRAME,
+    };
     if frame_size == 0 || frame_size > 65536 {
         return Err(ContentError::Format("bad clm frame size".into()));
     }
-    let mono = decode_mono_f32(data, af, bits, channels)?;
-    let nframes = mono.len() / frame_size;
+    // Pre-decode bounds: derive frame count from the data size BEFORE allocating
+    // the decoded buffer (a hostile/lying file must not allocate unbounded).
+    let bytes_per = (bits / 8) as usize;
+    let ch = channels.max(1) as usize;
+    if bytes_per == 0 || ch > 8 {
+        return Err(ContentError::Format("unsupported wav layout".into()));
+    }
+    let nframes = (data.len() / (bytes_per * ch)) / frame_size;
     if nframes == 0 {
         return Err(ContentError::Format("no complete frames".into()));
     }
     if nframes > MAX_WT_FRAMES {
         return Err(ContentError::Format("too many frames".into()));
     }
+    let mono = decode_mono_f32(data, af, bits, channels)?;
     let mut frames = Vec::with_capacity(nframes);
     for f in 0..nframes {
         let mut dst = [0f32; WT_FRAME];
@@ -395,17 +421,26 @@ pub fn load_flac(bytes: &[u8]) -> Result<SampleData, ContentError> {
     let mut reader = claxon::FlacReader::new(std::io::Cursor::new(bytes))
         .map_err(|e| ContentError::Format(format!("flac header: {e}")))?;
     let info = reader.streaminfo();
-    let channels = info.channels.clamp(1, 8) as u8;
+    if info.channels == 0 || info.channels > 8 {
+        return Err(ContentError::Format("flac channel count".into()));
+    }
+    let channels = info.channels as u8;
     let bits = info.bits_per_sample.clamp(1, 32);
     let scale = (1u64 << (bits - 1)) as f32;
     let cap = MAX_SAMPLE_FRAMES * channels as usize;
+    // Pre-check the declared total before decoding (when known).
+    if let Some(total) = info.samples {
+        if total > cap as u64 {
+            return Err(ContentError::Format("flac too long".into()));
+        }
+    }
     let mut samples = Vec::new();
     for s in reader.samples() {
         let v = s.map_err(|e| ContentError::Format(format!("flac decode: {e}")))?;
-        samples.push(v as f32 / scale);
-        if samples.len() > cap {
+        if samples.len() >= cap {
             return Err(ContentError::Format("flac too long".into()));
         }
+        samples.push(v as f32 / scale);
     }
     Ok(SampleData { sample_rate: info.sample_rate, channels, samples })
 }
@@ -430,7 +465,7 @@ pub fn parse_sfz(text: &str) -> SfzInstrument {
     let mut cur = SfzRegion::default();
     let mut in_region = false;
     for raw in text.lines() {
-        let line = raw.split("//").next().unwrap_or("");
+        let line = crate::serum::paths::strip_sfz_comment(raw);
         if line.contains("<region>") {
             if in_region && !cur.sample.is_empty() {
                 regions.push(std::mem::take(&mut cur));
@@ -520,11 +555,16 @@ pub fn load_wav_sample(bytes: &[u8]) -> Result<SampleData, ContentError> {
     let bits = u16le(&fmt[14..16]);
     let data = chunks.iter().find(|(id, _)| id == b"data").map(|(_, d)| *d)
         .ok_or_else(|| ContentError::Format("no data chunk".into()))?;
-    let samples = decode_interleaved_f32(data, af, bits, channels)?;
-    if samples.len() > MAX_SAMPLE_FRAMES * channels.max(1) as usize {
+    let bytes_per = (bits / 8) as usize;
+    let ch = channels.max(1) as usize;
+    if bytes_per == 0 || ch > 8 {
+        return Err(ContentError::Format("unsupported wav layout".into()));
+    }
+    if data.len() / bytes_per > MAX_SAMPLE_FRAMES * ch {
         return Err(ContentError::Format("wav too long".into()));
     }
-    Ok(SampleData { sample_rate, channels: channels.clamp(1, 8) as u8, samples })
+    let samples = decode_interleaved_f32(data, af, bits, channels)?;
+    Ok(SampleData { sample_rate, channels: ch as u8, samples })
 }
 
 /// Load audio by extension (.flac → claxon, .wav → RIFF).
@@ -538,6 +578,10 @@ fn load_audio(path: &Path, bytes: &[u8]) -> Result<SampleData, ContentError> {
 
 impl ContentRegistry {
     fn read_file(&self, path: &Path) -> Result<Vec<u8>, ContentError> {
+        let meta = std::fs::metadata(path).map_err(|e| ContentError::Io(e.to_string()))?;
+        if meta.len() > MAX_FILE_BYTES {
+            return Err(ContentError::Format("file too large".into()));
+        }
         std::fs::read(path).map_err(|e| ContentError::Io(e.to_string()))
     }
 
@@ -551,7 +595,8 @@ impl ContentRegistry {
         let bytes = self.read_file(&path)?;
         let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let wt = Arc::new(load_wav_wt(&bytes, &name)?);
-        self.wt_cache.lock().unwrap().insert(key, wt.clone());
+        let sz = wt.frames.len() * WT_FRAME * 4;
+        self.wt_cache.lock().unwrap().insert(key, wt.clone(), sz);
         Ok(wt)
     }
 
@@ -567,7 +612,8 @@ impl ContentRegistry {
         }
         let bytes = self.read_file(&path)?;
         let sd = Arc::new(load_audio(&path, &bytes)?);
-        cache.lock().unwrap().insert(key, sd.clone());
+        let sz = sd.samples.len() * 4;
+        cache.lock().unwrap().insert(key, sd.clone(), sz);
         Ok(sd)
     }
 
@@ -596,9 +642,11 @@ impl ContentRegistry {
             return Ok(c);
         }
         let path = self.resolve_sfz_path(rel)?;
-        let text = std::fs::read_to_string(&path).map_err(|e| ContentError::Io(e.to_string()))?;
+        let bytes = self.read_file(&path)?;
+        let text = String::from_utf8(bytes).map_err(|_| ContentError::Format("sfz not utf-8".into()))?;
         let inst = Arc::new(parse_sfz(&text));
-        self.sfz_cache.lock().unwrap().insert(key, inst.clone());
+        let sz = inst.regions.len() * 96;
+        self.sfz_cache.lock().unwrap().insert(key, inst.clone(), sz);
         Ok(inst)
     }
 }
@@ -710,17 +758,27 @@ mod tests {
 
     #[test]
     fn cache_bounded_fifo_eviction() {
-        let mut c: Cache<u32> = Cache::new(2);
-        c.insert("a".into(), 1);
-        c.insert("b".into(), 2);
-        c.insert("c".into(), 3);
+        let mut c: Cache<u32> = Cache::new(2, 1024);
+        c.insert("a".into(), 1, 4);
+        c.insert("b".into(), 2, 4);
+        c.insert("c".into(), 3, 4);
         assert_eq!(c.len(), 2);
         assert_eq!(c.get("a"), None); // oldest evicted
         assert_eq!(c.get("b"), Some(2));
         assert_eq!(c.get("c"), Some(3));
-        c.insert("b".into(), 9); // duplicate key: no-op
+        c.insert("b".into(), 9, 4); // duplicate key: no-op
         assert_eq!(c.get("b"), Some(2));
         assert_eq!(c.len(), 2);
+    }
+
+    #[test]
+    fn cache_byte_budget_evicts() {
+        let mut c: Cache<u32> = Cache::new(100, 100);
+        c.insert("a".into(), 1, 60);
+        c.insert("b".into(), 2, 60); // 120 > 100 → evict a
+        assert_eq!(c.get("a"), None);
+        assert_eq!(c.get("b"), Some(2));
+        assert_eq!(c.len(), 1);
     }
 
     fn wav_bytes(af: u16, bits: u16, channels: u16, samples: &[u8], clm: Option<usize>) -> Vec<u8> {
@@ -792,6 +850,8 @@ mod tests {
         assert_eq!(wt.frames.len(), 2);
         assert!(wt.frames[0][1024].abs() < 1e-4);
         assert!((wt.frames[0][2047] - (1023.0 * 256.0) / 8_388_608.0).abs() < 1e-4);
+        // negative sample pins 24-bit sign extension (i=0 → -1024*256)
+        assert!((wt.frames[0][0] - (-1024.0 * 256.0) / 8_388_608.0).abs() < 1e-4);
     }
 
     #[test]
@@ -869,6 +929,13 @@ mod tests {
         assert_eq!(inst.regions[0].hikey, 60);
         assert_eq!(inst.regions[0].pitch_keycenter, 60);
         assert_eq!(inst.regions[0].sample, "My Sample.flac");
+    }
+
+    #[test]
+    fn parse_sfz_double_slash_path_not_comment() {
+        let inst = parse_sfz("<region> key=60 sample=Balafon Samples//XFBalafon 01 G2.flac\n");
+        assert_eq!(inst.regions.len(), 1);
+        assert_eq!(inst.regions[0].sample, "Balafon Samples//XFBalafon 01 G2.flac");
     }
 
     #[test]

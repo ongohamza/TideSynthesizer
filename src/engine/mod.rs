@@ -304,7 +304,7 @@ impl Engine {
     }
 
     /// Swap the immutable patch snapshot (off-RT only: GUI preset load / state
-    /// restore). Lock-free store; audio readers use debt-based `load()` guards.
+    /// restore). Lock-free store; audio readers use the epoch-grace `load()` clone.
     pub fn set_render_patch(&self, rp: Arc<render_patch::RenderPatch>) {
         self.patch.store(rp);
     }
@@ -1136,7 +1136,7 @@ mod render_patch_tests {
         let handle = e.share_patch();
         e.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
         let sc = base_sc(); // tempo=120 (>0): fallback swaps don't alter sound
-        let _ = e.process_sample(&sc); // warm render-thread debt slot
+        let _ = e.process_sample(&sc); // warm render-thread epoch
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
         let writer = std::thread::spawn(move || {
@@ -1201,6 +1201,25 @@ mod render_patch_tests {
         // no epochs passed: nothing reclaimed yet (grace), current intact
         assert_eq!(slot.load().tempo_fallback, 90.0);
         assert!(slot.retained_len() >= 1);
+    }
+
+    #[test]
+    fn reclaim_respects_held_clone() {
+        let slot = render_patch::PatchSlot::new(Arc::new(render_patch::RenderPatch::default()));
+        let held = slot.load(); // hold a clone of the initial snapshot
+        let mk = |fb: f32| {
+            let mut p = PatchV2::from_v1(&Patch::default());
+            p.params.tempo_fallback = fb;
+            render_patch::RenderPatch::from_v2(&p)
+        };
+        slot.store(mk(90.0)); // initial retired
+        for _ in 0..4 { slot.tick(); }
+        slot.store(mk(100.0)); // reclaim runs, but `held` keeps strong_count > 1
+        assert!(slot.retained_len() >= 2, "held clone must prevent reclaim");
+        drop(held);
+        slot.store(mk(110.0)); // now the retired initial is sole-ref + past grace
+        assert!(slot.retained_len() <= 3, "retention bounded after clone dropped");
+        assert_eq!(slot.load().tempo_fallback, 110.0);
     }
 }
 

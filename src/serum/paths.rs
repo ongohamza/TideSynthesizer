@@ -24,7 +24,7 @@ pub fn normalize_rel_path(s: &str) -> String {
 /// Strip a `//` SFZ comment only when it starts a token (line start or after
 /// whitespace). A `//` embedded in a sample path (duplicate slash) is NOT a
 /// comment — it is normalized away later by `normalize_rel_path`.
-fn strip_sfz_comment(line: &str) -> &str {
+pub(crate) fn strip_sfz_comment(line: &str) -> &str {
     let b = line.as_bytes();
     let mut i = 0;
     while i + 1 < b.len() {

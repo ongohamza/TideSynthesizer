@@ -1,11 +1,10 @@
-//! Immutable engine-facing patch snapshot (Serum-2 parity P2a).
+//! Immutable engine-facing patch snapshot (Serum-2 parity P2a/P2b).
 //!
 //! `RenderPatch` is built off-RT from a [`PatchV2`] / [`crate::patch::PatchDoc`]
 //! and swapped into the engine via a shared [`PatchSlot`]. The audio path reads
-//! it with a narrow-scope `load()` (an Arc clone that is never the last ref, so
-//! its drop never deallocates on the RT thread). Writers `store()` off-RT only.
-//! In P2a the engine consumes `tempo_fallback` (transport-tempo fallback);
-//! `lfo_curve`/`bank_id`/`content` are carried for P3+ and not read on RT yet.
+//! it with a narrow-scope `load()` (an Arc clone dropped within one
+//! process_sample). Writers `store()` off-RT only. In P2a the engine consumes
+//! `tempo_fallback`; `lfo_curve`/`bank_id`/`content` are carried for P3+.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -13,18 +12,28 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use crate::patch::{ContentRefs, PatchV2, SEED_BANK};
 
 /// RT-safe immutable snapshot slot. Writers `store()` off-RT; readers `load()`
-/// lock-free on the audio thread. Every stored snapshot is RETAINED for the
-/// slot's lifetime, so a reader's Arc clone is never the last reference and its
-/// drop never deallocates on the RT thread (zero heap ops under churn). Retired
-/// snapshots are freed only when the slot drops (off-RT teardown). Preset swaps
-/// are user-driven and infrequent, so retention is bounded by the session's
-/// swap count (each snapshot is tiny). This replaces arc_swap, whose debt-based
-/// readers reclaim retired values on the reader thread (measured RT deallocs).
+/// lock-free on the audio thread.
+///
+/// # Reclamation (epoch grace)
+/// Every published snapshot is retained. `tick()` advances a render epoch once
+/// per process_sample. `store()` marks the superseded snapshot retired at the
+/// current epoch and reclaims retired snapshots only when BOTH:
+/// (a) `retired_epoch + 2 <= current_epoch` — at least two render epochs have
+///     passed, so any reader that loaded it before retirement has completed its
+///     sample and dropped its clone; and (b) `Arc::strong_count == 1` — only the
+///     retention list holds it. The CURRENT snapshot (`retired: None`) is never
+///     reclaimed. This bounds retention under automated preset cycling.
+///
+/// # `load()` thread contract
+/// `load()` must run on the ticking render thread (or while no ticks/stores
+/// occur). It clones the CURRENT pointer's Arc; because the current snapshot is
+/// never reclaimed and a clone is dropped within one sample, the increment can
+/// never race a free. Off-RT callers (GUI/state) must use `store()`/`retained_len()`
+/// only, not `load()` during rendering. This replaces arc_swap, whose debt-based
+/// readers reclaimed retired values on the reader thread (measured RT deallocs).
 pub struct PatchSlot {
     ptr: AtomicPtr<RenderPatch>,
-    /// Render epoch, ticked once per process_sample. Provides the grace period
-    /// for reclamation: a retired snapshot is freed only after ≥2 epochs have
-    /// passed (no RT reader can still hold it) AND it is the sole reference.
+    /// Render epoch, ticked once per process_sample (grace period for reclaim).
     epoch: std::sync::atomic::AtomicU64,
     retain: std::sync::Mutex<Vec<Retained>>,
 }
@@ -47,31 +56,32 @@ impl PatchSlot {
 
     /// Advance the render epoch (once per process_sample; RT-safe atomic).
     pub fn tick(&self) {
-        self.epoch.fetch_add(1, Ordering::Relaxed);
+        self.epoch.fetch_add(1, Ordering::AcqRel);
     }
 
-    /// RT read: clone the current snapshot Arc (atomic increment). The retention
-    /// list always holds a reference, so this clone's drop is never the last
-    /// ref → no deallocation on the RT thread. No lock, no allocation.
+    /// RT read: clone the CURRENT snapshot Arc (atomic increment), dropped within
+    /// one process_sample. No lock, no allocation, and the drop is never the last
+    /// ref (retention holds one; the current snapshot is never reclaimed).
     pub fn load(&self) -> Arc<RenderPatch> {
         let p = self.ptr.load(Ordering::Acquire);
-        // SAFETY: `p` is a live `Arc<RenderPatch>` pointer retained in `retain`
-        // for the entire lifetime of `self`; it is never freed while `self`
-        // lives. Incrementing then reconstructing mirrors `Arc::clone`.
+        // SAFETY: `p` is the CURRENT published pointer. The current snapshot is
+        // retained with `retired: None` and is NEVER reclaimed by `store()`
+        // (only retired snapshots past the epoch grace are freed). It stays live
+        // until a subsequent `store()` supersedes it, and any reader clone is
+        // dropped within one sample — before the +2-epoch grace can elapse. So
+        // `p` is a live Arc allocation here; increment+from_raw mirrors Arc::clone.
+        // Requires the load() thread contract above (ticking render thread).
         unsafe {
             Arc::increment_strong_count(p);
             Arc::from_raw(p)
         }
     }
 
-    /// Off-RT swap: retain the new Arc FIRST, then publish its pointer. Retain
-    /// -then-publish is panic-safe (a panic before publish leaves the old,
-    /// still-valid pointer). Reclaim retired snapshots that are past the epoch
-    /// grace period and solely referenced (no RT reader can hold them: readers
-    /// only ever load the CURRENT pointer, and a clone lives ≤1 process_sample).
+    /// Off-RT swap: retain the new Arc FIRST, then publish its pointer (panic
+    /// -safe). Reclaim retired snapshots past the epoch grace with no other ref.
     pub fn store(&self, rp: Arc<RenderPatch>) {
         let p = Arc::as_ptr(&rp) as *mut RenderPatch;
-        let e = self.epoch.load(Ordering::Relaxed);
+        let e = self.epoch.load(Ordering::Acquire);
         let mut g = self.retain.lock().unwrap();
         for r in g.iter_mut() {
             if r.retired.is_none() {
@@ -80,7 +90,6 @@ impl PatchSlot {
         }
         g.push(Retained { arc: rp, retired: None });
         self.ptr.store(p, Ordering::Release);
-        // Reclaim: free retired entries past grace with no other reference.
         g.retain(|r| match r.retired {
             Some(re) if re.saturating_add(2) <= e && Arc::strong_count(&r.arc) == 1 => false,
             _ => true,
