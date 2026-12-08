@@ -72,6 +72,10 @@ pub fn boolv(b: bool) -> Vec<u8> {
     vec![if b { 0xF5 } else { 0xF4 }]
 }
 
+pub fn nullv() -> Vec<u8> {
+    vec![0xF6]
+}
+
 pub fn array(items: &[Vec<u8>]) -> Vec<u8> {
     let mut v = head(4, items.len() as u64);
     for i in items {

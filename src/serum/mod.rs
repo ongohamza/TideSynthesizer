@@ -40,6 +40,7 @@ pub enum PVal {
     Bytes(Vec<u8>),
     List(Vec<PVal>),
     Map(BTreeMap<String, PVal>),
+    Null,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -189,6 +190,7 @@ fn to_pval(v: ciborium::Value) -> Result<PVal, SerumError> {
             PVal::Map(out)
         }
         ciborium::Value::Tag(_, inner) => to_pval(*inner)?,
+        ciborium::Value::Null => PVal::Null,
         _ => return Err(SerumError::Cbor),
     })
 }
@@ -198,7 +200,7 @@ impl Module {
         match self.plain.get(key) {
             Some(PVal::Float(f)) => *f as f32,
             Some(PVal::Int(i)) => *i as f32,
-            _ => default,
+            _ => self.vendored_f64(key).map(|v| v as f32).unwrap_or(default),
         }
     }
 
@@ -215,6 +217,37 @@ impl Module {
             _ => None,
         }
     }
+
+    /// Vendored default lookup (src/serum/defaults.json, MIT — see
+    /// vendor/NOTICE.md "Schema + accessor contract"): scalar entry → value;
+    /// rich object → `default_stored`; Env per-instance maps keyed Env1..Env4
+    /// selected by module instance (Env0→Env1). Absent → None (caller default).
+    fn vendored_f64(&self, key: &str) -> Option<f64> {
+        let kind = self.name.trim_end_matches(|c: char| c.is_ascii_digit());
+        let entry = defaults().get("module_defaults")?.get(kind)?.get(key)?;
+        let stored = if entry.is_object() {
+            entry.get("default_stored")?
+        } else {
+            entry
+        };
+        if stored.is_object() {
+            let inst: u32 = self
+                .name
+                .trim_start_matches(|c: char| !c.is_ascii_digit())
+                .parse()
+                .unwrap_or(0);
+            stored.get(format!("{kind}{}", inst + 1))?.as_f64()
+        } else {
+            stored.as_f64()
+        }
+    }
+}
+
+fn defaults() -> &'static serde_json::Value {
+    static D: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    D.get_or_init(|| {
+        serde_json::from_str(include_str!("defaults.json")).expect("vendored defaults.json")
+    })
 }
 
 #[cfg(test)]
@@ -441,5 +474,78 @@ mod tests {
         let cut = &cbor[..cbor.len() - 2];
         let b = fixtures::preset(meta(), cut);
         assert_eq!(parse(&b).unwrap_err(), SerumError::Cbor);
+    }
+
+    #[test]
+    fn null_values_preserved() {
+        let cbor = fixtures::map(&[(
+            "M0",
+            fixtures::map(&[("plainParams", fixtures::text("default")), ("x", fixtures::nullv())]),
+        )]);
+        let p = parse(&fixtures::preset(meta(), &cbor)).unwrap();
+        assert_eq!(p.modules["M0"].extra["x"], PVal::Null);
+    }
+
+    #[test]
+    fn absent_key_uses_vendored_default() {
+        let cbor = fixtures::map(&[(
+            "Env0",
+            fixtures::map(&[("plainParams", fixtures::text("default"))]),
+        )]);
+        let p = parse(&fixtures::preset(meta(), &cbor)).unwrap();
+        let v = p.modules["Env0"].f32("kParamAttack", -1.0);
+        assert!((v - 0.001).abs() < 1e-6, "Env1 attack default, got {v}");
+        let cbor2 = fixtures::map(&[(
+            "Env1",
+            fixtures::map(&[("plainParams", fixtures::text("default"))]),
+        )]);
+        let p2 = parse(&fixtures::preset(meta(), &cbor2)).unwrap();
+        let v2 = p2.modules["Env1"].f32("kParamAttack", -1.0);
+        assert!(
+            (v2 - 0.0005153632).abs() < 1e-7,
+            "Env2 attack default differs, got {v2}"
+        );
+        assert_eq!(p.modules["Env0"].f32("kParamNoSuch", 42.0), 42.0);
+    }
+
+    #[test]
+    #[ignore]
+    fn parse_entire_local_corpus() {
+        let root = std::env::var("TIDE_SERUM_ROOT").expect("TIDE_SERUM_ROOT not set");
+        let factory = std::path::Path::new(&root).join("Presets").join("Factory");
+        let mut count = 0u32;
+        let mut fails: Vec<String> = Vec::new();
+        let mut versions: std::collections::BTreeSet<String> = Default::default();
+        fn visit(
+            dir: &std::path::Path,
+            count: &mut u32,
+            fails: &mut Vec<String>,
+            versions: &mut std::collections::BTreeSet<String>,
+        ) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    visit(&p, count, fails, versions);
+                } else if p.extension().map(|x| x == "SerumPreset").unwrap_or(false) {
+                    let bytes = std::fs::read(&p).unwrap();
+                    match parse(&bytes) {
+                        Ok(sp) => {
+                            *count += 1;
+                            versions.insert(sp.meta.product_version.clone());
+                        }
+                        Err(err) => fails.push(format!("{}: {err:?}", p.display())),
+                    }
+                }
+            }
+        }
+        visit(&factory, &mut count, &mut fails, &mut versions);
+        assert!(fails.is_empty(), "parse failures: {fails:?}");
+        assert_eq!(count, 626);
+        let allowed: std::collections::BTreeSet<String> =
+            ["2.0.11", "2.0.12", "2.0.13", "2.0.14", "2.0.15"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+        assert!(versions.is_subset(&allowed), "versions: {versions:?}");
     }
 }
