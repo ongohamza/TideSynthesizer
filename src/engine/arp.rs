@@ -175,7 +175,7 @@ impl Arp {
     }
 
     /// Advance one sample. Returns generated on/off events for this sample.
-    pub fn advance(&mut self, on: bool, dir: ArpDir, div: u32, oct: usize, gate: f32, tempo: f32, rate: f32) -> ArpStep {
+    pub fn advance(&mut self, on: bool, dir: ArpDir, div: u32, oct: usize, gate: f32, tempo: f32, rate: f32, mode: u8, pattern: &[u32; 16]) -> ArpStep {
         let mut step = ArpStep::default();
         if !on {
             if self.was_on {
@@ -190,7 +190,7 @@ impl Arp {
             // transition on: reset clock
             self.accum = 0.0; self.pos = 0; self.off_in = 0; self.was_on = true;
         }
-        if self.len == 0 {
+        if mode == 0 && self.len == 0 {
             if self.gen_active { step.off = Some(self.gen_token); self.gen_active = false; }
             return step;
         }
@@ -208,6 +208,24 @@ impl Arp {
         self.accum += 1.0;
         if self.accum >= interval {
             self.accum -= interval;
+            if mode == 1 {
+                // 16-step pattern piano-roll mode
+                let p = pattern[self.pos % 16];
+                if p & 1 != 0 {
+                    let note = ((p >> 1) & 0x7f) as u8;
+                    let mut vel = ((p >> 8) & 0xff) as f32 / 255.0;
+                    if vel <= 0.0 { vel = 1.0; }
+                    if self.gen_active { step.off = Some(self.gen_token); }
+                    self.gen_token = self.gen_token.wrapping_add(1);
+                    self.gen_active = true;
+                    self.last_key = note; self.last_ch = 0;
+                    step.on = Some((note, 0, vel, self.gen_token));
+                    self.off_in = ((gate.clamp(0.05, 0.95) as f64) * interval) as i64;
+                    if self.off_in < 1 { self.off_in = 1; }
+                }
+                self.pos = (self.pos + 1) % 16;
+                return step;
+            }
             let seq_len = self.seq_len(oct);
             let dir_len = if dir == ArpDir::UpDown && self.len > 1 { (2 * self.len - 2) * oct.max(1) } else { seq_len };
             let dir_len = dir_len.max(1);
@@ -239,7 +257,7 @@ mod tests {
     fn run(a: &mut Arp, dir: ArpDir, div: u32, oct: usize, gate: f32, n: usize) -> Vec<u8> {
         let mut out = Vec::new();
         for _ in 0..n {
-            let s = a.advance(true, dir, div, oct, gate, 120.0, 48000.0);
+            let s = a.advance(true, dir, div, oct, gate, 120.0, 48000.0, 0, &[0u32;16]);
             if let Some((k, _, _, _)) = s.on { out.push(k); }
         }
         out
@@ -284,7 +302,7 @@ mod tests {
         // 1/8 @120 -> interval 12000 samples; gate .5 -> off after 6000
         let mut on_at = None; let mut off_at = None;
         for i in 0..24000 {
-            let s = a.advance(true, ArpDir::Up, 8, 1, 0.5, 120.0, 48000.0);
+            let s = a.advance(true, ArpDir::Up, 8, 1, 0.5, 120.0, 48000.0, 0, &[0u32;16]);
             if s.on.is_some() && on_at.is_none() { on_at = Some(i); }
             if s.off.is_some() && off_at.is_none() { off_at = Some(i); }
         }
@@ -296,9 +314,9 @@ mod tests {
     fn empty_set_releases_generated() {
         let mut a = Arp::new(); hold(&mut a, &[60]);
         let mut saw_on = false; let mut saw_off = false;
-        for _ in 0..12000 { let s = a.advance(true, ArpDir::Up, 8, 1, 0.5, 120.0, 48000.0); if s.on.is_some() { saw_on = true; } }
+        for _ in 0..12000 { let s = a.advance(true, ArpDir::Up, 8, 1, 0.5, 120.0, 48000.0, 0, &[0u32;16]); if s.on.is_some() { saw_on = true; } }
         a.release(Some(60), None, None, None);
-        for _ in 0..100 { let s = a.advance(true, ArpDir::Up, 8, 1, 0.5, 120.0, 48000.0); if s.off.is_some() { saw_off = true; } }
+        for _ in 0..100 { let s = a.advance(true, ArpDir::Up, 8, 1, 0.5, 120.0, 48000.0, 0, &[0u32;16]); if s.off.is_some() { saw_off = true; } }
         assert!(saw_on && saw_off);
         assert_eq!(a.held_count(), 0);
     }
@@ -306,8 +324,8 @@ mod tests {
     #[test]
     fn off_transition_clears_and_releases() {
         let mut a = Arp::new(); hold(&mut a, &[60]);
-        for _ in 0..12000 { a.advance(true, ArpDir::Up, 8, 1, 0.5, 120.0, 48000.0); }
-        let s = a.advance(false, ArpDir::Up, 8, 1, 0.5, 120.0, 48000.0);
+        for _ in 0..12000 { a.advance(true, ArpDir::Up, 8, 1, 0.5, 120.0, 48000.0, 0, &[0u32;16]); }
+        let s = a.advance(false, ArpDir::Up, 8, 1, 0.5, 120.0, 48000.0, 0, &[0u32;16]);
         assert!(s.off.is_some());
         assert_eq!(a.held_count(), 0);
     }
@@ -318,7 +336,7 @@ mod tests {
         let mut a = Arp::new(); hold(&mut a, &[60]);
         let mut count = 0;
         let n = 480000; // 10 s
-        for _ in 0..n { let s = a.advance(true, ArpDir::Up, 16, 1, 0.5, 137.0, 48000.0); if s.on.is_some() { count += 1; } }
+        for _ in 0..n { let s = a.advance(true, ArpDir::Up, 16, 1, 0.5, 137.0, 48000.0, 0, &[0u32;16]); if s.on.is_some() { count += 1; } }
         let interval = (60.0 / 137.0) * 0.25 * 48000.0;
         let expected = (n as f64 / interval) as usize;
         assert!((count as i64 - expected as i64).abs() <= 2, "drift: {} vs {}", count, expected);

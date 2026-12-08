@@ -102,6 +102,8 @@ pub struct SampleControls {
     pub env_on: bool,
     pub a_bank: u8,
     pub b_bank: u8,
+    pub arp_mode: u8,
+    pub arp_route: u8,
     pub routes: [ModRouteSample; 8],
 }
 
@@ -119,7 +121,7 @@ impl SampleControls {
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
-            arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0,
+            arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -143,7 +145,7 @@ impl Default for SampleControls {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -195,6 +197,8 @@ pub struct Voice {
     pub ui_token: u64,
     /// Sustain-pedal deferred release (host notes only; keeps sounding until CC64 up).
     pub sustained: bool,
+    /// ARP routing for generated voices: 0=both, 1=A only, 2=B only.
+    pub arp_route: u8,
 }
 
 /// The shared sample-accurate engine. All live mutable DSP state lives here,
@@ -238,6 +242,8 @@ pub struct Engine {
     motion_lfo: modulation::Lfo,
     /// Wavetable banks (per-osc selection); audio holds Arc refs.
     banks: Arc<Vec<wavetables::Bank>>,
+    /// 16-step ARP pattern (packed on|note|vel), copied from GUI atomics per callback.
+    arp_pattern: [u32; 16],
 }
 
 impl Engine {
@@ -275,11 +281,17 @@ impl Engine {
             arp: arp::Arp::new(),
             motion_lfo: modulation::Lfo::default(),
             banks,
+            arp_pattern: [0; 16],
         }
     }
 
     pub fn rate(&self) -> f32 {
         self.rate
+    }
+
+    /// Set the 16-step ARP pattern (packed on|note<<1|vel<<8).
+    pub fn set_arp_pattern(&mut self, p: [u32; 16]) {
+        self.arp_pattern = p;
     }
 
     /// Construct with the full wavetable bank registry (off-RT).
@@ -580,7 +592,7 @@ impl Engine {
         let legacy_envelope = env_decay_ms <= 0.0 && env_sustain >= 0.999;
         // Arpeggiator: advance sample clock, apply generated note events at this sample.
         let arp_dir = match sc.arp_dir { 1 => arp::ArpDir::Down, 2 => arp::ArpDir::UpDown, 3 => arp::ArpDir::AsPlayed, _ => arp::ArpDir::Up };
-        let step = self.arp.advance(sc.arp_on, arp_dir, sc.arp_div, sc.arp_oct as usize, sc.arp_gate, sc.tempo, self.rate);
+        let step = self.arp.advance(sc.arp_on, arp_dir, sc.arp_div, sc.arp_oct as usize, sc.arp_gate, sc.tempo, self.rate, sc.arp_mode, &self.arp_pattern);
         if let Some(tok) = step.off {
             let rel = (self.rate * sc.release_ms / 1000.0).max(1.0) as u32;
             for v in &mut self.voices {
@@ -592,6 +604,9 @@ impl Engine {
         }
         if let Some((key, ch, vel, tok)) = step.on {
             self.start_note(key, ch, None, vel, sc.attack_ms, sc.sustain, Origin::Arp, tok);
+            if let Some(v) = self.voices.iter_mut().find(|v| v.active && v.origin == Origin::Arp && v.ui_token == tok) {
+                v.arp_route = sc.arp_route;
+            }
         }
 
         // Global LFO: one tick per sample (was once per block before Prompt 02).
@@ -700,7 +715,7 @@ impl Engine {
                 v.amp_b[i] += (tb - v.amp_b[i]) * ramp;
             }
             // Oscillator A: bounded unison subvoices, prepared bandlimited warp.
-            if sc.a_on {
+            if sc.a_on && (v.arp_route == 0 || v.arp_route == 1) {
                 for i in 0..8 {
                     let amp = v.amp_a[i];
                     if amp < 0.001 { continue; }
@@ -724,7 +739,7 @@ impl Engine {
                 }
             }
             // Oscillator B: independent position/tuning/unison/warp.
-            if sc.b_on {
+            if sc.b_on && (v.arp_route == 0 || v.arp_route == 2) {
                 for i in 0..8 {
                     let amp = v.amp_b[i];
                     if amp < 0.001 { continue; }
@@ -801,7 +816,7 @@ mod tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -977,7 +992,7 @@ mod rt_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0,
             routes: [ModRouteSample::default(); 8],
         };
         crate::rt_guard::arm();
@@ -1009,7 +1024,7 @@ mod osc_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -1088,7 +1103,7 @@ mod unison_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -1739,5 +1754,74 @@ mod fx_render_tests {
         let mut diff = 0.0f32;
         for _ in 0..4000 { diff += (e0.process_sample(&s)[0] - e1.process_sample(&s1)[0]).abs(); }
         assert!(diff < 1e-4, "FX off must be transparent: {}", diff);
+    }
+}
+
+#[cfg(test)]
+mod arp_pattern_render_tests {
+    use super::*;
+
+    fn engine() -> Engine {
+        Engine::with_banks(wavetables::registry(), 48000.0)
+    }
+    fn sc() -> SampleControls {
+        let mut s = SampleControls::neutral();
+        s.level = 1.0;
+        s.arp_on = true;
+        s.arp_mode = 1;
+        s.arp_div = 32;
+        s.tempo = 120.0;
+        s
+    }
+    fn pack(on: bool, note: u8) -> u32 {
+        (on as u32) | ((note as u32) << 1) | (200u32 << 8)
+    }
+
+    #[test]
+    fn pattern_mode_plays_grid_notes() {
+        let mut e = engine();
+        let s = sc();
+        let mut pat = [0u32; 16];
+        pat[0] = pack(true, 60);
+        pat[4] = pack(true, 67);
+        e.set_arp_pattern(pat);
+        let mut keys = Vec::new();
+        for _ in 0..48000 {
+            e.process_sample(&s);
+            for v in &e.voices {
+                if v.active && v.origin == Origin::Arp && v.held {
+                    if keys.last() != Some(&v.key) { keys.push(v.key); }
+                }
+            }
+        }
+        assert!(keys.contains(&60) && keys.contains(&67), "pattern must play grid notes: {:?}", keys);
+    }
+
+    #[test]
+    fn route_limits_oscillators() {
+        let mut eA = engine();
+        let mut eB = engine();
+        let mut s = sc();
+        s.b_on = true;
+        s.a_bank = 1; // sine
+        s.b_bank = 2; // saw (distinct)
+        let mut pat = [0u32; 16];
+        pat[0] = pack(true, 69);
+        eA.set_arp_pattern(pat);
+        eB.set_arp_pattern(pat);
+        s.arp_route = 1; // A only
+        let a = {
+            let mut acc = 0.0f64;
+            for _ in 0..24000 { let l = eA.process_sample(&s)[0]; acc += (l * l) as f64; }
+            acc
+        };
+        s.arp_route = 2; // B only
+        let b = {
+            let mut acc = 0.0f64;
+            for _ in 0..24000 { let l = eB.process_sample(&s)[0]; acc += (l * l) as f64; }
+            acc
+        };
+        assert!(a > 1e-6 && b > 1e-6, "both routes must sound: {} {}", a, b);
+        assert!((a - b).abs() > 1e-6, "route A vs B must differ (different banks): {} {}", a, b);
     }
 }

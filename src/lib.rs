@@ -123,6 +123,10 @@ struct Controls {
     a_bank: IntParam,
     #[id = "b_bank"]
     b_bank: IntParam,
+    #[id = "arp_mode"]
+    arp_mode: IntParam,
+    #[id = "arp_route"]
+    arp_route: IntParam,
     #[id = "mod_en_0"]
     mod_en_0: BoolParam,
     #[id = "mod_src_0"]
@@ -319,6 +323,8 @@ impl Default for Controls {
             env_on: BoolParam::new("Env on", true),
             a_bank: IntParam::new("Osc A bank", 0, IntRange::Linear { min: 0, max: 16 }),
             b_bank: IntParam::new("Osc B bank", 0, IntRange::Linear { min: 0, max: 16 }),
+            arp_mode: IntParam::new("Arp mode", 0, IntRange::Linear { min: 0, max: 1 }),
+            arp_route: IntParam::new("Arp route", 0, IntRange::Linear { min: 0, max: 2 }),
             mod_en_0: BoolParam::new("Mod 0 enable", false),
             mod_src_0: EnumParam::new("Mod 0 source", ModSource::Lfo1),
             mod_dst_0: EnumParam::new("Mod 0 dest", ModDest::Cutoff),
@@ -645,6 +651,8 @@ impl Tide {
             arp: patch::ArpState {
                 on: p.arp_on.value(), dir: p.arp_dir.value() as u8, div: p.arp_div.value() as u8,
                 oct: p.arp_oct.value() as u8, gate: p.arp_gate.value(),
+                mode: p.arp_mode.value() as u8, route: p.arp_route.value() as u8,
+                pattern: self.perf.arp_pattern(),
             },
         }
     }
@@ -716,6 +724,8 @@ impl Tide {
             env_on: p.env_on.value(),
             a_bank: p.a_bank.value() as u8,
             b_bank: p.b_bank.value() as u8,
+            arp_mode: p.arp_mode.value() as u8,
+            arp_route: p.arp_route.value() as u8,
             routes: [
                 ModRouteSample { enabled: p.mod_en_0.value(), source: p.mod_src_0.value(), dest: p.mod_dst_0.value(), depth: p.mod_depth_0.value() },
                 ModRouteSample { enabled: p.mod_en_1.value(), source: p.mod_src_1.value(), dest: p.mod_dst_1.value(), depth: p.mod_depth_1.value() },
@@ -969,6 +979,7 @@ impl Plugin for Tide {
         // Apply transient GUI wheel input (lock-free read; pitch springs via GUI).
         self.engine.set_ui_bend(self.perf.ui_bend());
         self.engine.set_mod_wheel(self.perf.mod_wheel());
+        self.engine.set_arp_pattern(self.perf.arp_pattern());
         let cb_start = std::time::Instant::now();
         let mut event = ctx.next_event();
         let mut peak_l = 0f32;

@@ -18,7 +18,7 @@ use super::{Message, NavigationAction};
 use crate::Controls;
 use nice_plug::params::Params;
 use nice_plug_iced::iced::{
-    Element, Fill,
+    Element, Fill, Point, Rectangle,
     widget::{button, canvas, column, container, row, scrollable, space::Space},
 };
 
@@ -590,10 +590,51 @@ pub fn mod_page(p: &Palette, controls: &Controls) -> Element<'static, Message> {
     .into()
 }
 
-pub fn arp(p: &Palette, controls: &Controls) -> Element<'static, Message> {
+/// 16-step x 8-row ARP piano-roll grid. Click toggles a cell; reads/writes the
+/// shared lock-free pattern (GUI writes, audio reads).
+struct ArpGrid {
+    perf: std::sync::Arc<crate::engine::telemetry::PerfInput>,
+    p: Palette,
+}
+impl canvas::Program<Message> for ArpGrid {
+    type State = ();
+    fn draw(&self, _: &(), renderer: &nice_plug_iced::iced::Renderer, _: &nice_plug_iced::iced::Theme, rect: Rectangle, _: nice_plug_iced::iced::mouse::Cursor) -> Vec<canvas::Geometry> {
+        let mut f = canvas::Frame::new(renderer, rect.size());
+        let cw = rect.width / 16.0;
+        let ch = rect.height / 8.0;
+        for s in 0..16 {
+            let packed = self.perf.arp_step(s);
+            let on = packed & 1 != 0;
+            let note = ((packed >> 1) & 0x7f) as usize;
+            for r in 0..8 {
+                let n = 60 + (7 - r);
+                let active = on && note == n;
+                let col = if active { self.p.accent } else if (s / 4) % 2 == 0 { self.p.display } else { self.p.panel };
+                f.fill_rectangle(Point::new(s as f32 * cw + 0.5, r as f32 * ch + 0.5), nice_plug_iced::iced::Size::new(cw - 1.0, ch - 1.0), widgets::color(col));
+            }
+        }
+        vec![f.into_geometry()]
+    }
+    fn update(&self, _: &mut (), event: &canvas::Event, rect: Rectangle, cursor: nice_plug_iced::iced::mouse::Cursor) -> Option<canvas::Action<Message>> {
+        use nice_plug_iced::iced::mouse;
+        let pos = cursor.position_in(rect)?;
+        if let canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event {
+            let s = ((pos.x / (rect.width / 16.0)) as usize).min(15);
+            let r = ((pos.y / (rect.height / 8.0)) as usize).min(7);
+            let note = (60 + (7 - r)) as u8;
+            let cur = self.perf.arp_step(s);
+            let cur_on = cur & 1 != 0 && ((cur >> 1) & 0x7f) as u8 == note;
+            return Some(canvas::Action::publish(Message::ArpPattern { step: s, note, on: !cur_on }).and_capture());
+        }
+        None
+    }
+}
+
+pub fn arp(p: &Palette, controls: &Controls, perf: &std::sync::Arc<crate::engine::telemetry::PerfInput>) -> Element<'static, Message> {
     let pc = compact(p);
     let p = &pc;
     let d = p.knob_diameter;
+    let grid = canvas(ArpGrid { perf: perf.clone(), p: *p }).width(Fill).height(160);
     scrollable(
         column![
             panel(
@@ -608,10 +649,15 @@ pub fn arp(p: &Palette, controls: &Controls) -> Element<'static, Message> {
                         live_control(p, controls, ControlId::ArpGate, d),
                     ]
                     .spacing(8),
-                    note("Held notes arpeggiate at the active tempo; gate sets note length.",
-                        11,
-                        p.muted,
-                    ),
+                    row![
+                        mono("MODE", 10, p.muted),
+                        live_by_id(p, controls, "arp_mode", "held/pat", d),
+                        mono("ROUTE", 10, p.muted),
+                        live_by_id(p, controls, "arp_route", "A/B", d),
+                    ]
+                    .spacing(8),
+                    grid,
+                    note("Pattern mode: click the grid to place notes (16 steps). Route assigns the ARP to osc A, B or both.", 11, p.muted),
                 ]
                 .spacing(6)
                 .into(),

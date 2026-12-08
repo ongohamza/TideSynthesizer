@@ -88,6 +88,8 @@ pub enum Message {
     CycleUiPref(u8),
     /// Toggle the Pigments-style preset dropdown overlay.
     TogglePresetMenu,
+    /// Edit an ARP piano-roll cell (step, midi note, on).
+    ArpPattern { step: usize, note: u8, on: bool },
     Poll,
 }
 
@@ -596,6 +598,13 @@ impl Panel {
             Message::TogglePresetMenu => {
                 self.ui.preset_open = !self.ui.preset_open;
             }
+            Message::ArpPattern { step, note, on } => {
+                if step < 16 {
+                    let vel = 200u32;
+                    let packed = (on as u32) | ((note as u32 & 0x7f) << 1) | (vel << 8);
+                    self.perf.set_arp_step(step, packed);
+                }
+            }
             Message::CycleUiPref(which) => {
                 match which {
                     0 => self.ui.wave_a_mode = (self.ui.wave_a_mode + 1) % 2,
@@ -916,7 +925,8 @@ impl Panel {
             ("env_on", true as u8 as f32), ("pitch_range", sp.pitch_range as f32),
             ("arp_on", patch.arp.on as u8 as f32), ("arp_dir", patch.arp.dir as f32),
             ("arp_div", patch.arp.div as f32), ("arp_oct", patch.arp.oct as f32),
-            ("arp_gate", patch.arp.gate),
+            ("arp_gate", patch.arp.gate), ("arp_mode", patch.arp.mode as f32),
+            ("arp_route", patch.arp.route as f32),
         ];
         for (id, plain) in discrete {
             if let Some(ptr) = self.resolve_ptr(id) {
@@ -925,6 +935,9 @@ impl Panel {
                 self.boundary.set_normalized(id, norm);
                 self.boundary.end(id);
             }
+        }
+        for i in 0..16 {
+            self.perf.set_arp_step(i, patch.arp.pattern[i]);
         }
         for i in 0..8 {
             let r = &patch.routes[i];
@@ -1022,7 +1035,7 @@ impl Panel {
                 Page::Synth => pages::synth(p, &self.controls, layout.synth, self.ui.wave_a_mode, self.ui.wave_b_mode, self.ui.env_scale),
                 Page::Fx => pages::fx(p, &self.controls),
                 Page::Mod => pages::mod_page(p, &self.controls),
-                Page::Arp => pages::arp(p, &self.controls),
+                Page::Arp => pages::arp(p, &self.controls, &self.perf),
                 Page::Settings => shell::settings(
                     p,
                     &self.ui,

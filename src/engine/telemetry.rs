@@ -185,6 +185,8 @@ pub struct PerfInput {
     pub mod_wheel: AtomicU32,
     /// Selected bank: 0=seed (tide-original), 1=tuned recovered.
     pub bank: AtomicU32,
+    /// 16-step ARP pattern packed on|note<<1|vel<<8 (GUI writes, audio reads).
+    pub arp_pattern: [AtomicU32; 16],
 }
 
 impl PerfInput {
@@ -195,4 +197,15 @@ impl PerfInput {
     pub fn mod_wheel(&self) -> f32 { f32::from_bits(self.mod_wheel.load(Ordering::Relaxed)) }
     pub fn set_bank(&self, b: u32) { self.bank.store(b.min(1), Ordering::Relaxed); }
     pub fn bank(&self) -> u32 { self.bank.load(Ordering::Relaxed).min(1) }
+    pub fn set_arp_step(&self, i: usize, packed: u32) {
+        if i < 16 { self.arp_pattern[i].store(packed, Ordering::Relaxed); }
+    }
+    pub fn arp_step(&self, i: usize) -> u32 {
+        if i < 16 { self.arp_pattern[i].load(Ordering::Relaxed) } else { 0 }
+    }
+    pub fn arp_pattern(&self) -> [u32; 16] {
+        let mut p = [0u32; 16];
+        for i in 0..16 { p[i] = self.arp_pattern[i].load(Ordering::Relaxed); }
+        p
+    }
 }
