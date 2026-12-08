@@ -22,6 +22,7 @@ pub mod modmatrix;
 pub mod params;
 pub mod telemetry;
 pub mod warp;
+pub mod render_patch;
 use telemetry::{HeldBits, set_bit};
 use crate::filter::FilterMode;
 use crate::modulation::LfoShape;
@@ -250,6 +251,8 @@ pub struct Engine {
     banks: Arc<Vec<wavetables::Bank>>,
     /// 16-step ARP pattern (packed on|note|vel), copied from GUI atomics per callback.
     arp_pattern: [u32; 16],
+    /// Immutable patch snapshot, swapped off-RT (GUI/state), read lock-free here.
+    patch: Arc<arc_swap::ArcSwap<render_patch::RenderPatch>>,
 }
 
 impl Engine {
@@ -259,7 +262,7 @@ impl Engine {
             frames: tables.clone(),
             warp: warp.clone(),
         }]);
-        Self {
+        let e = Self {
             tables,
             warp,
             voices: [Voice::default(); VOICES],
@@ -288,11 +291,28 @@ impl Engine {
             motion_lfo: modulation::Lfo::default(),
             banks,
             arp_pattern: [0; 16],
-        }
+            patch: Arc::new(arc_swap::ArcSwap::from_pointee(render_patch::RenderPatch::default())),
+        };
+        // Warm up the arc_swap thread-local debt slot off-RT so the first
+        // armed RT load on this thread is allocation-free. (The audio thread
+        // initializes its own slot on its first callback — one-time, benign.)
+        let _ = e.patch.load();
+        e
     }
 
     pub fn rate(&self) -> f32 {
         self.rate
+    }
+
+    /// Swap the immutable patch snapshot (off-RT only: GUI preset load / state
+    /// restore). Lock-free store; audio readers use debt-based `load()` guards.
+    pub fn set_render_patch(&self, rp: Arc<render_patch::RenderPatch>) {
+        self.patch.store(rp);
+    }
+
+    /// Shared handle to the patch ArcSwap (for the GUI/state writer side).
+    pub fn share_patch(&self) -> Arc<arc_swap::ArcSwap<render_patch::RenderPatch>> {
+        self.patch.clone()
     }
 
     /// Set the 16-step ARP pattern (packed on|note<<1|vel<<8).
@@ -586,6 +606,11 @@ impl Engine {
     }
 
     pub fn process_sample(&mut self, sc: &SampleControls) -> [f32; 2] {
+        // Resolve tempo: host transport (sc.tempo > 0) or the immutable patch
+        // fallback. Narrow-scope arc_swap guard: extract the Copy value and drop
+        // the guard before any &mut self call (RT-safe, no heap).
+        let tempo_fb = self.patch.load().tempo_fallback;
+        let tempo = if sc.tempo > 0.0 { sc.tempo } else { tempo_fb };
         // ENV power off => fixed 2ms attack / 20ms release gate (cannot stick).
         let (env_attack_ms, env_decay_ms, env_sustain, env_release_ms) = if sc.env_on {
             (sc.attack_ms, sc.decay_ms, sc.sustain, sc.release_ms)
@@ -598,7 +623,7 @@ impl Engine {
         let legacy_envelope = env_decay_ms <= 0.0 && env_sustain >= 0.999;
         // Arpeggiator: advance sample clock, apply generated note events at this sample.
         let arp_dir = match sc.arp_dir { 1 => arp::ArpDir::Down, 2 => arp::ArpDir::UpDown, 3 => arp::ArpDir::AsPlayed, _ => arp::ArpDir::Up };
-        let step = self.arp.advance(sc.arp_on, arp_dir, sc.arp_div, sc.arp_oct as usize, sc.arp_gate, sc.tempo, self.rate, sc.arp_mode, &self.arp_pattern);
+        let step = self.arp.advance(sc.arp_on, arp_dir, sc.arp_div, sc.arp_oct as usize, sc.arp_gate, tempo, self.rate, sc.arp_mode, &self.arp_pattern);
         if let Some(tok) = step.off {
             let rel = (self.rate * sc.release_ms / 1000.0).max(1.0) as u32;
             for v in &mut self.voices {
@@ -617,7 +642,7 @@ impl Engine {
 
         // Global LFO: one tick per sample (was once per block before Prompt 02).
         let lfo_hz = if sc.lfo_sync {
-            modulation::synced_frequency(sc.tempo, sc.lfo_div, sc.lfo_rhythm)
+            modulation::synced_frequency(tempo, sc.lfo_div, sc.lfo_rhythm)
         } else {
             sc.lfo_hz
         };
@@ -1006,6 +1031,89 @@ mod rt_tests {
         for _ in 0..4096 { let _ = e.process_sample(&sc)[0]; }
         let n = crate::rt_guard::disarm_and_count();
         assert_eq!(n, 0, "engine callback performed {} heap ops", n);
+    }
+}
+
+#[cfg(test)]
+mod render_patch_tests {
+    use super::*;
+    use crate::patch::{Patch, PatchV2};
+    use modmatrix::{ModSource, ModDest};
+
+    fn base_sc() -> SampleControls {
+        SampleControls {
+            shape: 0.5, attack_ms: 12., release_ms: 180., decay_ms: 0., sustain: 1.,
+            level: 0.6, cutoff: 6000., resonance: 0., drive: 0., mix: 1.,
+            lfo_hz: 1., lfo_phase: 0., lfo_smooth: 0., lfo_on: true, lfo_sync: true, lfo_div: 8, lfo_rhythm: 0, tempo: 120.,
+            lfo_shape: LfoShape::Sine, filter_mode: FilterMode::LegacyLP6,
+            a_on: true, a_oct: 0., a_semi: 0., a_fine: 0., a_gain: 1., a_warp: 0., a_uni: 1.,
+            b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
+            chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
+            delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
+            routes: [ModRouteSample::default(); 8],
+        }
+    }
+
+    fn tables() -> Arc<[[f32; N]]> {
+        let mut v = vec![[0.; N]; bank::COUNT].into_boxed_slice();
+        for i in 0..N {
+            let a = i as f32 * std::f32::consts::TAU / N as f32;
+            for (idx, t) in v.iter_mut().enumerate() { t[i] = bank::sample(idx, a); }
+        }
+        Arc::from(v)
+    }
+
+    #[test]
+    fn render_patch_default_tempo_120() {
+        assert_eq!(render_patch::RenderPatch::default().tempo_fallback, 120.0);
+        let mut p = PatchV2::from_v1(&Patch::default());
+        p.params.tempo_fallback = 90.0;
+        assert_eq!(render_patch::RenderPatch::from_v2(&p).tempo_fallback, 90.0);
+    }
+
+    #[test]
+    fn engine_tempo_fallback_from_render_patch() {
+        // sc.tempo = 0 (no transport) -> engine uses RenderPatch.tempo_fallback.
+        let mut sc = base_sc();
+        sc.tempo = 0.0;
+        sc.routes[0] = ModRouteSample { enabled: true, source: ModSource::Lfo1, dest: ModDest::Cutoff, depth: 0.5 };
+        let render = |fb: f32| -> Vec<f32> {
+            let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
+            let mut p = PatchV2::from_v1(&Patch::default());
+            p.params.tempo_fallback = fb;
+            e.set_render_patch(render_patch::RenderPatch::from_v2(&p));
+            e.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+            (0..4000).map(|_| e.process_sample(&sc)[0]).collect()
+        };
+        let a = render(120.0);
+        let b = render(240.0);
+        let diff: f32 = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).sum();
+        assert!(diff > 1e-3, "synced LFO must follow RenderPatch tempo fallback (diff {diff})");
+        // Explicit transport tempo overrides the fallback.
+        let mut sc2 = base_sc();
+        sc2.tempo = 120.0;
+        sc2.routes[0] = sc.routes[0];
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
+        let mut p = PatchV2::from_v1(&Patch::default());
+        p.params.tempo_fallback = 240.0;
+        e.set_render_patch(render_patch::RenderPatch::from_v2(&p));
+        e.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        let c: Vec<f32> = (0..4000).map(|_| e.process_sample(&sc2)[0]).collect();
+        let diff_ac: f32 = a.iter().zip(&c).map(|(x, y)| (x - y).abs()).sum();
+        assert!(diff_ac < 1e-6, "transport tempo must override fallback (diff {diff_ac})");
+    }
+
+    #[test]
+    fn render_patch_load_rt_no_heap() {
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
+        e.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        let sc = base_sc();
+        crate::rt_guard::arm();
+        for _ in 0..4096 { let _ = e.process_sample(&sc)[0]; }
+        let n = crate::rt_guard::disarm_and_count();
+        assert_eq!(n, 0, "RenderPatch load performed {n} heap ops on RT");
     }
 }
 

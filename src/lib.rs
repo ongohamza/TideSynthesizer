@@ -1181,7 +1181,7 @@ impl Plugin for Tide {
                 event = ctx.next_event();
             }
             let mut sc = self.sample_controls();
-            sc.tempo = ctx.transport().tempo.unwrap_or(120.0) as f32;
+            sc.tempo = ctx.transport().tempo.unwrap_or(0.0) as f32;
             self.clock.set_tempo(sc.tempo);
             let [mut out_l, mut out_r] = self.engine.process_sample(&sc);
             if let Some(d) = self.mode_delay.as_mut() {
