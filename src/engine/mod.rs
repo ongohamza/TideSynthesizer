@@ -23,6 +23,7 @@ pub mod params;
 pub mod telemetry;
 pub mod warp;
 pub mod render_patch;
+pub mod content;
 use telemetry::{HeldBits, set_bit};
 use crate::filter::FilterMode;
 use crate::modulation::LfoShape;
