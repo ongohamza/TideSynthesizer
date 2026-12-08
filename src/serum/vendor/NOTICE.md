@@ -135,3 +135,35 @@ content. These are format facts and measurements (default values, units,
 curves, identifiers) describing how Serum 2.1.5 stores parameters — not
 presets, sounds, wavetables, or samples. Users must own their own copies of
 Serum 2 and its presets.
+
+---
+
+## Schema + accessor contract (P1 consumers)
+
+`module_defaults` values are either **scalars** or **rich objects**
+`{"law": ..., "default_norm": ..., "default_stored": ..., "source": ...}`.
+Resolution rule for `Module::f32(key, caller_default)`:
+
+1. Entry absent → `caller_default`.
+2. Entry scalar → use directly.
+3. Entry object → use `default_stored`. Env entries carry per-instance maps
+   keyed `Env1..Env4` (Env1's attack default differs from Env2–4); select by
+   module instance name (`Env0`→`Env1`, …).
+
+The rich schema is a deliberate improvement over the plan's pinned plain-value
+example (ledgered ruling, P0 final review #7); it preserves the measured
+knob→stored laws alongside the defaults.
+
+**Canonical oscillator-type token:** `kOsc_WT` (per the MIT source).
+`kOsc_Wavetable` is an alias used in Tide docs/scanner output. The factory
+corpus NEVER writes `kParamType` for wavetable oscillators — an absent type
+MUST map to wavetable.
+
+**source_ids:** unverified factual observations (`source_ids_verified: false`);
+ids 39–44/47/48 are corpus-observed but unidentified — probe P-4 (P5) before
+the modulation matrix relies on them.
+
+**laws:** GPL-only laws (lfo_sync steps, reverb_rt60, delay_sync_bounds,
+fx_rate_runs) are `null` + `probe_needed`; the retained `lfo_sync` description
+is an unverified design note (`verified: false`) — P5 must re-measure the
+ladder against installed Serum 2.1.5 before use.

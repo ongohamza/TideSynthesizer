@@ -73,8 +73,10 @@ FXSplitMS=15 ×15.
   kZeroSquare 8, kSinFold 6, kXShaper 6, kRectify 5, kLinFold 4, kXShaperAsym 1.
   Absent mode = default (Tube).
 - Reverb types: kHall 256, kVintage 87, kAbyss 41, kSpace 20; absent = PLATE
-  (default). kSpace: community reports silence headless — treat as Hall-family
-  until probed (P9).
+  (default). Manual types are PLATE/HALL/VINTAGE/NITROUS/BASIN, with Space a
+  NITROUS sub-mode (p176–177) — kSpace is stored as a top-level type in 2.0.x
+  (probable NITROUS-Space); kAbyss has no manual counterpart. Both UNRESOLVED,
+  probe P-9 (see inventory appendix). NITROUS/BASIN never appear as type strings.
 
 ## Wavetable storage keys (probe P-6 partially answered)
 
@@ -100,7 +102,7 @@ Direct 61, Master 44. Arp enabled: 33 presets.
 |---|---|---|---|
 | Wavetables | 191 (217 raw) | 191/191 | leading `/`/`//` variants normalize |
 | Samples | 100 | 100/100 | FLAC under `Samples/` |
-| SFZ sample refs | 3192 | 3192/3192 | `sample=` runs to end-of-line (spaces kept); refs relative to the SFZ's own dir at ANY depth under `Multisamples/`, incl. `../../../../Samples/...` crossovers |
+| SFZ sample refs | 2709 normalized (3192 raw) | 2709/2709 | `sample=` runs to end-of-line or next opcode (spaces kept, `//` comments stripped); refs relative to the SFZ's own dir at ANY depth under `Multisamples/`, incl. `../../../../Samples/...` crossovers; duplicate-slash variants normalize |
 | IRs | 75 | 75/75 | `Factory/Medium/maze.flac` → actual `Maze.flac`: **case-insensitive filename fallback required** |
 
 ## Findings that bind implementation
@@ -114,5 +116,8 @@ Direct 61, Master 44. Arp enabled: 33 presets.
    final; ids 13–15 consistent with LFO8–10 (verify); chaos is an LFO TYPE
    (Rossler/Lorenz/RandomSH/Path), not a matrix source.
 4. **P7 distortion:** implement the 17 corpus mode strings; default Tube.
-5. **P9 reverb:** kSpace handling needs a probe; Plate is the absent-default.
+5. **P9 reverb:** kAbyss/kSpace unmapped to the manual's 5 types (probe P-9);
+   Plate is the absent-default; Nitrous/Basin storage form unknown.
 6. **P6 filters:** probe CombP / Phase24P / Exp / Reverb1 / default type (P-3).
+7. **Cross-check regression:** `corpus_scan.py --cross-check docs/serum2-parity-inventory.md`
+   asserts every observed corpus string (193) appears in the inventory appendix.

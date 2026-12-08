@@ -307,4 +307,13 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   Listening protocol (`docs/serum2-listening-protocol.md`): 12 reference presets + standard MIDI + M1–M12.
 - **Verification**: baseline re-verified at phase start — 237/237 unit, gate 7/0/0. P0 changes no engine
   code; scanner `--check` green (626/0/0-missing). Full GUI/validator/installer suite re-runs at P1.
-- Commits 3d3cf61, 1533ed7, eaa8407, 46b780d. Next: P1 parser (`src/serum/`, ciborium + ruzstd).
+- **Final-review fix pass** (9 Important findings, 0 Critical): scanner hardened (hostile
+  decodable presets → recorded failures; SFZ opcode-boundary/comment parsing; `--check`
+  pins SFZ/IR resolution + unique counts; 14 regression tests RED→GREEN); inventory
+  cross-check now data-driven (`--cross-check`, 193/193 observed strings incl. complete
+  filter/warp/reverb/dist/sub/noise appendix with UNRESOLVED+probe owners); reverb
+  kAbyss/kSpace, source-ids 39–44/47/48, osc-token alias (kOsc_WT≡kOsc_Wavetable),
+  defaults schema/accessor contract reconciled across spec/plan/inventory/NOTICE;
+  listening set diversified (Chord/Drum/Brass/Bell/Acid). SFZ unique pin 3192→2709
+  (slash-normalization merges duplicates; all resolve).
+- Commits 3d3cf61, 1533ed7, eaa8407, 46b780d, a15be09 + fix pass. Next: P1 parser (`src/serum/`, ciborium + ruzstd).

@@ -25,7 +25,7 @@ blockers. "95%" is judged from these sessions + the law-tests.
 4. Velocity passes: repeat #1 at velocity 64, 100, 127.
 5. Mod wheel sweep 0→127→0 over 2 s during #1 (macros/wheel routings).
 
-## Reference set (12 presets, deterministic picks from the P0 scan)
+## Reference set (12 presets; category-diverse deterministic picks from the P0 scan, tie-break by sorted path)
 
 | # | Milestone focus | Preset (under Presets/Factory/) | Listen for |
 |---|---|---|---|
@@ -33,14 +33,14 @@ blockers. "95%" is judged from these sessions + the law-tests.
 | 2 | WT morph pad | `Pad/PD - Amorphic.SerumPreset` | table-pos morph smoothness, unison width, env curves |
 | 3 | multisample piano | `Piano/PN - Ambient Piano.SerumPreset` | zone/velocity transitions, release, conv reverb tail |
 | 4 | mono lead | `Lead/LD - Analog Crispy Cotton.SerumPreset` | legato glide, porta curve, filter env |
-| 5 | granular | `Bass/808/808 - Texture.SerumPreset` | grain density/length, window, scan movement |
-| 6 | spectral | `Bass/Hard/BA - Classic Wubber.SerumPreset` | partials, cut/filter mask, scan |
+| 5 | granular | `Chord/CH - Beach Club.SerumPreset` | grain density/length, window, scan movement |
+| 6 | spectral | `Drum/DR - Rim.SerumPreset` | partials, cut/filter mask, scan |
 | 7 | arp | `Arp/ARP - Aardvark.SerumPreset` | pattern, gate, swing, arp FX chain |
 | 8 | FX-heavy | `Bass/Reese/BA - Kitchen Sink.SerumPreset` | full rack order, EQ/comp/dist interplay |
-| 9 | sub-heavy | `Bass/808/808 - Drill.SerumPreset` | sub shape/phase alignment, mono low end |
-| 10 | dist-heavy | `Bass/808/808 - Diesel.SerumPreset` | distortion mode character, drive curve |
-| 11 | conv reverb | `Bass/808/808 - Straight.SerumPreset` | IR tail character/length, wet balance |
-| 12 | chorus-wide | `Bass/Hard/BA - Basilisk.SerumPreset` | chorus+hyper stereo image, rate sync |
+| 9 | sub-heavy | `Bass/Acid/BA - 303 Die Treppe.SerumPreset` | sub shape/phase alignment, mono low end |
+| 10 | dist-heavy | `Brass/BR - Brass Wall.SerumPreset` | distortion mode character, drive curve |
+| 11 | conv reverb | `Bell/BL - Kinderjoy.SerumPreset` | IR tail character/length, wet balance |
+| 12 | chorus-wide | `Bell/BL - Wudang Mountain.SerumPreset` | chorus+hyper stereo image, rate sync |
 
 Regenerate picks: `python3 tools/serum/corpus_scan.py` (LISTENING SET section).
 

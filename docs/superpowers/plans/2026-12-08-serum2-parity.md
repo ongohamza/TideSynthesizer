@@ -75,7 +75,7 @@ Dependencies: P0→P1→P2a→P2b→P3→P4→{P5…P13}→P14; P5 first after P
 
 **P8 — FX II.** Delay (sync bounds/ping-pong/filter), Chorus, Flanger, Phaser, HyperD, Bode. DoD: sync-law tests (community-measured bounds), gates, milestone 6.
 
-**P9 — FX III.** Reverb modes (Plate/Hall/Abyss/Vintage RT60 laws), Conv (partitioned FFT convolution, rustfft, IR registry), Split/Split3/SplitMS. cpu_gate extended (Focus 4). DoD: RT60 law tests, conv impulse-response test, gates, milestone 7.
+**P9 — FX III.** Reverb types per manual (PLATE/HALL/VINTAGE/NITROUS/BASIN) + corpus strings kHall/kVintage/kAbyss/kSpace (mapping probe P-9; RT60 laws independently measured per P-1), Conv (partitioned FFT convolution, rustfft, IR registry), Split/Split3/SplitMS. cpu_gate extended (Focus 4). DoD: RT60 law tests, conv impulse-response test, gates, milestone 7.
 
 **P10 — Sub/noise + voicing.** SubOsc shapes (kRoundRect etc.), NoiseOsc (types/color/one-shot/pitch-track); mono/legato/porta (curve/always/scaled), poly≤32, global 2x/4x oversampling + CLAP latency compensation, master tuning 430–450 law. cpu_gate worst case. GUI voicing page + sub/noise panels. DoD: gates + milestone 8.
 
@@ -152,7 +152,7 @@ Dependencies: P0→P1→P2a→P2b→P3→P4→{P5…P13}→P14; P5 first after P
 - Create: `docs/serum2-listening-protocol.md`
 
 - [ ] **Step 1:** Write `tools/serum/corpus_scan.py`: decode all presets (XferJson + zstd CLI + minimal CBOR decoder); stats (versions, tags, osc engines, filter types, FX histogram, mod sources/dests, slot counts, env/LFO usage, mono/poly, routing, arp); content resolution with proper SFZ line-parsing (`sample=` values run to end-of-line/next opcode, spaces allowed) and leading-slash/backslash normalization; SFZ refs resolve relative to `Multisamples/Factory/<Category>/`; `--root` arg (default `~/Documents/Xfer/Serum 2 Presets`), `--json` output option.
-- [ ] **Step 2:** Run: `python3 tools/serum/corpus_scan.py` → Expected: 626 decoded / 0 failures; WT 217 unique resolve 100% after normalization; samples 100/100; IR 75 (investigate `Factory/Medium/maze.flac`); SFZ refs resolve.
+- [ ] **Step 2:** Run: `python3 tools/serum/corpus_scan.py --check` → Expected: CHECK-OK (626 decoded / 0 failures; WT 191 unique (217 raw) 100%; samples 100/100; SFZ 2709 normalized uniques 100%; IR 75/75 via case-insensitive fallback `maze.flac`→`Maze.flac`). Regression tests: `python3 tools/serum/test_corpus_scan.py` (14 tests). Inventory cross-check: `--cross-check docs/serum2-parity-inventory.md` → CROSSCHECK-OK.
 - [ ] **Step 3:** Write `docs/serum2-coverage-baseline.md` (feature histograms + per-preset engine classification + content resolution results) and `docs/serum2-listening-protocol.md`: 12 reference presets (808 bass, WT morph pad, multisample piano, mono lead, granular, spectral, arp, FX-heavy, sub-heavy, dist-heavy, chorus-wide, conv-reverb — exact filenames picked from scan) + standard MIDI (A4 hold 2s; C4/E4/G4 chord 2s; 1/8-note run at 120 BPM; velocity 64/100/127 passes) + how to A/B under Wine + log format.
 - [ ] **Step 4:** Commit: `tools: Serum corpus scanner + coverage baseline + listening protocol`
 
@@ -232,7 +232,7 @@ pub fn sfz_sample_refs(sfz: &str) -> Vec<String>;  // line-based, spaces preserv
 - Create: `tools/serum/parse_all.sh`
 
 - [ ] **Step 1:** Add `#[ignore]` test `parse_entire_local_corpus` (walks `$TIDE_SERUM_ROOT/Presets/Factory`, asserts 626/626 parse, version histogram ⊆ {2.0.11…2.0.15}).
-- [ ] **Step 2:** Add `Module::f32/text/list` defaults-expansion accessors backed by `defaults.json` (include_str!); failing test `absent_key_uses_vendored_default`.
+- [ ] **Step 2:** Add `Module::f32/text/list` defaults-expansion accessors backed by `defaults.json` (include_str!); failing test `absent_key_uses_vendored_default`. Accessor contract (see NOTICE.md): a defaults entry is either a scalar (use directly) or a rich object — use `default_stored` (Env entries carry per-instance maps keyed Env1..Env4; select by module instance name, Env0→Env1); missing entry → caller-supplied default. Canonical osc-type token `kOsc_WT` (alias `kOsc_Wavetable`); absent kParamType MUST map to WT.
 - [ ] **Step 3:** Run → FAIL → implement → PASS.
 - [ ] **Step 4:** Run: `TIDE_SERUM_ROOT="$HOME/Documents/Xfer/Serum 2 Presets" cargo test --locked --release --features standalone --lib -- --ignored parse_entire_local_corpus` → 626/626.
 - [ ] **Step 5:** Full baseline gates green (parser not yet engine-wired). Commit: `feat(serum): corpus smoke test + defaults accessors`

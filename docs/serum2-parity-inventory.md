@@ -15,7 +15,7 @@ section are open questions; the consolidated probe plan here assigns them owners
 ### Oscillator engines (`OscillatorN.plainParams.kParamType`)
 | Preset string | Manual engine | Section |
 |---|---|---|
-| kOsc_Wavetable (default when absent) | Wavetable oscillator | A |
+| kOsc_Wavetable (alias; canonical token kOsc_WT per MIT source) | Wavetable oscillator — factory corpus NEVER writes the type for WT; absent MUST map to WT | A |
 | kOsc_Sample | Sample instrument (sampler) | F |
 | kOsc_MultiSample | Multisample instrument (SFZ) | F |
 | kOsc_Granular | Granular synthesis | F |
@@ -1286,7 +1286,7 @@ Count reconciliation with preset ids: 1 ModWheel + 4 Env + 10 LFO + Velocity + N
 
 ### Unknown-id resolution
 - **ids 13/14/15**: within the stated 6–15 = LFO1–10 block → **LFO 8, LFO 9, LFO 10**. Consistent with the manual: ten LFOs exist; LFO 7–10 are hidden until LFO 6 is assigned (p. 188), which explains why they may be absent from observed presets. NOT chaos/random entries.
-- **ids 39–44** (6-id gap between Fixed=38 and OscA audio=49): the source count reconciles to exactly 49 **without** them, so they are most likely **unused/reserved ids**, not extra sources. The manual's chaos entries (**Chaos: Lorenz**, **Chaos: Rossler**) are LFO **TYPE** settings (p. 191), not standalone matrix sources; all random/alternate sources already have ids (21/22, 23/24, 59). UNCLEAR: the manual never prints numeric source ids, so 39–44 cannot be confirmed from this text; no printed source remains unaccounted for.
+- **ids 39–44** (6-id gap between Fixed=38 and OscA audio=49): the manual's 49-source menu reconciles without them, BUT the factory corpus USES them (39:34, 40:32, 41:14, 42:19, 43:2, 44:2 routings; also 47:2, 48:2) — they are real sources beyond the printed menu, NOT reserved/unused. The manual's chaos entries (**Chaos: Lorenz**, **Chaos: Rossler**) are LFO **TYPE** settings (p. 191), not standalone matrix sources; all random/alternate sources already have ids (21/22, 23/24, 59). Probe P-4 (P5) must identify 39–44/47/48 by cycling the plugin's full source menu; until then the converter must preserve these routings flagged, never drop them as reserved.
 
 ### Columns / semantics (pp. 211–212)
 | Column | Printed behavior |
@@ -1344,7 +1344,7 @@ Count reconciliation with preset ids: 1 ModWheel + 4 Env + 10 LFO + Velocity + N
 8. UNCLEAR: total number of LFO point-modulation buses (only "LFO Bus 1" initially, "next available", pp. 199–200).
 9. UNCLEAR: velocity/note graph numeric ranges (MIDI 0–127 / note span) — not printed pp. 201–205.
 10. UNCLEAR: macro user renaming — not described pp. 206–208.
-11. UNCLEAR: source ids 39–44 — count reconciles to 49 without them (likely reserved); manual prints no numeric ids.
+11. UNCLEAR: source ids 39–44/47/48 — corpus-observed real sources (103+ routings) beyond the manual's 49-menu; manual prints no numeric ids. Probe P-4 identifies them; do NOT treat as reserved.
 12. UNCLEAR: id 20 NoiseOsc vs audio NOISE oscillator output — same source or separate taps?
 13. UNCLEAR: exact preset string for LFO RETRIG mode (manual prints "RETRIG"; preset facts only show "Free"/"Envelope").
 # E — Feature Inventory: Voicing/Portamento, Arpeggiator, Keyboard
@@ -2194,3 +2194,229 @@ Loop menu options also available in Granular and Spectral (p. 77). Options as pr
     wavetable-framed); WARP 1/WARP A and WARP 2/WARP B naming inconsistency (pp. 49–56, 97).
 15. Naming inconsistencies as printed: "ExpDec" (p. 92) vs "Exp Dec Rev" (p. 93); granular Y table
     "Warp 2 → The WARP B setting" vs spectral "Warp 2 → The WARP 2 setting" (pp. 97, 115).
+
+---
+
+## Appendix: complete observed corpus strings (data-driven cross-check)
+
+Generated from `tools/serum/corpus_scan.py --json` (2026-12-08). EVERY type/mode string
+observed in the 626-preset corpus is listed here with its manual mapping or an explicit
+UNRESOLVED + probe owner. Regression: `python3 tools/serum/corpus_scan.py --cross-check
+docs/serum2-parity-inventory.md` must print CROSSCHECK-OK. 'probable' = family/name
+inferred, exact variant confirmed by the owning phase's probe before implementation.
+
+
+### Filter type strings (VoiceFilter.kParamType; absent = default, probe P-3)
+
+| Preset string | Uses | Manual mapping / status |
+|---|---|---|
+| MgL24 | 41 | MG Low 24 (FAT) |
+| LadderEMS | 40 | EMS Ladder (SMOOTH) |
+| LadderMg | 36 | MG Ladder (SMOOTH) |
+| MgL18 | 35 | MG Low 18 (FAT) |
+| H18 | 33 | High 18 SVF |
+| H12 | 31 | High 12 SVF |
+| MgL6 | 30 | MG Low 6 (FAT) |
+| H24 | 23 | High 24 SVF |
+| Diffuser | 22 | Diffusor (STAGES; spelling differs) |
+| DirtyMg | 21 | MG Dirty (PAIN) |
+| LH12 | 21 | Multi LH dual-SVF, 12 dB (probable; exact variant probe P-3) |
+| LadderAcid | 20 | Acid Ladder (SMOOTH) |
+| HP12 | 19 | Multi HP dual-SVF, 12 dB (probable; exact variant probe P-3) |
+| L12 | 16 | Low 12 SVF |
+| L18 | 16 | Low 18 SVF |
+| L24 | 15 | Low 24 SVF |
+| RM | 15 | Ring Mod (SPREAD) |
+| CombP | 14 | UNRESOLVED — probe P-3 |
+| B12 | 13 | Band 12 (probable) |
+| B24 | 12 | Band 24 (probable) |
+| Wsp | 12 | Wsp (MORPH) |
+| Reverb1 | 10 | Misc Reverb (DAMP), variant 1 (probable) |
+| Phase24P | 9 | UNRESOLVED — probe P-3 |
+| BandReject | 8 | Bandreject (WIDTH) |
+| Exp | 8 | Exp MM (probable; ExpBPF also observed) |
+| ExpBPF | 8 | Exp BPF |
+| LNH24 | 8 | Flanges LNH morph, 24 dB (probable; exact variant probe P-3) |
+| BPN12 | 7 | Flanges BPN morph, 12 dB (probable; exact variant probe P-3) |
+| H6 | 7 | High 6 SVF |
+| PZ_SVF | 7 | UNRESOLVED — probe P-3 |
+| Comb2 | 6 | UNRESOLVED — probe P-3 |
+| CombH6N | 6 | UNRESOLVED — probe P-3 |
+| FormantTWO | 6 | Formant-II (probable) |
+| Allpasses | 5 | UNRESOLVED — probe P-3 |
+| LBH24 | 5 | Flanges LBH morph, 24 dB (probable; exact variant probe P-3) |
+| DJMixer | 4 | UNRESOLVED — probe P-3 |
+| FlangeP | 4 | UNRESOLVED — probe P-3 |
+| FormantONE | 4 | Formant-I (probable) |
+| PP12 | 4 | Multi PP dual-SVF, 12 dB (probable; exact variant probe P-3) |
+| Scream | 4 | UNRESOLVED — probe P-3 |
+| BN12 | 3 | Multi BN dual-SVF, 12 dB (probable; exact variant probe P-3) |
+| BP12 | 3 | Multi BP dual-SVF, 12 dB (probable; exact variant probe P-3) |
+| L6 | 3 | Low 6 SVF |
+| LB12 | 3 | Multi LB dual-SVF, 12 dB (probable; exact variant probe P-3) |
+| BPN24 | 2 | Flanges BPN morph, 24 dB (probable; exact variant probe P-3) |
+| CombH6P | 2 | UNRESOLVED — probe P-3 |
+| CombN | 2 | UNRESOLVED — probe P-3 |
+| Combs | 2 | UNRESOLVED — probe P-3 |
+| DistComb1BP | 2 | Dist.Comb 1 BP (probable) |
+| DistComb2LP | 2 | UNRESOLVED — probe P-3 |
+| FlangeHL6N | 2 | UNRESOLVED — probe P-3 |
+| FlangeL6P | 2 | UNRESOLVED — probe P-3 |
+| FlangeN | 2 | UNRESOLVED — probe P-3 |
+| FlangePhase12HL6P | 2 | UNRESOLVED — probe P-3 |
+| LN12 | 2 | Multi LN dual-SVF, 12 dB (probable; exact variant probe P-3) |
+| LNH12 | 2 | Flanges LNH morph, 12 dB (probable; exact variant probe P-3) |
+| LPH24 | 2 | Flanges LPH morph, 24 dB (probable; exact variant probe P-3) |
+| N12 | 2 | Notch 12 (probable) |
+| Phase48H6P | 2 | UNRESOLVED — probe P-3 |
+| RMT | 2 | Ring Modx2 (probable) |
+| Scream3LP | 2 | Scream LP (probable) |
+| ADD_BASS | 1 | UNRESOLVED — probe P-3 |
+| CombHL6N | 1 | UNRESOLVED — probe P-3 |
+| CombHL6P | 1 | UNRESOLVED — probe P-3 |
+| CombL6N | 1 | UNRESOLVED — probe P-3 |
+| DistComb1LP | 1 | UNRESOLVED — probe P-3 |
+| DistComb2BP | 1 | UNRESOLVED — probe P-3 |
+| FlangeH6P | 1 | UNRESOLVED — probe P-3 |
+| FlangeHL6P | 1 | UNRESOLVED — probe P-3 |
+| FormantTWB | 1 | UNRESOLVED — probe P-3 |
+| HB12 | 1 | Multi HB dual-SVF, 12 dB (probable; exact variant probe P-3) |
+| HEQ12 | 1 | UNRESOLVED — probe P-3 |
+| HN12 | 1 | Multi HN dual-SVF, 12 dB (probable; exact variant probe P-3) |
+| LBH12 | 1 | Flanges LBH morph, 12 dB (probable; exact variant probe P-3) |
+| N24 | 1 | Notch 24 (probable) |
+| NN12 | 1 | Multi NN dual-SVF, 12 dB (probable; exact variant probe P-3) |
+| Phase24N | 1 | UNRESOLVED — probe P-3 |
+| Phase36N | 1 | UNRESOLVED — probe P-3 |
+| Phase36P | 1 | UNRESOLVED — probe P-3 |
+| Phase48HL6P | 1 | UNRESOLVED — probe P-3 |
+| Phase48N | 1 | UNRESOLVED — probe P-3 |
+| Phase48P | 1 | UNRESOLVED — probe P-3 |
+| ZDF_A | 1 | UNRESOLVED — probe P-3 |
+
+### Warp menu strings (WTOsc.kParamWarpMenu / kParamWarpMenu2)
+
+| Preset string | Uses | Manual mapping / status |
+|---|---|---|
+| kPD_OSC | 115 | PD (B) (probable) |
+| kSync | 111 | Sync (+Var soft-sync) |
+| kFM_OSC | 76 | FM (B) (probable: OSC=osc B, OSC2=osc C) |
+| kPD_SUB | 70 | PD (Sub) |
+| kDistTube | 54 | Dist Tube |
+| kFM_SUB | 46 | FM (Sub) |
+| kBendPos | 44 | Bend + |
+| kPD_OSC2 | 39 | PD (C) (probable) |
+| kPWM | 32 | PWM |
+| kRM_OSC | 25 | RM (B) (probable) |
+| kBendPosNeg | 23 | Bend +/- |
+| kFM_NOISE | 21 | FM (Noise) |
+| kFilterLPF | 21 | Filter LPF |
+| kRM_SUB | 18 | RM (Sub) |
+| kAM_OSC | 16 | AM (B) (probable) |
+| kFM_OSC2 | 16 | FM (C) (probable) |
+| kDistSoftSat | 15 | Dist Soft Sat. (probable) |
+| kBendNeg | 14 | Bend - |
+| kDistSoftClip | 11 | Dist Soft Clip (probable) |
+| kSelfPD | 11 | PD (Self) |
+| kDistDiode1 | 8 | Dist Diode 1 (probable) |
+| kDistDiode2 | 8 | Dist Diode 2 (probable) |
+| kQuantize | 8 | Quantize |
+| kRM_OSC2 | 8 | RM (C) (probable) |
+| kEvenOdd | 7 | Odd/Even (probable) |
+| kFilterHPF | 7 | Filter HPF |
+| kPD_NOISE | 7 | PD (Noise) |
+| kDistTapeSat | 6 | Dist Tape Sat. (probable) |
+| kDLM | 5 | UNRESOLVED — probe P-6 |
+| kDistHardClip | 5 | Dist Hard Clip (probable) |
+| kDistStompBox | 5 | Dist Stomp Box (probable) |
+| kFMX_NOISE | 5 | UNRESOLVED — probe P-6 |
+| kFM_FILT1 | 5 | UNRESOLVED — probe P-6 |
+| kASYMPos | 4 | Asym + (probable) |
+| kDistAsym | 4 | Dist Asym (probable) |
+| kDistLinFold | 4 | Dist Linear Fold (probable) |
+| kDistSinFold | 4 | Dist Sine Fold (probable) |
+| kDistZeroSquare | 4 | Dist Zero-Square (probable) |
+| kFlip | 4 | Flip |
+| kRM_NOISE | 4 | RM (Noise) |
+| kAM_NOISE | 3 | AM (Noise) |
+| kDistSineShaper | 3 | Dist Sine Shaper (probable) |
+| kFMP_OSC | 3 | UNRESOLVED — probe P-6 |
+| kPD_FILT1 | 3 | UNRESOLVED — probe P-6 |
+| kPD_FILT2 | 3 | UNRESOLVED — probe P-6 |
+| kASYMNeg | 2 | Asym - (probable) |
+| kFMP_NOISE | 2 | UNRESOLVED — probe P-6 |
+| kRM_FILT2 | 2 | UNRESOLVED — probe P-6 |
+| kAM_OSC2 | 1 | AM (C) (probable) |
+| kAM_SUB | 1 | AM (Sub) |
+| kASYMPosNeg | 1 | Asym +/- (probable) |
+| kDistRectify | 1 | Dist Rectify (probable) |
+| kFMP_OSC2 | 1 | UNRESOLVED — probe P-6 |
+| kFMX_OSC | 1 | UNRESOLVED — probe P-6 |
+| kFMX_OSC2 | 1 | UNRESOLVED — probe P-6 |
+| kRM_FILT1 | 1 | UNRESOLVED — probe P-6 |
+| kRemap_1 | 1 | Remap 1 |
+| kRemap_3 | 1 | Remap 3 |
+| kRemap_4 | 1 | Remap 4 |
+
+### Reverb type strings (FXReverb.kParamType; absent = PLATE default)
+
+| Preset string | Uses | Manual mapping / status |
+|---|---|---|
+| kHall | 256 | HALL |
+| kVintage | 87 | VINTAGE |
+| kAbyss | 41 | UNRESOLVED — not among manual's 5 types (probe P-9) |
+| kSpace | 20 | NITROUS sub-mode 'Space' per manual p176-177, stored as top-level type in 2.0.x (probable; probe P-9) |
+
+Manual reverb types: PLATE (default), HALL, VINTAGE, NITROUS (sub-modes Space/Marble/Rectangle/Hexagon/Box), BASIN. NITROUS/BASIN never appear as kParamType strings in the corpus — storage form probe P-9.
+
+
+### Distortion mode strings (FXDistortion.kParamMode; absent = Tube)
+
+| Preset string | Uses | Manual mapping / status |
+|---|---|---|
+| kOverdrive | 52 | Overdrive (probable; FX-menu probe P-2) |
+| kDownsample | 48 | Downsample |
+| kTapeSat | 41 | Tape Sat. (probable) |
+| kDiode1 | 38 | Diode 1 (probable) |
+| kSoftClip | 30 | Soft Clip (probable) |
+| kDiode2 | 29 | Diode 2 (probable) |
+| kSoftSat | 28 | Soft Sat. (probable) |
+| kAsym | 21 | Asym (probable) |
+| kSineShaper | 14 | Sine Shaper (probable) |
+| kHardClip | 11 | Hard Clip (probable) |
+| kStompBox | 8 | Stomp Box (probable) |
+| kZeroSquare | 8 | Zero-Square (probable) |
+| kSinFold | 6 | Sine Fold (probable) |
+| kXShaper | 6 | X-Shaper |
+| kRectify | 5 | Rectify (probable) |
+| kLinFold | 4 | Linear Fold (probable) |
+| kXShaperAsym | 1 | X-Shaper (Asym) |
+
+### Sub shape strings (SubOsc4.kParamShape)
+
+| Preset string | Uses | Manual mapping / status |
+|---|---|---|
+| kTriangle | 33 | Triangle |
+| kRoundRect | 29 | Rounded Rect |
+| kSaw | 21 | Saw |
+| kSquare | 21 | Square |
+| kPulse | 10 | Pulse |
+
+### Noise type strings (NoiseOsc3.kParamNoiseType)
+
+| Preset string | Uses | Manual mapping / status |
+|---|---|---|
+| White | 62 | White |
+| Geiger | 16 | Geiger |
+| Pink | 12 | Pink |
+| Brown | 3 | Brown |
+
+### Oscillator engine tokens (OscillatorN.kParamType)
+
+| Preset string | Uses | Manual mapping / status |
+|---|---|---|
+| kOsc_Wavetable | 1403 | Wavetable (ALIAS of canonical kOsc_WT; factory corpus NEVER writes the type for WT — absent MUST map to WT) |
+| kOsc_MultiSample | 246 | Multisample instrument |
+| kOsc_Sample | 110 | Sample instrument |
+| kOsc_Granular | 66 | Granular |
+| kOsc_Spectral | 53 | Spectral |
