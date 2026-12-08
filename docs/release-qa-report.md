@@ -283,3 +283,28 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   flicker 2/2; hover 2/2; Linux validator 36/0/8; Wine validator 35/0/9; gate 7/0/0; playback EXIT=0;
   installer 12/12. Pixel harnesses recalibrated for the title-bar offset (synth +13, settings +26).
 - **All artifacts rebuilt** + SHA256SUMS/SOURCE_REVISION refreshed. Installer SHA-256 5f0b54ef….
+
+---
+
+## UPDATE — Serum 2 parity program P0: foundations (design, inventory, vendored data, corpus baseline)
+
+- **Program approved + committed**: design spec (`docs/superpowers/specs/2026-12-08-serum2-parity-design.md`)
+  + master plan (`docs/superpowers/plans/2026-12-08-serum2-parity.md`): 15 phases P0–P14, patch-driven
+  core (approach A), full editing UI, granular/spectral included, re-baseline-to-Serum, performance-subset
+  host automation, no automated A/B gate (tests + advisory listening).
+- **Parity inventory** (`docs/serum2-parity-inventory.md`, 2196 lines): manual-extracted tables — 62 warp
+  modes, full filter families (+Var), 16 FX types/modes, env/LFO/matrix semantics, voicing/arp, 4 sample
+  engines; preset-string↔manual mappings; consolidated probe plan P-1…P-8 with phase owners.
+- **Vendored data** (`src/serum/defaults.json` + `vendor/NOTICE.md`): MIT `wiillownet/serum2-preset-loader`
+  measurements ported (9 modules with real defaults + knob laws + FX type-id table). `btesser/serum2vital`
+  found **GPL-3.0 → excluded**; its 4 laws + FX defaults go to independent re-measurement (probe P-1/P-2).
+  `source_ids` marked unverified (probe P-4). No Xfer content redistributed.
+- **Corpus scanner** (`tools/serum/corpus_scan.py`, stdlib + zstd CLI): 626/626 decoded, 0 failures;
+  content resolution 100% — WT 191/191 (slash-normalized), samples 100/100, SFZ 3192/3192 (end-of-line
+  `sample=` parsing, any-depth base dirs), IR 75/75 (**case-insensitive fallback**: `maze.flac`→`Maze.flac`).
+  Baseline coverage (`docs/serum2-coverage-baseline.md`): slot median 20, 625/626 use 4 envs, 208 mono,
+  17 dist modes, chaos LFO types Rossler/Lorenz/RandomSH/Path, two warp slots per osc (menu strings).
+  Listening protocol (`docs/serum2-listening-protocol.md`): 12 reference presets + standard MIDI + M1–M12.
+- **Verification**: baseline re-verified at phase start — 237/237 unit, gate 7/0/0. P0 changes no engine
+  code; scanner `--check` green (626/0/0-missing). Full GUI/validator/installer suite re-runs at P1.
+- Commits 3d3cf61, 1533ed7, eaa8407, 46b780d. Next: P1 parser (`src/serum/`, ciborium + ruzstd).
