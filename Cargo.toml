@@ -56,3 +56,5 @@ required-features = ["preview"]
 
 [patch.crates-io]
 nice-plug = { path = "vendor/nice-plug" }
+baseview = { path = "vendor/baseview" }
+iced_baseview = { path = "vendor/iced_baseview" }

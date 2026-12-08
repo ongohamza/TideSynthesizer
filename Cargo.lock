@@ -261,8 +261,6 @@ dependencies = [
 [[package]]
 name = "baseview"
 version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d74c34d835411d7fcc30896cd37d28f0f6f11415ac116898546c6e019762a7d"
 dependencies = [
  "block2 0.6.2",
  "bytemuck",
@@ -1304,8 +1302,6 @@ checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 [[package]]
 name = "iced_baseview"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dabaf341974217bc4c244fa3110125e9fa5c7ef60fd0a406ee57299eb28d0ab8"
 dependencies = [
  "baseview",
  "crossbeam-utils",

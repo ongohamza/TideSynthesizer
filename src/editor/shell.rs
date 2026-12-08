@@ -731,3 +731,101 @@ fn audio_panel<'a>(
         panel(p, "AUDIO", body.into())
     }
 }
+
+/// Custom borderless title bar (standalone): theme-colored, perfectly square,
+/// with a drag region and modern minimize / maximize / close buttons.
+#[cfg(feature = "standalone")]
+pub fn title_bar(p: &Palette) -> Element<'static, Message> {
+    use super::TitleBarAction;
+    use nice_plug_iced::iced::widget::{container, mouse_area, row, text};
+    use nice_plug_iced::iced::{Alignment, Border, Fill};
+    let scale = p.scale;
+    let text_color = color(p.text);
+    let panel_color = color(p.panel);
+    let border_color = color(p.border);
+    let border_w = p.border_width;
+    let h = (26.0 * scale).max(20.0);
+    let glyph_size = (12.0 * scale).max(10.0);
+    let label_size = (11.0 * scale).max(9.0);
+    let pad = (8.0 * scale) as u16;
+    let btn = move |glyph: &'static str, act: TitleBarAction| -> Element<'static, Message> {
+        mouse_area(
+            container(text(glyph).size(glyph_size).color(text_color))
+                .width(h)
+                .height(h)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center),
+        )
+        .on_press(Message::TitleBar(act))
+        .into()
+    };
+    let drag = mouse_area(
+        container(text("TIDE").size(label_size).color(text_color))
+            .width(Fill)
+            .height(h)
+            .align_y(Alignment::Center)
+            .padding([0u16, pad]),
+    )
+    .on_press(Message::TitleBar(TitleBarAction::Drag));
+    let bar = row![
+        drag,
+        btn("\u{2014}", TitleBarAction::Minimize),
+        btn("\u{25A1}", TitleBarAction::Maximize),
+        btn("\u{2715}", TitleBarAction::Close),
+    ]
+    .height(h)
+    .align_y(Alignment::Center);
+    container(bar)
+        .width(Fill)
+        .height(h)
+        .style(move |_| {
+            container::Style::default().background(panel_color).border(Border {
+                color: border_color,
+                width: border_w,
+                radius: 0.0.into(),
+                ..Border::default()
+            })
+        })
+        .into()
+}
+
+/// Thin edge / corner grips that initiate interactive window resizing.
+#[cfg(feature = "standalone")]
+pub fn resize_grips(p: &Palette) -> Element<'static, Message> {
+    use super::TitleBarAction;
+    use nice_plug_iced::iced::widget::{container, mouse_area, space::Space, stack};
+    use nice_plug_iced::iced::{Alignment, Fill};
+    let t = (4.0 * p.scale).max(3.0);
+    let edge = |dir: u8, vertical: bool, start: bool| -> Element<'static, Message> {
+        let grip = if vertical {
+            mouse_area(Space::new().width(t).height(Fill))
+                .on_press(Message::TitleBar(TitleBarAction::Resize(dir)))
+        } else {
+            mouse_area(Space::new().width(Fill).height(t))
+                .on_press(Message::TitleBar(TitleBarAction::Resize(dir)))
+        };
+        let mut c = container(grip).width(Fill).height(Fill);
+        if vertical {
+            c = c.align_x(if start { Alignment::Start } else { Alignment::End });
+        } else {
+            c = c.align_y(if start { Alignment::Start } else { Alignment::End });
+        }
+        c.into()
+    };
+    let corner = container(
+        mouse_area(Space::new().width(t * 3.0).height(t * 3.0))
+            .on_press(Message::TitleBar(TitleBarAction::Resize(4))),
+    )
+    .width(Fill)
+    .height(Fill)
+    .align_x(Alignment::End)
+    .align_y(Alignment::End);
+    stack![
+        edge(7, true, true),
+        edge(3, true, false),
+        edge(1, false, true),
+        edge(5, false, false),
+        corner,
+    ]
+    .into()
+}

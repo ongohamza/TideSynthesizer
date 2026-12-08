@@ -263,3 +263,23 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   style 4/4; flicker 2/2; hover 2/2; Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12.
 - **All artifacts rebuilt** (Linux+Windows CLAP/standalone/worker + both installers); SHA256SUMS +
   SOURCE_REVISION refreshed. Installer SHA-256 7f3d43d8…. Commits 7fa5f0c, c524b4b, d9a40b7, fa07e80 + this.
+
+---
+
+## UPDATE — Borderless standalone window + custom theme title bar
+
+- **OS decorations removed** for the standalone app on X11 and Win32. Vendored `baseview` 0.4.2 and
+  `iced_baseview` 0.6.0 under `vendor/` with `[patch.crates-io]`; added `WindowSettings.decorations`
+  (X11 `_MOTIF_WM_HINTS`, Win32 strips `WS_CAPTION|WS_SIZEBOX|WS_MINIMIZEBOX|WS_MAXIMIZEBOX`).
+- **Window controls wired** through the previously-unsupported iced baseview actions: drag
+  (`_NET_WM_MOVERESIZE` / `WM_SYSCOMMAND SC_MOVE`), edge-resize (8 directions), minimize
+  (`WM_CHANGE_STATE` / `SC_MINIMIZE`), maximize-toggle (`_NET_WM_STATE` / `SC_MAXIMIZE/SC_RESTORE`),
+  close. macOS left best-effort (no-op) — not a deliverable target.
+- **Custom title bar**: theme-colored, perfectly square strip above the header with a drag region
+  (TIDE) and modern canvas-text — / □ / ✕ buttons; thin edge + corner resize grips overlay the
+  borderless window. Scales with the auto-fit/zoom palette; CLAP embedded editor unchanged.
+- **Verification**: close button terminates (XTEST click, exit 0); min/max/drag/edge/corner clicks
+  safe under Xvfb. 237/237 unit; controls 8/8; input 15/15; preset-menu 4/4; visual 40/40; style 4/4;
+  flicker 2/2; hover 2/2; Linux validator 36/0/8; Wine validator 35/0/9; gate 7/0/0; playback EXIT=0;
+  installer 12/12. Pixel harnesses recalibrated for the title-bar offset (synth +13, settings +26).
+- **All artifacts rebuilt** + SHA256SUMS/SOURCE_REVISION refreshed. Installer SHA-256 5f0b54ef….

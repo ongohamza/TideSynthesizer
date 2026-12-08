@@ -98,7 +98,22 @@ pub enum Message {
     JoyXY { x: f32, y: f32 },
     /// Set user UI zoom (0.5..2.0).
     SetZoom(f32),
+    /// Custom borderless title-bar / edge-resize actions (standalone only).
+    #[cfg(feature = "standalone")]
+    TitleBar(TitleBarAction),
     Poll,
+}
+
+/// Window chrome actions for the custom borderless title bar.
+#[cfg(feature = "standalone")]
+#[derive(Debug, Clone, Copy)]
+pub enum TitleBarAction {
+    Drag,
+    Minimize,
+    Maximize,
+    Close,
+    /// Edge resize: EWMH/Win32 direction (0..7).
+    Resize(u8),
 }
 
 /// Continuous-control gesture phase. Set carries a normalized [0,1] target.
@@ -471,8 +486,35 @@ impl Panel {
 
     // ------------------------------------------------------------------- update
 
+    #[cfg(feature = "standalone")]
+    fn title_bar_action(&mut self, action: TitleBarAction) -> Task<Message> {
+        use iced::window::{self, Direction, Id};
+        let id = Id::unique();
+        match action {
+            TitleBarAction::Drag => window::drag(id),
+            TitleBarAction::Minimize => window::minimize(id, true),
+            TitleBarAction::Maximize => window::toggle_maximize(id),
+            TitleBarAction::Close => window::close(id),
+            TitleBarAction::Resize(dir) => {
+                let direction = match dir {
+                    0 => Direction::NorthWest,
+                    1 => Direction::North,
+                    2 => Direction::NorthEast,
+                    3 => Direction::East,
+                    4 => Direction::SouthEast,
+                    5 => Direction::South,
+                    6 => Direction::SouthWest,
+                    _ => Direction::West,
+                };
+                window::drag_resize(id, direction)
+            }
+        }
+    }
+
     pub fn update(&mut self, m: Message) -> Task<Message> {
         match m {
+            #[cfg(feature = "standalone")]
+            Message::TitleBar(action) => return self.title_bar_action(action),
             Message::Navigate(NavigationAction::Page(page)) => {
                 self.ui.page = page;
                 self.ui.settings_open = false;
@@ -1084,7 +1126,11 @@ impl Panel {
             _ => 700.0,
         };
         nice_plug_iced::iced::widget::responsive(move |size| {
-            let avail = (size.height - 150.0).max(200.0);
+            #[cfg(feature = "standalone")]
+            let chrome = 176.0; // header/nav/footer/keyboard + custom title bar
+            #[cfg(not(feature = "standalone"))]
+            let chrome = 150.0;
+            let avail = (size.height - chrome).max(200.0);
             let auto = (size.width / 1280.0).min(avail / design_h).clamp(0.5, 2.0);
             let scale = (auto * zoom).clamp(0.5, 2.5);
             FRAME_PAL.with(|c| *c.borrow_mut() = Some(Box::new(self.ui.palette.scaled(scale))));
@@ -1180,7 +1226,14 @@ impl Panel {
             nice_plug_iced::iced::widget::container::Style::default()
                 .background(widgets::color(background))
         });
-        if self.ui.preset_open && !settings_open {
+        // Standalone: prepend the custom borderless title bar above the header.
+        #[cfg(feature = "standalone")]
+        let base: Element<'_, Message> = nice_plug_iced::iced::widget::column![
+            shell::title_bar(p),
+            base,
+        ]
+        .into();
+        let framed: Element<'_, Message> = if self.ui.preset_open && !settings_open {
             let overlay: Element<'_, Message> = nice_plug_iced::iced::widget::container(
                 nice_plug_iced::iced::widget::opaque(shell::preset_menu(p, &self.browser)),
             )
@@ -1193,7 +1246,12 @@ impl Panel {
             nice_plug_iced::iced::widget::stack![base, overlay].into()
         } else {
             base.into()
-        }
+        };
+        // Standalone: overlay thin edge/corner resize grips on the borderless window.
+        #[cfg(feature = "standalone")]
+        let framed: Element<'_, Message> =
+            nice_plug_iced::iced::widget::stack![framed, shell::resize_grips(p)].into();
+        framed
     }
 
     /// Load persisted appearance preferences (scene, visualizer, quality,
