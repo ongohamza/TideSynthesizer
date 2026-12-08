@@ -342,3 +342,32 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   declared-zero, empty payload, non-text keys, wrong-type plainParams, duplicate-key
   last-wins, trailing-byte leniency). Fixture builder gained 64-bit CBOR heads.
 - Commits 889d743, 5995b98, 08a257e, 3f3996d, 4bc8b41, fa6e580 + fix pass. Next: P2a patch-driven core.
+
+---
+
+## UPDATE — Serum 2 parity program P2a: patch-driven core
+
+- **Patch v2** (`src/patch.rs`): `PatchV2` (schema 2) = legacy param-core (1:1 with the
+  146 host params) + `ContentRefs` (wavetable/sample/IR/SFZ path refs) + extensible
+  `ModuleTree` (empty scaffolding; phases P3+ populate). Lossless `from_v1`/`to_v1`,
+  validation reuses the v1 core, bounded JSON. `PatchDoc` = persisted non-param state.
+- **RenderPatch + PatchSlot** (`src/engine/render_patch.rs`): immutable engine snapshot
+  (tempo_fallback, lfo_curve, bank_id, content) swapped off-RT. **PatchSlot** (AtomicPtr +
+  retain-all-stored Arcs) replaces arc_swap: readers clone an Arc that is never the last
+  ref → zero RT deallocation under churn (arc_swap's debt readers reclaimed on the RT
+  thread — measured 18 heap ops, fixed). Engine consumes `tempo_fallback` when the host
+  provides no transport tempo (default 120 → sound identical).
+- **State persistence**: `Controls` gains `#[persist="tide_patch"] patch_state: PatchState`
+  (custom `PersistentField`); `set` rebuilds + swaps RenderPatch off-RT; serialize/deserialize
+  _fields round-trip the doc. Engine shares the slot with Controls (GUI/state writer).
+  Editor preset load rebuilds the snapshot; `capture_patch_v2` merges params + doc.
+- **Sound EXACTLY unchanged**: legacy param→SampleControls→DSP path untouched; dsp_gate
+  7/0/0, playback EXIT=0, all GUI harnesses green.
+- **Verification**: 281/281 unit (+1 ignored corpus 626/626); RT churn test (concurrent
+  swaps, 0 heap ops), held-note-survives-swap, v1-state-load, state-field roundtrip,
+  capture-v2 merge; gate 7/0/0; playback EXIT=0; Linux validator 36/0/8; Wine 35/0/9;
+  GUI 40/40, 8/8, input 0-FAIL, 4/4, 4/4, 2/2, 2/2; protected_ipc 3/3; native
+  lib/standalone/worker + windows-gnu cross rebuilt.
+- **Rulings**: v2 incremental module migration (one owner per field); appended performance
+  params staged to wiring phases (none inert in P2a); PatchSlot replaces arc_swap for
+  hard-RT safety. Next: P2b content registry.
