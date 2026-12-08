@@ -313,6 +313,11 @@ impl Engine {
         self.patch.clone()
     }
 
+    /// Current patch tempo fallback (RT-safe narrow load; for adapter telemetry).
+    pub fn render_tempo_fallback(&self) -> f32 {
+        self.patch.load().tempo_fallback
+    }
+
     /// Bind the engine to an externally-owned patch slot (off-RT), so the
     /// GUI/state writer and the engine share one snapshot source.
     pub fn bind_patch(&mut self, p: Arc<render_patch::PatchSlot>) {
@@ -1147,6 +1152,9 @@ mod render_patch_tests {
         stop.store(true, Ordering::Relaxed);
         writer.join().unwrap();
         assert_eq!(n, 0, "concurrent RenderPatch churn caused {n} heap ops on RT");
+        // Stores must actually take effect (guards against a no-op store mutation).
+        let final_fb = e.share_patch().load().tempo_fallback;
+        assert!((120.0..=122.0).contains(&final_fb), "writer swaps took no effect: {final_fb}");
     }
 
     #[test]

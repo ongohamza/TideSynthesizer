@@ -55,11 +55,14 @@ impl PatchState {
     pub fn doc(&self) -> patch::PatchDoc {
         self.doc.lock().unwrap().clone()
     }
-    /// Off-RT: rebuild + swap the RenderPatch, then store the document.
-    pub fn set_doc(&self, doc: patch::PatchDoc) {
-        let rp = engine::render_patch::RenderPatch::from_doc(&doc);
-        self.render.store(rp);
-        *self.doc.lock().unwrap() = doc;
+    /// Off-RT: sanitize, then rebuild + swap the RenderPatch and store the
+    /// document under one lock so doc↔render can never desync under concurrent
+    /// GUI preset load + host state restore.
+    pub fn set_doc(&self, mut doc: patch::PatchDoc) {
+        doc.sanitize();
+        let mut g = self.doc.lock().unwrap();
+        self.render.store(engine::render_patch::RenderPatch::from_doc(&doc));
+        *g = doc;
     }
 }
 impl<'a> nice_plug::params::persist::PersistentField<'a, patch::PatchDoc> for PatchState {
@@ -72,6 +75,13 @@ impl<'a> nice_plug::params::persist::PersistentField<'a, patch::PatchDoc> for Pa
     {
         f(&self.doc.lock().unwrap())
     }
+}
+
+/// Resolve the effective tempo: host transport when present (>0), else the
+/// patch fallback. Used for both the engine sync and the clock telemetry so the
+/// displayed tempo always matches the audible sync rate.
+fn resolve_tempo(transport: f32, fallback: f32) -> f32 {
+    if transport > 0.0 { transport } else { fallback }
 }
 
 #[derive(Params)]
@@ -1248,7 +1258,7 @@ impl Plugin for Tide {
             }
             let mut sc = self.sample_controls();
             sc.tempo = ctx.transport().tempo.unwrap_or(0.0) as f32;
-            self.clock.set_tempo(sc.tempo);
+            self.clock.set_tempo(resolve_tempo(sc.tempo, self.engine.render_tempo_fallback()));
             let [mut out_l, mut out_r] = self.engine.process_sample(&sc);
             if let Some(d) = self.mode_delay.as_mut() {
                 let (dl, dr) = d.process(out_l, out_r);
@@ -1352,7 +1362,11 @@ mod p2a_state_tests {
         let c2 = Controls::default();
         c2.deserialize_fields(&fields);
         assert_eq!(c2.patch_state.doc(), doc);
-        assert_eq!(c2.patch_state.render_handle().load().tempo_fallback, 140.0);
+        let rp = c2.patch_state.render_handle().load();
+        assert_eq!(rp.tempo_fallback, 140.0);
+        assert_eq!(rp.bank_id, patch::TUNED_BANK);
+        assert_eq!(&*rp.lfo_curve, doc.lfo_curve.as_slice());
+        assert_eq!(rp.content.wavetables, doc.content.wavetables);
     }
 
     #[test]
@@ -1379,6 +1393,46 @@ mod p2a_state_tests {
         c.deserialize_fields(&std::collections::BTreeMap::new());
         assert_eq!(c.patch_state.doc(), patch::PatchDoc::default());
         assert_eq!(c.patch_state.render_handle().load().tempo_fallback, 120.0);
+    }
+
+    #[test]
+    fn resolve_tempo_fallback_and_override() {
+        assert_eq!(resolve_tempo(0.0, 120.0), 120.0);
+        assert_eq!(resolve_tempo(140.0, 120.0), 140.0);
+        assert_eq!(resolve_tempo(-1.0, 90.0), 90.0);
+    }
+
+    #[test]
+    fn set_doc_sanitizes_hostile_state() {
+        let st = PatchState::default();
+        let mut doc = patch::PatchDoc::default();
+        doc.tempo_fallback = 1e30;
+        doc.lfo_curve = vec![(0.0, 0.0), (0.5, 5.0), (1.0, 0.0)];
+        st.set_doc(doc);
+        assert_eq!(st.render_handle().load().tempo_fallback, 300.0);
+        assert!(st.doc().lfo_curve.is_empty(), "invalid curve dropped");
+        let mut d2 = patch::PatchDoc::default();
+        d2.tempo_fallback = -5.0;
+        st.set_doc(d2);
+        assert_eq!(st.render_handle().load().tempo_fallback, 30.0);
+    }
+
+    #[test]
+    fn set_doc_concurrent_keeps_doc_render_consistent() {
+        let st = std::sync::Arc::new(PatchState::default());
+        let mut handles = vec![];
+        for t in 0..4u32 {
+            let st = st.clone();
+            handles.push(std::thread::spawn(move || {
+                for i in 0..200u32 {
+                    let mut doc = patch::PatchDoc::default();
+                    doc.tempo_fallback = 30.0 + ((t * 200 + i) % 270) as f32;
+                    st.set_doc(doc);
+                }
+            }));
+        }
+        for h in handles { h.join().unwrap(); }
+        assert_eq!(st.doc().tempo_fallback, st.render_handle().load().tempo_fallback);
     }
 }
 

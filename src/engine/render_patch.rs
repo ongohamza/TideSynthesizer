@@ -1,11 +1,11 @@
 //! Immutable engine-facing patch snapshot (Serum-2 parity P2a).
 //!
-//! `RenderPatch` is built off-RT from a [`PatchV2`] and swapped into the engine
-//! via a shared [`arc_swap::ArcSwap`]. The audio path reads it with narrow-scope
-//! `load()` guards (debt-based readers: no Arc clone, no value dealloc on the
-//! RT thread). Writers `store()` off-RT only. In P2a the engine consumes
-//! `tempo_fallback` (transport-tempo fallback); `lfo_curve`/`bank_id`/`content`
-//! are carried for P3+ and are not read on the RT path yet.
+//! `RenderPatch` is built off-RT from a [`PatchV2`] / [`crate::patch::PatchDoc`]
+//! and swapped into the engine via a shared [`PatchSlot`]. The audio path reads
+//! it with a narrow-scope `load()` (an Arc clone that is never the last ref, so
+//! its drop never deallocates on the RT thread). Writers `store()` off-RT only.
+//! In P2a the engine consumes `tempo_fallback` (transport-tempo fallback);
+//! `lfo_curve`/`bank_id`/`content` are carried for P3+ and not read on RT yet.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -45,13 +45,17 @@ impl PatchSlot {
         }
     }
 
-    /// Off-RT swap: publish the new pointer and retain its Arc. Previously
-    /// stored snapshots stay alive (readers may still hold clones); they are
-    /// freed only on slot drop.
+    /// Off-RT swap: retain the new Arc FIRST, then publish its pointer. Retain
+    /// -then-publish is panic-safe (a panic before publish leaves the old,
+    /// still-valid pointer) and is the required order for any future off-RT
+    /// grace-period reclamation. Previously stored snapshots stay alive for the
+    /// slot's lifetime; they are freed only on slot drop (off-RT teardown).
+    /// NOTE(P2b): retention is unbounded under automated preset cycling — add
+    /// off-RT grace-period reclamation before content refs enlarge snapshots.
     pub fn store(&self, rp: Arc<RenderPatch>) {
         let p = Arc::as_ptr(&rp) as *mut RenderPatch;
-        self.ptr.store(p, Ordering::Release);
         self.retain.lock().unwrap().push(rp);
+        self.ptr.store(p, Ordering::Release);
     }
 }
 

@@ -535,6 +535,39 @@ impl PatchDoc {
             modules: p.modules.clone(),
         }
     }
+
+    /// Clamp/validate persisted state to the physical domain (mirrors the v1
+    /// sanitize convention): tempo to [30,300] (non-finite → 120), drop an
+    /// invalid custom curve. Guards against corrupted/hand-edited state blobs.
+    pub fn sanitize(&mut self) {
+        if !self.tempo_fallback.is_finite() {
+            self.tempo_fallback = 120.;
+        }
+        self.tempo_fallback = self.tempo_fallback.clamp(30., 300.);
+        let c = &self.lfo_curve;
+        let ok = c.is_empty()
+            || (c.len() >= 2
+                && c.len() <= 32
+                && (c[0].1 - c[c.len() - 1].1).abs() <= 1e-4
+                && c.windows(2).all(|w| {
+                    w[1].0 > w[0].0
+                        && w[0].1.abs() <= 1.
+                        && w[1].1.abs() <= 1.
+                        && w[0].0.is_finite()
+                        && w[1].0.is_finite()
+                }));
+        if !ok {
+            self.lfo_curve.clear();
+        }
+    }
+
+    /// Merge the persisted non-param state into a v1 patch (GUI Save path).
+    pub fn apply_to_v1(&self, p: &mut Patch) {
+        p.lfo_curve = self.lfo_curve.clone();
+        p.bank_id = self.bank_id.clone();
+        p.bank_version = self.bank_version;
+        p.params.tempo_fallback = self.tempo_fallback;
+    }
 }
 
 fn apply_map(p: &mut SoundParams, map: &BTreeMap<String, f64>) {
@@ -735,11 +768,20 @@ mod v2_tests {
         assert_eq!(v2.osc_d, v1.osc_d);
         assert_eq!(v2.oscx, v1.oscx);
         assert_eq!(v2.joy_x, v1.joy_x);
+        assert_eq!(v2.joy_y, v1.joy_y);
+        assert_eq!(v2.joy_xsrc, v1.joy_xsrc);
+        assert_eq!(v2.joy_ysrc, v1.joy_ysrc);
+        assert_eq!(v2.tags, v1.tags);
+        assert_eq!(v2.bank_version, v1.bank_version);
+        assert_eq!(v2.id, v1.id);
+        assert_eq!(v2.name, v1.name);
         assert_eq!(v2.lfo_curve, v1.lfo_curve);
         let back = v2.to_v1();
         assert_eq!(back.params, v1.params);
         assert_eq!(back.routes, v1.routes);
         assert_eq!(back.arp, v1.arp);
+        assert_eq!(back.joy_y, v1.joy_y);
+        assert_eq!(back.tags, v1.tags);
     }
 
     #[test]

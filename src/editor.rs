@@ -948,6 +948,9 @@ impl Panel {
         sp.reverb_size = get("reverb_size"); sp.reverb_damp = get("reverb_damp"); sp.reverb_mix = get("reverb_mix");
         sp.macro_motion = get("macro_motion"); sp.macro_tone = get("macro_tone");
         sp.macro_space = get("macro_space"); sp.macro_texture = get("macro_texture");
+        // Merge the persisted non-param document (curve/bank/tempo) so Save does
+        // not silently drop them. Content/modules ride in host state (P4 browser).
+        self.controls.patch_state.doc().apply_to_v1(&mut patch);
         patch
     }
 
