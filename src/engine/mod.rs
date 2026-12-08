@@ -617,6 +617,8 @@ impl Engine {
     }
 
     pub fn process_sample(&mut self, sc: &SampleControls) -> [f32; 2] {
+        // Advance the patch epoch (grace period for off-RT retention reclaim).
+        self.patch.tick();
         // Resolve tempo: host transport (sc.tempo > 0) or the immutable patch
         // fallback. Narrow-scope slot load: extract the Copy value; the Arc clone
         // drops immediately (never the last ref -> no RT dealloc).
@@ -1173,6 +1175,32 @@ mod render_patch_tests {
         e.stop_note(Some(69), Some(0), None, false, 180.);
         for _ in 0..20000 { e.process_sample(&sc); }
         assert_eq!(e.active_count(), 0, "no stuck note after release");
+    }
+
+    #[test]
+    fn retention_reclaims_retired_after_grace() {
+        let slot = render_patch::PatchSlot::new(Arc::new(render_patch::RenderPatch::default()));
+        for i in 0..12u32 {
+            let mut p = PatchV2::from_v1(&Patch::default());
+            p.params.tempo_fallback = 120.0 + i as f32;
+            slot.store(render_patch::RenderPatch::from_v2(&p));
+            slot.tick();
+            slot.tick();
+        }
+        assert!(slot.retained_len() <= 3, "retention not bounded: {}", slot.retained_len());
+        // current snapshot still loadable after reclamation
+        assert_eq!(slot.load().tempo_fallback, 131.0);
+    }
+
+    #[test]
+    fn reclaim_keeps_current_and_recent() {
+        let slot = render_patch::PatchSlot::new(Arc::new(render_patch::RenderPatch::default()));
+        let mut p = PatchV2::from_v1(&Patch::default());
+        p.params.tempo_fallback = 90.0;
+        slot.store(render_patch::RenderPatch::from_v2(&p));
+        // no epochs passed: nothing reclaimed yet (grace), current intact
+        assert_eq!(slot.load().tempo_fallback, 90.0);
+        assert!(slot.retained_len() >= 1);
     }
 }
 

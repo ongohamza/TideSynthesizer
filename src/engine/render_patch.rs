@@ -22,13 +22,32 @@ use crate::patch::{ContentRefs, PatchV2, SEED_BANK};
 /// readers reclaim retired values on the reader thread (measured RT deallocs).
 pub struct PatchSlot {
     ptr: AtomicPtr<RenderPatch>,
-    retain: std::sync::Mutex<Vec<Arc<RenderPatch>>>,
+    /// Render epoch, ticked once per process_sample. Provides the grace period
+    /// for reclamation: a retired snapshot is freed only after ≥2 epochs have
+    /// passed (no RT reader can still hold it) AND it is the sole reference.
+    epoch: std::sync::atomic::AtomicU64,
+    retain: std::sync::Mutex<Vec<Retained>>,
+}
+
+struct Retained {
+    arc: Arc<RenderPatch>,
+    /// Epoch at which this snapshot was superseded (None = current).
+    retired: Option<u64>,
 }
 
 impl PatchSlot {
     pub fn new(rp: Arc<RenderPatch>) -> Self {
         let ptr = Arc::as_ptr(&rp) as *mut RenderPatch;
-        Self { ptr: AtomicPtr::new(ptr), retain: std::sync::Mutex::new(vec![rp]) }
+        Self {
+            ptr: AtomicPtr::new(ptr),
+            epoch: std::sync::atomic::AtomicU64::new(0),
+            retain: std::sync::Mutex::new(vec![Retained { arc: rp, retired: None }]),
+        }
+    }
+
+    /// Advance the render epoch (once per process_sample; RT-safe atomic).
+    pub fn tick(&self) {
+        self.epoch.fetch_add(1, Ordering::Relaxed);
     }
 
     /// RT read: clone the current snapshot Arc (atomic increment). The retention
@@ -47,15 +66,30 @@ impl PatchSlot {
 
     /// Off-RT swap: retain the new Arc FIRST, then publish its pointer. Retain
     /// -then-publish is panic-safe (a panic before publish leaves the old,
-    /// still-valid pointer) and is the required order for any future off-RT
-    /// grace-period reclamation. Previously stored snapshots stay alive for the
-    /// slot's lifetime; they are freed only on slot drop (off-RT teardown).
-    /// NOTE(P2b): retention is unbounded under automated preset cycling — add
-    /// off-RT grace-period reclamation before content refs enlarge snapshots.
+    /// still-valid pointer). Reclaim retired snapshots that are past the epoch
+    /// grace period and solely referenced (no RT reader can hold them: readers
+    /// only ever load the CURRENT pointer, and a clone lives ≤1 process_sample).
     pub fn store(&self, rp: Arc<RenderPatch>) {
         let p = Arc::as_ptr(&rp) as *mut RenderPatch;
-        self.retain.lock().unwrap().push(rp);
+        let e = self.epoch.load(Ordering::Relaxed);
+        let mut g = self.retain.lock().unwrap();
+        for r in g.iter_mut() {
+            if r.retired.is_none() {
+                r.retired = Some(e);
+            }
+        }
+        g.push(Retained { arc: rp, retired: None });
         self.ptr.store(p, Ordering::Release);
+        // Reclaim: free retired entries past grace with no other reference.
+        g.retain(|r| match r.retired {
+            Some(re) if re.saturating_add(2) <= e && Arc::strong_count(&r.arc) == 1 => false,
+            _ => true,
+        });
+    }
+
+    /// Number of retained snapshots (diagnostics/tests; off-RT).
+    pub fn retained_len(&self) -> usize {
+        self.retain.lock().unwrap().len()
     }
 }
 
