@@ -261,6 +261,126 @@ impl ContentRegistry {
     }
 }
 
+// ---- WAV wavetable loader (RIFF + `clm ` frame chunk, full depth) ----
+
+fn u16le(b: &[u8]) -> u16 {
+    u16::from_le_bytes([b[0], b[1]])
+}
+fn u32le(b: &[u8]) -> u32 {
+    u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+}
+
+/// Iterate RIFF/WAVE chunks as (id, payload). Truncated final chunk is clamped.
+fn riff_chunks(bytes: &[u8]) -> Result<Vec<([u8; 4], &[u8])>, ContentError> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err(ContentError::Format("not RIFF/WAVE".into()));
+    }
+    let mut out = Vec::new();
+    let mut o = 12usize;
+    while o + 8 <= bytes.len() {
+        let id: [u8; 4] = bytes[o..o + 4].try_into().unwrap();
+        let size = u32le(&bytes[o + 4..o + 8]) as usize;
+        let start = o + 8;
+        let end = (start + size).min(bytes.len());
+        out.push((id, &bytes[start..end]));
+        o = end + (size & 1);
+    }
+    Ok(out)
+}
+
+/// Serum `clm ` chunk: `<!>2048 ...` declares the wavetable frame size.
+fn clm_frame_size(clm: &[u8]) -> Option<usize> {
+    let s = std::str::from_utf8(clm).ok()?;
+    let i = s.find("<!>")? + 3;
+    let digits: String = s[i..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+/// Decode interleaved PCM16/24 or float32 to mono f32 (channel 0).
+fn decode_mono_f32(data: &[u8], af: u16, bits: u16, channels: u16) -> Result<Vec<f32>, ContentError> {
+    let ch = (channels.max(1)) as usize;
+    let mut out = Vec::new();
+    match (af, bits) {
+        (1, 16) => {
+            for fr in data.chunks_exact(2 * ch) {
+                out.push(i16::from_le_bytes([fr[0], fr[1]]) as f32 / 32768.0);
+            }
+        }
+        (1, 24) => {
+            for fr in data.chunks_exact(3 * ch) {
+                let mut v = (fr[0] as i32) | ((fr[1] as i32) << 8) | ((fr[2] as i32) << 16);
+                if fr[2] & 0x80 != 0 {
+                    v |= !0xFF_FFFF;
+                }
+                out.push(v as f32 / 8_388_608.0);
+            }
+        }
+        (3, 32) => {
+            for fr in data.chunks_exact(4 * ch) {
+                out.push(f32::from_le_bytes([fr[0], fr[1], fr[2], fr[3]]));
+            }
+        }
+        _ => return Err(ContentError::Format(format!("unsupported wav format af={af} bits={bits}"))),
+    }
+    Ok(out)
+}
+
+/// Linear-resample one frame to 2048 samples.
+fn resample_frame(src: &[f32], dst: &mut [f32; WT_FRAME]) {
+    let n = src.len();
+    if n == WT_FRAME {
+        dst.copy_from_slice(src);
+        return;
+    }
+    if n == 0 {
+        dst.fill(0.0);
+        return;
+    }
+    for (i, d) in dst.iter_mut().enumerate() {
+        let t = i as f32 * (n - 1) as f32 / (WT_FRAME - 1) as f32;
+        let i0 = (t.floor() as usize).min(n - 1);
+        let i1 = (i0 + 1).min(n - 1);
+        let f = t - i0 as f32;
+        *d = src[i0] * (1.0 - f) + src[i1] * f;
+    }
+}
+
+/// Load a Serum wavetable WAV: full frame depth, frames resampled to 2048.
+pub fn load_wav_wt(bytes: &[u8], name: &str) -> Result<WtTable, ContentError> {
+    let chunks = riff_chunks(bytes)?;
+    let fmt = chunks.iter().find(|(id, _)| id == b"fmt ").map(|(_, d)| *d)
+        .ok_or_else(|| ContentError::Format("no fmt chunk".into()))?;
+    if fmt.len() < 16 {
+        return Err(ContentError::Format("short fmt chunk".into()));
+    }
+    let af = u16le(&fmt[0..2]);
+    let channels = u16le(&fmt[2..4]);
+    let bits = u16le(&fmt[14..16]);
+    let data = chunks.iter().find(|(id, _)| id == b"data").map(|(_, d)| *d)
+        .ok_or_else(|| ContentError::Format("no data chunk".into()))?;
+    let frame_size = chunks.iter().find(|(id, _)| id == b"clm ")
+        .and_then(|(_, d)| clm_frame_size(d))
+        .unwrap_or(WT_FRAME);
+    if frame_size == 0 || frame_size > 65536 {
+        return Err(ContentError::Format("bad clm frame size".into()));
+    }
+    let mono = decode_mono_f32(data, af, bits, channels)?;
+    let nframes = mono.len() / frame_size;
+    if nframes == 0 {
+        return Err(ContentError::Format("no complete frames".into()));
+    }
+    if nframes > MAX_WT_FRAMES {
+        return Err(ContentError::Format("too many frames".into()));
+    }
+    let mut frames = Vec::with_capacity(nframes);
+    for f in 0..nframes {
+        let mut dst = [0f32; WT_FRAME];
+        resample_frame(&mono[f * frame_size..(f + 1) * frame_size], &mut dst);
+        frames.push(dst);
+    }
+    Ok(WtTable { name: name.to_string(), frames })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,5 +499,95 @@ mod tests {
         c.insert("b".into(), 9); // duplicate key: no-op
         assert_eq!(c.get("b"), Some(2));
         assert_eq!(c.len(), 2);
+    }
+
+    fn wav_bytes(af: u16, bits: u16, channels: u16, samples: &[u8], clm: Option<usize>) -> Vec<u8> {
+        let mut fmt = Vec::new();
+        fmt.extend_from_slice(&af.to_le_bytes());
+        fmt.extend_from_slice(&channels.to_le_bytes());
+        fmt.extend_from_slice(&44100u32.to_le_bytes());
+        fmt.extend_from_slice(&(44100u32 * channels as u32 * (bits as u32 / 8)).to_le_bytes());
+        fmt.extend_from_slice(&(channels * (bits / 8)).to_le_bytes());
+        fmt.extend_from_slice(&bits.to_le_bytes());
+        let mut chunks = Vec::new();
+        chunks.extend_from_slice(b"fmt ");
+        chunks.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+        chunks.extend_from_slice(&fmt);
+        if let Some(fs) = clm {
+            let clm = format!("<!>{fs} 01000000 wavetable (www.xferrecords.com)");
+            chunks.extend_from_slice(b"clm ");
+            chunks.extend_from_slice(&(clm.len() as u32).to_le_bytes());
+            chunks.extend_from_slice(clm.as_bytes());
+            if clm.len() % 2 == 1 { chunks.push(0); }
+        }
+        chunks.extend_from_slice(b"data");
+        chunks.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+        chunks.extend_from_slice(samples);
+        if samples.len() % 2 == 1 { chunks.push(0); }
+        let mut out = Vec::new();
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&((4 + chunks.len()) as u32).to_le_bytes());
+        out.extend_from_slice(b"WAVE");
+        out.extend_from_slice(&chunks);
+        out
+    }
+
+    #[test]
+    fn wav_float32_frames() {
+        let tau = std::f32::consts::TAU;
+        let mut data = Vec::new();
+        for i in 0..2048 { data.extend_from_slice(&(i as f32 * tau / 2048.0).sin().to_le_bytes()); }
+        for i in 0..2048 { data.extend_from_slice(&(i as f32 / 2048.0).to_le_bytes()); }
+        let wt = load_wav_wt(&wav_bytes(3, 32, 1, &data, Some(2048)), "T").unwrap();
+        assert_eq!(wt.frames.len(), 2);
+        assert!((wt.frames[0][512] - (512.0f32 * tau / 2048.0).sin()).abs() < 1e-5);
+        assert!((wt.frames[1][1024] - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn wav_pcm16_frames() {
+        let mut data = Vec::new();
+        for _ in 0..2 {
+            for i in 0..2048i32 { data.extend_from_slice(&((i - 1024) as i16).to_le_bytes()); }
+        }
+        let wt = load_wav_wt(&wav_bytes(1, 16, 1, &data, Some(2048)), "T").unwrap();
+        assert_eq!(wt.frames.len(), 2);
+        assert!(wt.frames[0][1024].abs() < 1e-4);
+        assert!((wt.frames[0][2047] - 1023.0 / 32768.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn wav_pcm24_frames() {
+        let mut data = Vec::new();
+        for _ in 0..2 {
+            for i in 0..2048i32 {
+                let v = (i - 1024) * 256; // 24-bit range
+                let b = v.to_le_bytes();
+                data.extend_from_slice(&b[0..3]);
+            }
+        }
+        let wt = load_wav_wt(&wav_bytes(1, 24, 1, &data, Some(2048)), "T").unwrap();
+        assert_eq!(wt.frames.len(), 2);
+        assert!(wt.frames[0][1024].abs() < 1e-4);
+        assert!((wt.frames[0][2047] - (1023.0 * 256.0) / 8_388_608.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn wav_clm_frame_size_resample() {
+        let mut data = Vec::new();
+        for _ in 0..2 {
+            for i in 0..1024 { data.extend_from_slice(&(i as f32 / 1024.0).to_le_bytes()); }
+        }
+        let wt = load_wav_wt(&wav_bytes(3, 32, 1, &data, Some(1024)), "T").unwrap();
+        assert_eq!(wt.frames.len(), 2);
+        assert_eq!(wt.frames[0].len(), 2048);
+        assert!((wt.frames[0][1024] - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn wav_malformed_format_error() {
+        assert!(matches!(load_wav_wt(b"not a wav", "T"), Err(ContentError::Format(_))));
+        let bad_af = wav_bytes(99, 16, 1, &vec![0; 4096], Some(2048));
+        assert!(matches!(load_wav_wt(&bad_af, "T"), Err(ContentError::Format(_))));
     }
 }
