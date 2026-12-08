@@ -123,6 +123,110 @@ struct Controls {
     a_bank: IntParam,
     #[id = "b_bank"]
     b_bank: IntParam,
+    #[id = "c_on"]
+    c_on: BoolParam,
+    #[id = "c_oct"]
+    c_oct: IntParam,
+    #[id = "c_semi"]
+    c_semi: IntParam,
+    #[id = "c_fine"]
+    c_fine: FloatParam,
+    #[id = "c_bank"]
+    c_bank: IntParam,
+    #[id = "c_pos"]
+    c_pos: FloatParam,
+    #[id = "c_warp"]
+    c_warp: FloatParam,
+    #[id = "c_uni"]
+    c_uni: IntParam,
+    #[id = "c_gain"]
+    c_gain: FloatParam,
+    #[id = "d_on"]
+    d_on: BoolParam,
+    #[id = "d_oct"]
+    d_oct: IntParam,
+    #[id = "d_semi"]
+    d_semi: IntParam,
+    #[id = "d_fine"]
+    d_fine: FloatParam,
+    #[id = "d_bank"]
+    d_bank: IntParam,
+    #[id = "d_pos"]
+    d_pos: FloatParam,
+    #[id = "d_warp"]
+    d_warp: FloatParam,
+    #[id = "d_uni"]
+    d_uni: IntParam,
+    #[id = "d_gain"]
+    d_gain: FloatParam,
+    #[id = "a_wmode"]
+    a_wmode: IntParam,
+    #[id = "a_umode"]
+    a_umode: IntParam,
+    #[id = "a_stack"]
+    a_stack: IntParam,
+    #[id = "a_width"]
+    a_width: FloatParam,
+    #[id = "a_detune"]
+    a_detune: FloatParam,
+    #[id = "a_blend"]
+    a_blend: FloatParam,
+    #[id = "a_phase"]
+    a_phase: FloatParam,
+    #[id = "a_pan"]
+    a_pan: FloatParam,
+    #[id = "b_wmode"]
+    b_wmode: IntParam,
+    #[id = "b_umode"]
+    b_umode: IntParam,
+    #[id = "b_stack"]
+    b_stack: IntParam,
+    #[id = "b_width"]
+    b_width: FloatParam,
+    #[id = "b_detune"]
+    b_detune: FloatParam,
+    #[id = "b_blend"]
+    b_blend: FloatParam,
+    #[id = "b_phase"]
+    b_phase: FloatParam,
+    #[id = "b_pan"]
+    b_pan: FloatParam,
+    #[id = "c_wmode"]
+    c_wmode: IntParam,
+    #[id = "c_umode"]
+    c_umode: IntParam,
+    #[id = "c_stack"]
+    c_stack: IntParam,
+    #[id = "c_width"]
+    c_width: FloatParam,
+    #[id = "c_detune"]
+    c_detune: FloatParam,
+    #[id = "c_blend"]
+    c_blend: FloatParam,
+    #[id = "c_phase"]
+    c_phase: FloatParam,
+    #[id = "c_pan"]
+    c_pan: FloatParam,
+    #[id = "d_wmode"]
+    d_wmode: IntParam,
+    #[id = "d_umode"]
+    d_umode: IntParam,
+    #[id = "d_stack"]
+    d_stack: IntParam,
+    #[id = "d_width"]
+    d_width: FloatParam,
+    #[id = "d_detune"]
+    d_detune: FloatParam,
+    #[id = "d_blend"]
+    d_blend: FloatParam,
+    #[id = "d_phase"]
+    d_phase: FloatParam,
+    #[id = "d_pan"]
+    d_pan: FloatParam,
+    #[id = "joy_x"]
+    joy_x: FloatParam,
+    #[id = "joy_y"]
+    joy_y: FloatParam,
     #[id = "arp_mode"]
     arp_mode: IntParam,
     #[id = "arp_route"]
@@ -323,8 +427,60 @@ impl Default for Controls {
             env_on: BoolParam::new("Env on", true),
             a_bank: IntParam::new("Osc A bank", 0, IntRange::Linear { min: 0, max: 16 }),
             b_bank: IntParam::new("Osc B bank", 0, IntRange::Linear { min: 0, max: 16 }),
+            c_on: BoolParam::new("Osc C on", false),
+            c_oct: IntParam::new("Osc C oct", 0, IntRange::Linear { min: -2, max: 2 }),
+            c_semi: IntParam::new("Osc C semi", 0, IntRange::Linear { min: -12, max: 12 }),
+            c_fine: param("Osc C fine", 0.0, -100.0, 100.0, " cents"),
+            c_bank: IntParam::new("Osc C bank", 0, IntRange::Linear { min: 0, max: 16 }),
+            c_pos: param("Osc C pos", 0.5, 0.0, 1.0, ""),
+            c_warp: param("Osc C warp", 0.0, 0.0, 1.0, ""),
+            c_uni: IntParam::new("Osc C uni", 1, IntRange::Linear { min: 1, max: 16 }),
+            c_gain: param("Osc C gain", 1.0, 0.0, 1.0, ""),
+            d_on: BoolParam::new("Osc D on", false),
+            d_oct: IntParam::new("Osc D oct", 0, IntRange::Linear { min: -2, max: 2 }),
+            d_semi: IntParam::new("Osc D semi", 0, IntRange::Linear { min: -12, max: 12 }),
+            d_fine: param("Osc D fine", 0.0, -100.0, 100.0, " cents"),
+            d_bank: IntParam::new("Osc D bank", 0, IntRange::Linear { min: 0, max: 16 }),
+            d_pos: param("Osc D pos", 0.5, 0.0, 1.0, ""),
+            d_warp: param("Osc D warp", 0.0, 0.0, 1.0, ""),
+            d_uni: IntParam::new("Osc D uni", 1, IntRange::Linear { min: 1, max: 16 }),
+            d_gain: param("Osc D gain", 1.0, 0.0, 1.0, ""),
+            a_wmode: IntParam::new("Osc A wmode", 1, IntRange::Linear { min: 0, max: 12 }),
+            a_umode: IntParam::new("Osc A umode", 0, IntRange::Linear { min: 0, max: 4 }),
+            a_stack: IntParam::new("Osc A stack", 0, IntRange::Linear { min: 0, max: 4 }),
+            a_width: param("Osc A width", 0.8, 0.0, 1.0, ""),
+            a_detune: param("Osc A detune", 7.0, 0.0, 100.0, ""),
+            a_blend: param("Osc A blend", 0.75, 0.0, 1.0, ""),
+            a_phase: param("Osc A phase", 0.0, 0.0, 1.0, ""),
+            a_pan: param("Osc A pan", 0.0, -1.0, 1.0, ""),
+            b_wmode: IntParam::new("Osc B wmode", 1, IntRange::Linear { min: 0, max: 12 }),
+            b_umode: IntParam::new("Osc B umode", 0, IntRange::Linear { min: 0, max: 4 }),
+            b_stack: IntParam::new("Osc B stack", 0, IntRange::Linear { min: 0, max: 4 }),
+            b_width: param("Osc B width", 0.8, 0.0, 1.0, ""),
+            b_detune: param("Osc B detune", 7.0, 0.0, 100.0, ""),
+            b_blend: param("Osc B blend", 0.75, 0.0, 1.0, ""),
+            b_phase: param("Osc B phase", 0.0, 0.0, 1.0, ""),
+            b_pan: param("Osc B pan", 0.0, -1.0, 1.0, ""),
+            c_wmode: IntParam::new("Osc C wmode", 0, IntRange::Linear { min: 0, max: 12 }),
+            c_umode: IntParam::new("Osc C umode", 0, IntRange::Linear { min: 0, max: 4 }),
+            c_stack: IntParam::new("Osc C stack", 0, IntRange::Linear { min: 0, max: 4 }),
+            c_width: param("Osc C width", 0.8, 0.0, 1.0, ""),
+            c_detune: param("Osc C detune", 7.0, 0.0, 100.0, ""),
+            c_blend: param("Osc C blend", 0.75, 0.0, 1.0, ""),
+            c_phase: param("Osc C phase", 0.0, 0.0, 1.0, ""),
+            c_pan: param("Osc C pan", 0.0, -1.0, 1.0, ""),
+            d_wmode: IntParam::new("Osc D wmode", 0, IntRange::Linear { min: 0, max: 12 }),
+            d_umode: IntParam::new("Osc D umode", 0, IntRange::Linear { min: 0, max: 4 }),
+            d_stack: IntParam::new("Osc D stack", 0, IntRange::Linear { min: 0, max: 4 }),
+            d_width: param("Osc D width", 0.8, 0.0, 1.0, ""),
+            d_detune: param("Osc D detune", 7.0, 0.0, 100.0, ""),
+            d_blend: param("Osc D blend", 0.75, 0.0, 1.0, ""),
+            d_phase: param("Osc D phase", 0.0, 0.0, 1.0, ""),
+            d_pan: param("Osc D pan", 0.0, -1.0, 1.0, ""),
+            joy_x: param("Joystick X", 0.5, 0., 1., ""),
+            joy_y: param("Joystick Y", 0.5, 0., 1., ""),
             arp_mode: IntParam::new("Arp mode", 0, IntRange::Linear { min: 0, max: 1 }),
-            arp_route: IntParam::new("Arp route", 0, IntRange::Linear { min: 0, max: 2 }),
+            arp_route: IntParam::new("Arp route", 0, IntRange::Linear { min: 0, max: 4 }),
             mod_en_0: BoolParam::new("Mod 0 enable", false),
             mod_src_0: EnumParam::new("Mod 0 source", ModSource::Lfo1),
             mod_dst_0: EnumParam::new("Mod 0 dest", ModDest::Cutoff),
@@ -726,6 +882,16 @@ impl Tide {
             b_bank: p.b_bank.value() as u8,
             arp_mode: p.arp_mode.value() as u8,
             arp_route: p.arp_route.value() as u8,
+            c: engine::osc::OscBase { on: p.c_on.value(), oct: p.c_oct.value() as f32, semi: p.c_semi.value() as f32, fine: p.c_fine.value(), bank: p.c_bank.value() as u8, pos: p.c_pos.value(), warp: p.c_warp.value(), unison: p.c_uni.value() as u8, gain: p.c_gain.value() },
+            d: engine::osc::OscBase { on: p.d_on.value(), oct: p.d_oct.value() as f32, semi: p.d_semi.value() as f32, fine: p.d_fine.value(), bank: p.d_bank.value() as u8, pos: p.d_pos.value(), warp: p.d_warp.value(), unison: p.d_uni.value() as u8, gain: p.d_gain.value() },
+            oscx: [
+                engine::osc::OscExtra { warp_mode: p.a_wmode.value() as u8, unison_mode: p.a_umode.value() as u8, stack: p.a_stack.value() as u8, width: p.a_width.value(), detune: p.a_detune.value(), blend: p.a_blend.value(), phase: p.a_phase.value(), pan: p.a_pan.value() },
+                engine::osc::OscExtra { warp_mode: p.b_wmode.value() as u8, unison_mode: p.b_umode.value() as u8, stack: p.b_stack.value() as u8, width: p.b_width.value(), detune: p.b_detune.value(), blend: p.b_blend.value(), phase: p.b_phase.value(), pan: p.b_pan.value() },
+                engine::osc::OscExtra { warp_mode: p.c_wmode.value() as u8, unison_mode: p.c_umode.value() as u8, stack: p.c_stack.value() as u8, width: p.c_width.value(), detune: p.c_detune.value(), blend: p.c_blend.value(), phase: p.c_phase.value(), pan: p.c_pan.value() },
+                engine::osc::OscExtra { warp_mode: p.d_wmode.value() as u8, unison_mode: p.d_umode.value() as u8, stack: p.d_stack.value() as u8, width: p.d_width.value(), detune: p.d_detune.value(), blend: p.d_blend.value(), phase: p.d_phase.value(), pan: p.d_pan.value() },
+            ],
+            joy_x: p.joy_x.value(),
+            joy_y: p.joy_y.value(),
             routes: [
                 ModRouteSample { enabled: p.mod_en_0.value(), source: p.mod_src_0.value(), dest: p.mod_dst_0.value(), depth: p.mod_depth_0.value() },
                 ModRouteSample { enabled: p.mod_en_1.value(), source: p.mod_src_1.value(), dest: p.mod_dst_1.value(), depth: p.mod_depth_1.value() },

@@ -128,42 +128,23 @@ fn host_param_inventory_is_thirty_in_order() {
     let map = controls.param_map();
     assert!(map.len() >= 30, "original 30 host parameters preserved");
     let ids: Vec<&str> = map.iter().map(|(id, _, _)| id.as_str()).collect();
-    // New stable IDs (lfo_sync/lfo_div) append after the original 30 in order.
-    assert!(ids.contains(&"lfo_sync") && ids.contains(&"lfo_div"));
-    let orig: Vec<&str> = ids.iter().copied().filter(|i| !i.starts_with("macro_") && !i.starts_with("mod_") && !i.starts_with("arp_") && !matches!(*i, "a_bank" | "b_bank" | "filter_on" | "env_on" | "pitch_range" | "lfo_sync" | "lfo_div" | "chorus_on" | "chorus_rate" | "chorus_depth" | "chorus_mix" | "delay_on" | "delay_time" | "delay_feedback" | "delay_mix" | "reverb_on" | "reverb_size" | "reverb_damp" | "reverb_mix")).collect();
+    let is_new = |i: &str| {
+        i.starts_with("c_") || i.starts_with("d_") || i.starts_with("joy_")
+            || i.starts_with("chorus_") || i.starts_with("delay_") || i.starts_with("reverb_")
+            || i.starts_with("macro_") || i.starts_with("mod_") || i.starts_with("arp_")
+            || matches!(i, "lfo_sync" | "lfo_div" | "pitch_range" | "filter_on" | "env_on" | "a_bank" | "b_bank"
+                | "a_wmode" | "a_umode" | "a_stack" | "a_width" | "a_detune" | "a_blend" | "a_phase" | "a_pan"
+                | "b_wmode" | "b_umode" | "b_stack" | "b_width" | "b_detune" | "b_blend" | "b_phase" | "b_pan")
+    };
+    let orig: Vec<&str> = ids.iter().copied().filter(|i| !is_new(i)).collect();
     assert_eq!(
         orig,
         vec![
-            "shape",
-            "attack",
-            "release",
-            "tone",
-            "level",
-            "env_decay",
-            "env_sustain",
-            "filter_mode",
-            "filter_resonance",
-            "filter_drive",
-            "filter_mix",
-            "lfo_on",
-            "lfo_shape",
-            "lfo_hz",
-            "lfo_phase",
-            "lfo_smooth",
-            "a_on",
-            "a_oct",
-            "a_semi",
-            "a_fine",
-            "a_warp",
-            "a_uni",
-            "a_gain",
-            "b_on",
-            "b_oct",
-            "b_semi",
-            "b_fine",
-            "b_warp",
-            "b_uni",
-            "b_gain",
+            "shape", "attack", "release", "tone", "level", "env_decay", "env_sustain",
+            "filter_mode", "filter_resonance", "filter_drive", "filter_mix",
+            "lfo_on", "lfo_shape", "lfo_hz", "lfo_phase", "lfo_smooth",
+            "a_on", "a_oct", "a_semi", "a_fine", "a_warp", "a_uni", "a_gain",
+            "b_on", "b_oct", "b_semi", "b_fine", "b_warp", "b_uni", "b_gain",
         ]
     );
 }

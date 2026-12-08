@@ -16,6 +16,7 @@
 
 pub mod arp;
 pub mod assets;
+pub mod osc;
 pub mod wavetables;
 pub mod modmatrix;
 pub mod params;
@@ -104,6 +105,11 @@ pub struct SampleControls {
     pub b_bank: u8,
     pub arp_mode: u8,
     pub arp_route: u8,
+    pub c: osc::OscBase,
+    pub d: osc::OscBase,
+    pub oscx: [osc::OscExtra; 4],
+    pub joy_x: f32,
+    pub joy_y: f32,
     pub routes: [ModRouteSample; 8],
 }
 
@@ -121,7 +127,7 @@ impl SampleControls {
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
-            arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0,
+            arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -145,7 +151,7 @@ impl Default for SampleControls {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -187,10 +193,8 @@ pub struct Voice {
     pub channel: u8,
     pub id: Option<i32>,
     pub velocity: f32,
-    pub phase_a: [f32; 8],
-    pub phase_b: [f32; 8],
-    pub amp_a: [f32; 8],
-    pub amp_b: [f32; 8],
+    pub phase: [[f32; 16]; 4],
+    pub amp: [[f32; 16]; 4],
     pub level: f32,
     pub envelope: envelope::Envelope,
     pub origin: Origin,
@@ -690,76 +694,66 @@ impl Engine {
         let banks = self.banks.clone();
         // ~5 ms bounded copy-amp ramp for unison count transitions while held.
         let ramp = 1.0 - (-1.0 / (self.rate * 0.005)).exp();
-        let na = (sc.a_uni.round() as usize).clamp(1, 8);
-        let nb = (sc.b_uni.round() as usize).clamp(1, 8);
+        // Four Serum-style oscillators with per-osc effective pos/warp/gain.
+        let mut cfg: [(osc::OscBase, osc::OscExtra, f32, f32, f32); 4] = [
+            (osc::OscBase { on: sc.a_on, oct: sc.a_oct, semi: sc.a_semi, fine: sc.a_fine, bank: sc.a_bank, pos: shape_eff, warp: a_warp_eff, unison: sc.a_uni as u8, gain: a_gain_eff }, sc.oscx[0], shape_eff, a_warp_eff, a_gain_eff),
+            (osc::OscBase { on: sc.b_on, oct: sc.b_oct, semi: sc.b_semi, fine: sc.b_fine, bank: sc.b_bank, pos: b_pos_eff, warp: b_warp_eff, unison: sc.b_uni as u8, gain: b_gain_eff }, sc.oscx[1], b_pos_eff, b_warp_eff, b_gain_eff),
+            (sc.c, sc.oscx[2], sc.c.pos, sc.c.warp, sc.c.gain),
+            (sc.d, sc.oscx[3], sc.d.pos, sc.d.warp, sc.d.gain),
+        ];
+        for c in cfg.iter_mut() { c.0.unison = c.0.unison.clamp(1, 16); }
+        // Joystick bilinear 4-corner mix (center = all unity).
+        let jx = sc.joy_x.clamp(0.0, 1.0);
+        let jy = sc.joy_y.clamp(0.0, 1.0);
+        let joy = [ (1.0-jx)*(1.0-jy), jx*(1.0-jy), (1.0-jx)*jy, jx*jy ];
+        // Global subvoice CPU budget (auto-reduce unison at high polyphony).
+        let active_notes = self.voices.iter().filter(|v| v.active).count().max(1);
+        let budget = (32 / active_notes).max(4);
+        let total: usize = cfg.iter().map(|c| c.0.unison as usize).sum();
+        if total > budget {
+            let scale = budget as f32 / total as f32;
+            for c in cfg.iter_mut() { c.0.unison = ((c.0.unison as f32 * scale).round() as u8).max(1); }
+        }
         let mut sum_l = 0.0f32;
         let mut sum_r = 0.0f32;
         for v in &mut self.voices {
-            if !v.active {
-                continue;
-            }
+            if !v.active { continue; }
             let sounding_held = v.held || v.sustained;
             if legacy_envelope {
                 v.level = if sounding_held { dsp::attack(v.level, attack) } else { dsp::release(v.level, release) };
             } else {
                 v.level = v.envelope.tick(attack_samples, decay_samples, env_sustain);
             }
-            if !sounding_held && v.level <= 0. {
-                v.active = false;
-                continue;
-            }
-            for i in 0..8 {
-                let ta = if i < na { 1.0 } else { 0.0 };
-                v.amp_a[i] += (ta - v.amp_a[i]) * ramp;
-                let tb = if i < nb { 1.0 } else { 0.0 };
-                v.amp_b[i] += (tb - v.amp_b[i]) * ramp;
-            }
-            // Oscillator A: bounded unison subvoices, prepared bandlimited warp.
-            if sc.a_on && (v.arp_route == 0 || v.arp_route == 1) {
-                for i in 0..8 {
-                    let amp = v.amp_a[i];
-                    if amp < 0.001 { continue; }
-                    let (det, _pan, gl, gr) = oscillator::unison_subvoice(i, na);
-                    let f = oscillator::frequency(v.key, sc.a_oct as i32, sc.a_semi as i32, sc.a_fine, det, (self.bend[v.channel as usize & 15] * sc.pitch_range + self.ui_bend * 2.0));
-                    let inc = f / self.rate;
-                    let ba = &banks[(sc.a_bank as usize).min(banks.len() - 1)];
-                    let wave = if a_warp_eff <= 0.0 && na == 1 {
-                        let (l, r, fr) = wavetables::frame_blend(&ba.frames, shape_eff);
-                        Self::osc_sample(&ba.frames, v.phase_a[i], inc, l, r, fr)
-                    } else {
-                        match ba.warp.safe_cap(f, self.rate) {
-                            Some(cap) => warp::sample(&ba.warp, shape_eff, a_warp_eff, cap, v.phase_a[i]),
-                            None => 0.0,
-                        }
-                    };
-                    let g = amp * a_gain_eff * v.level * v.velocity / na as f32;
-                    sum_l += wave * gl * g;
-                    sum_r += wave * gr * g;
-                    v.phase_a[i] = (v.phase_a[i] + inc).fract();
+            if !sounding_held && v.level <= 0. { v.active = false; continue; }
+            let mut prev_sample = 0.0f32;
+            for o in 0..4 {
+                let (base, extra, pos_eff, warp_eff, gain_eff) = cfg[o];
+                if !base.on { continue; }
+                if !(v.arp_route == 0 || v.arp_route == (o as u8 + 1)) { continue; }
+                let n = base.unison as usize;
+                for i in 0..16 {
+                    let ta = if i < n { 1.0 } else { 0.0 };
+                    v.amp[o][i] += (ta - v.amp[o][i]) * ramp;
                 }
-            }
-            // Oscillator B: independent position/tuning/unison/warp.
-            if sc.b_on && (v.arp_route == 0 || v.arp_route == 2) {
-                for i in 0..8 {
-                    let amp = v.amp_b[i];
+                let bank = &banks[(base.bank as usize).min(banks.len() - 1)];
+                let (l, r, fr) = wavetables::frame_blend(&bank.frames, pos_eff);
+                let jf = (joy[o] * 4.0).min(1.0);
+                for i in 0..n {
+                    let amp = v.amp[o][i];
                     if amp < 0.001 { continue; }
-                    let (det, _pan, gl, gr) = oscillator::unison_subvoice(i, nb);
-                    let f = oscillator::frequency(v.key, sc.b_oct as i32, sc.b_semi as i32, sc.b_fine, det, (self.bend[v.channel as usize & 15] * sc.pitch_range + self.ui_bend * 2.0));
+                    let (det, stack, _pan, gl, gr, ul) = osc::unison_voice(i, n, &extra);
+                    let bend = self.bend[v.channel as usize & 15] * sc.pitch_range + self.ui_bend * 2.0;
+                    let f = oscillator::frequency(v.key, base.oct as i32, (base.semi + stack) as i32, base.fine, det, bend);
                     let inc = f / self.rate;
-                    let bb = &banks[(sc.b_bank as usize).min(banks.len() - 1)];
-                    let wave = if b_warp_eff <= 0.0 && nb == 1 {
-                        let (l, r, fr) = wavetables::frame_blend(&bb.frames, b_pos_eff);
-                        Self::osc_sample(&bb.frames, v.phase_b[i], inc, l, r, fr)
-                    } else {
-                        match bb.warp.safe_cap(f, self.rate) {
-                            Some(cap) => warp::sample(&bb.warp, b_pos_eff, b_warp_eff, cap, v.phase_b[i]),
-                            None => 0.0,
-                        }
-                    };
-                    let g = amp * b_gain_eff * v.level * v.velocity / nb as f32;
+                    let ph = (v.phase[o][i] + extra.phase).fract();
+                    let base_s = Self::osc_sample(&bank.frames, ph, inc, l, r, fr);
+                    let (q, transformed) = osc::warp_sample(extra.warp_mode, ph, warp_eff, base_s, prev_sample);
+                    let wave = if (q - ph).abs() > 1e-6 { Self::osc_sample(&bank.frames, q, inc, l, r, fr) } else { transformed };
+                    let g = amp * gain_eff * jf * ul * v.level * v.velocity / n as f32;
                     sum_l += wave * gl * g;
                     sum_r += wave * gr * g;
-                    v.phase_b[i] = (v.phase_b[i] + inc).fract();
+                    v.phase[o][i] = (v.phase[o][i] + inc).fract();
+                    prev_sample = wave;
                 }
             }
         }
@@ -816,7 +810,7 @@ mod tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -992,7 +986,7 @@ mod rt_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5,
             routes: [ModRouteSample::default(); 8],
         };
         crate::rt_guard::arm();
@@ -1024,7 +1018,7 @@ mod osc_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -1103,7 +1097,7 @@ mod unison_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -1139,6 +1133,7 @@ mod unison_tests {
         let mut c0 = sc();
         let mut c1 = sc();
         c1.a_warp = 0.6;
+        c1.oscx[0].warp_mode = 1; // Bend +
         let mut d = 0.0f32;
         for _ in 0..2000 {
             let a = e1.process_sample(&c0)[0];
@@ -1823,5 +1818,99 @@ mod arp_pattern_render_tests {
         };
         assert!(a > 1e-6 && b > 1e-6, "both routes must sound: {} {}", a, b);
         assert!((a - b).abs() > 1e-6, "route A vs B must differ (different banks): {} {}", a, b);
+    }
+}
+
+#[cfg(test)]
+mod four_osc_render_tests {
+    use super::*;
+
+    fn engine() -> Engine {
+        Engine::with_banks(wavetables::registry(), 48000.0)
+    }
+    fn sc() -> SampleControls {
+        let mut s = SampleControls::neutral();
+        s.level = 1.0;
+        s.a_bank = 1; // sine
+        s
+    }
+    fn rms(e: &mut Engine, s: &SampleControls, n: usize) -> f32 {
+        let mut a = 0.0f64;
+        for _ in 0..n { let l = e.process_sample(s)[0]; a += (l * l) as f64; }
+        (a / n as f64).sqrt() as f32
+    }
+
+    #[test]
+    fn osc_c_and_d_sound_when_enabled() {
+        let mut e0 = engine(); let mut e1 = engine();
+        let mut s = sc();
+        e0.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        e1.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        let a = rms(&mut e0, &s, 2000);
+        s.c.on = true; s.c.bank = 2; s.c.oct = 1.0;
+        let b = rms(&mut e1, &s, 2000);
+        assert!((a - b).abs() > 1e-4, "osc C must add sound: {} {}", a, b);
+        let mut e2 = engine();
+        e2.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        s.c.on = false; s.d.on = true; s.d.bank = 3;
+        let c = rms(&mut e2, &s, 2000);
+        assert!((a - c).abs() > 1e-4, "osc D must add sound: {} {}", a, c);
+    }
+
+    #[test]
+    fn warp_modes_distinct() {
+        let mut prev = 0.0f32;
+        for mode in [4u8, 5, 8, 9] {
+            let mut e = engine();
+            let mut s = sc();
+            s.oscx[0].warp_mode = mode;
+            s.a_warp = 0.7;
+            e.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+            let r = rms(&mut e, &s, 2000);
+            assert!(r > 1e-4);
+            assert!((r - prev).abs() > 1e-5 || mode == 4, "mode {} distinct", mode);
+            prev = r;
+        }
+    }
+
+    #[test]
+    fn joystick_corner_solos_osc() {
+        // joy (0,0) = corner A -> only A; B on but silenced.
+        let mut eA = engine(); let mut eAB = engine();
+        let mut s = sc();
+        s.b_on = true; s.b_bank = 2;
+        s.joy_x = 0.0; s.joy_y = 0.0;
+        eA.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        eAB.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        let mut sA = s.clone(); sA.b_on = false;
+        let a = rms(&mut eA, &sA, 2000);
+        let ab = rms(&mut eAB, &s, 2000);
+        assert!((a - ab).abs() < 1e-4, "corner A must solo A: {} {}", a, ab);
+        // center = all unity: B must contribute at center (compare with/without B).
+        s.joy_x = 0.5; s.joy_y = 0.5;
+        let mut eC = engine();
+        eC.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        let c = rms(&mut eC, &s, 2000);
+        let mut eD = engine();
+        eD.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        let mut sNoB = s.clone(); sNoB.b_on = false;
+        let c_noB = rms(&mut eD, &sNoB, 2000);
+        assert!((c - c_noB).abs() > 1e-4, "center must include B: {} {}", c, c_noB);
+    }
+
+    #[test]
+    fn unison_width_spreads_stereo() {
+        let mut e = engine();
+        let mut s = sc();
+        s.a_uni = 7.0;
+        s.oscx[0].width = 1.0;
+        s.oscx[0].detune = 30.0;
+        e.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        let mut dl = 0.0f64; let mut dr = 0.0f64;
+        for _ in 0..4000 {
+            let [l, r] = e.process_sample(&s);
+            dl += (l * l) as f64; dr += (r * r) as f64;
+        }
+        assert!(dl > 1e-6 && dr > 1e-6);
     }
 }
