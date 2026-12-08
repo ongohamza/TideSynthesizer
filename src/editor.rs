@@ -86,6 +86,8 @@ pub enum Message {
     SetBank(u32),
     /// Cycle a UI display pref: 0=wave A, 1=wave B, 2=env scale.
     CycleUiPref(u8),
+    /// Toggle the Pigments-style preset dropdown overlay.
+    TogglePresetMenu,
     Poll,
 }
 
@@ -591,6 +593,9 @@ impl Panel {
             Message::SetBank(b) => {
                 self.perf.set_bank(b);
             }
+            Message::TogglePresetMenu => {
+                self.ui.preset_open = !self.ui.preset_open;
+            }
             Message::CycleUiPref(which) => {
                 match which {
                     0 => self.ui.wave_a_mode = (self.ui.wave_a_mode + 1) % 2,
@@ -820,6 +825,7 @@ impl Panel {
             }
             PresetAction::Select(id) => {
                 if self.browser.select(&id) { self.load_preset_by_id(&id); }
+                self.ui.preset_open = false;
             }
             PresetAction::Category(c) => { self.browser.category = c; }
             PresetAction::Search(q) => { self.browser.query = q; }
@@ -1033,26 +1039,9 @@ impl Panel {
         } else {
             nice_plug_iced::iced::widget::scrollable(page_el).height(Fill).into()
         };
-        let body: Element<'_, Message> = match layout.browser {
-            layout::BrowserPlacement::TopStrip => nice_plug_iced::iced::widget::column![
-                shell::browser_top(p, &self.browser),
-                page_wrapped,
-            ]
-            .spacing(p.panel_gap)
-            .into(),
-            layout::BrowserPlacement::LeftSidebar => nice_plug_iced::iced::widget::row![
-                shell::browser_sidebar(p, &self.browser),
-                page_wrapped,
-            ]
-            .spacing(p.panel_gap)
-            .into(),
-            layout::BrowserPlacement::RightSidebar => nice_plug_iced::iced::widget::row![
-                page_wrapped,
-                shell::browser_sidebar(p, &self.browser),
-            ]
-            .spacing(p.panel_gap)
-            .into(),
-        };
+        // Persistent browser strip/sidebars removed: presets live in the header
+        // dropdown overlay (Pigments-style), keeping the main area clean.
+        let body: Element<'_, Message> = page_wrapped;
         let keyboard_row = nice_plug_iced::iced::widget::row![
             widgets::wheel(p, ControlId::WheelPitch, self.perf.ui_bend()),
             Space::new().width(4),
@@ -1067,7 +1056,16 @@ impl Panel {
         ]
         .spacing(8)
         .padding([0u16, p.panel_padding as u16]);
-        nice_plug_iced::iced::widget::container(
+        // Divider line separating the piano from the controls above.
+        let divider: Element<'_, Message> = nice_plug_iced::iced::widget::container(
+            Space::new().width(Fill).height(1),
+        )
+        .style(move |_| {
+            nice_plug_iced::iced::widget::container::Style::default()
+                .background(widgets::color(p.border))
+        })
+        .into();
+        let base = nice_plug_iced::iced::widget::container(
             nice_plug_iced::iced::widget::column![
                 {
                     let m = self.telemetry.read_metrics();
@@ -1075,6 +1073,7 @@ impl Panel {
                 },
                 shell::nav(p, &self.ui),
                 body,
+                divider,
                 keyboard_row,
                 shell::footer(p, &self.ui, {
                     let (voices, peak_l, peak_r, rms_l, rms_r, clip, cpu) = self.telemetry.read_metrics();
@@ -1089,8 +1088,21 @@ impl Panel {
             let background = p.background;
             nice_plug_iced::iced::widget::container::Style::default()
                 .background(widgets::color(background))
-        })
-        .into()
+        });
+        if self.ui.preset_open && !settings_open {
+            let overlay: Element<'_, Message> = nice_plug_iced::iced::widget::container(
+                nice_plug_iced::iced::widget::opaque(shell::preset_menu(p, &self.browser)),
+            )
+            .width(Fill)
+            .height(Fill)
+            .align_x(nice_plug_iced::iced::Alignment::Center)
+            .align_y(nice_plug_iced::iced::Alignment::Start)
+            .padding(nice_plug_iced::iced::Padding::new(0.0).top(96))
+            .into();
+            nice_plug_iced::iced::widget::stack![base, overlay].into()
+        } else {
+            base.into()
+        }
     }
 
     /// Load persisted appearance preferences (scene, visualizer, quality,

@@ -94,7 +94,28 @@ pub fn header(p: &Palette, ui: &UiState, controls: &Controls, browser: &crate::p
     let fav = browser.current_id.as_ref().map(|id| browser.is_favorite(id)).unwrap_or(false);
     let preset = row![
         action(p, "‹", Message::Preset(super::PresetAction::Prev)),
-        container(body(format!("{cur_name}{dirty}"), 15, p.text)).padding([4, 24]),
+        {
+            let p = *p;
+            let open = ui.preset_open;
+            button(
+                row![
+                    body(format!("{cur_name}{dirty}"), 15, p.text),
+                    body(if open { "▴" } else { "▾" }, 12, p.muted),
+                ]
+                .spacing(8)
+                .align_y(nice_plug_iced::iced::Center),
+            )
+            .padding([4, 18])
+            .style(move |_, status| {
+                let mut s = button::Style::default();
+                let hov = matches!(status, button::Status::Hovered);
+                s.background = Some(if open || hov { color(p.raised) } else { color(p.panel) }.into());
+                s.text_color = color(p.text);
+                s.border = Border { color: color(if open { p.accent } else { p.border }), width: 1.0, radius: 4.0.into() };
+                s
+            })
+            .on_press(Message::TogglePresetMenu)
+        },
         action(p, if fav { "★" } else { "☆" }, Message::Preset(super::PresetAction::Favorite)),
         action(p, "›", Message::Preset(super::PresetAction::Next)),
     ]
@@ -175,8 +196,10 @@ fn browser_preset_list(p: &Palette, vertical: bool, browser: &crate::patch::Brow
         let id = patch.id.clone();
         let el = container(body(label, 12, if active { p.selection_text } else { p.display_text }))
             .padding([3, 10])
+            .width(if vertical { Fill } else { nice_plug_iced::iced::Length::Shrink })
             .style(move |_| widgets::box_style(if active { p.selection } else { p.display }, if active { p.accent } else { p.border }, 4.0));
-        button(el).padding(0).style(|_, _| button::Style::default())
+        button(el).padding(0).width(if vertical { Fill } else { nice_plug_iced::iced::Length::Shrink })
+            .style(|_, _| button::Style::default())
             .on_press(Message::Preset(super::PresetAction::Select(id))).into()
     }).collect();
     if rows.is_empty() {
@@ -203,40 +226,24 @@ fn search_field(p: &Palette, browser: &crate::patch::Browser, width: impl Into<n
         .into()
 }
 
-/// Horizontal browser strip under the navigation.
-pub fn browser_top(p: &Palette, browser: &crate::patch::Browser) -> Element<'static, Message> {
-    let p = *p;
-    let count = browser.filtered().len();
-    row![
-        mono("PRESET BROWSER", 12, p.muted),
-        Space::new().width(10),
-        search_field(&p, browser, 200),
-        Space::new().width(Fill),
-        browser_categories(&p, false, browser),
-        Space::new().width(Fill),
-        row![
-            browser_preset_list(&p, false, browser),
-            mono(format!("{} PRESET{}", count, if count == 1 { "" } else { "S" }), 11, p.muted),
-            action(&p, "SAVE", Message::Preset(super::PresetAction::Save)),
-        ]
-        .spacing(6),
-    ]
-    .align_y(nice_plug_iced::iced::Center)
-    .padding([6, 12])
-    .into()
-}
-
-/// Vertical browser sidebar (Graphite / Ivory / Amber / Polar / Copper /
-/// Slate / Silver scenes).
-pub fn browser_sidebar(p: &Palette, browser: &crate::patch::Browser) -> Element<'static, Message> {
+/// Pigments-style preset dropdown panel (overlay below the header). Clean search
+/// area at top, category pills, then a scrollable full-width preset list. Selecting
+/// a preset loads it and closes the menu (handled in Panel::update).
+pub fn preset_menu(p: &Palette, browser: &crate::patch::Browser) -> Element<'static, Message> {
     let p = *p;
     let count = browser.filtered().len();
     container(
         column![
-            mono("BROWSER", 13, p.muted),
-            search_field(&p, browser, Fill),
-            container(scrollable(browser_categories(&p, true, browser)).height(220)).width(Fill),
-            container(scrollable(browser_preset_list(&p, true, browser)).height(Fill)).width(Fill),
+            row![
+                mono("PRESETS", 13, p.muted),
+                Space::new().width(8),
+                search_field(&p, browser, Fill),
+                action(&p, "✕", Message::TogglePresetMenu),
+            ]
+            .spacing(6)
+            .align_y(nice_plug_iced::iced::Center),
+            browser_categories(&p, false, browser),
+            container(scrollable(browser_preset_list(&p, true, browser)).height(300)).width(Fill),
             row![
                 mono(format!("{} PRESET{}", count, if count == 1 { "" } else { "S" }), 11, p.muted),
                 Space::new().width(Fill),
@@ -245,20 +252,11 @@ pub fn browser_sidebar(p: &Palette, browser: &crate::patch::Browser) -> Element<
             .align_y(nice_plug_iced::iced::Center),
         ]
         .spacing(8)
-        .padding(p.panel_padding as u16)
-        .width(220)
-        .height(Fill),
+        .padding(10)
+        .width(720),
     )
-    .style(move |_| widgets::box_style(p.panel, p.border, p.panel_radius))
+    .style(move |_| widgets::box_style(p.panel, p.accent, p.panel_radius))
     .into()
-}
-
-#[allow(dead_code)]
-pub fn browser(placement: BrowserPlacement, p: &Palette, browser: &crate::patch::Browser) -> Element<'static, Message> {
-    match placement {
-        BrowserPlacement::TopStrip => browser_top(p, browser),
-        BrowserPlacement::LeftSidebar | BrowserPlacement::RightSidebar => browser_sidebar(p, browser),
-    }
 }
 
 /// Real footer telemetry snapshot (read from the engine seqlock/atomics off-RT).

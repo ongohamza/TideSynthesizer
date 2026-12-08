@@ -204,3 +204,20 @@ Rebuilt `Tide-0.1.0-win64-setup.exe` from the current UI source (SHA-256
 under Wine and checksumming the result: installed `Tide.exe` and `Common Files\CLAP\Tide.clap`
 match the fresh release build byte-for-byte. If an older setup.exe was run previously, re-run this
 one (same path) to update an existing install; NSIS overwrites in place and preserves the CLAP folder.
+
+---
+
+## UPDATE — Pigments-style preset dropdown + detailed keyboard + divider
+
+- **Preset dropdown:** header preset name is now a button (▾/▴ caret) opening a Pigments-style
+  **overlay** panel (iced `stack` + `opaque`) below the header: clean search field at top + ✕,
+  category pills, scrollable full-width preset list, count + SAVE. Selecting a preset loads it and
+  closes; search/category filter live. Persistent browser strip/sidebars **removed** (clean main area).
+- **Keyboard detail:** white-key separator lines, note-name labels (C D E F G A B) with octave on C
+  (C3/C4) via canvas `fill_text`, black-key top gloss + bottom edge; pressed-highlight unchanged.
+- **Divider:** 1px theme-border horizontal rule between the page and the keyboard row.
+- **Verified:** new `gui-review/native-preset-menu.py` 4/4 (open / search present / category filter /
+  select loads+closes); controls 8/8; input/lifecycle 15/15; visual 40/40; style 4/4; flicker 2/2;
+  hover 2/2; 214/214 unit; Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12.
+- Harness coordinates recalibrated for the removed browser strip / settings layout.
+- Release candidates + installer rebuilt (installer SHA-256 567d1c84…).

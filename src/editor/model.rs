@@ -418,6 +418,8 @@ pub struct UiState {
     pub wave_b_mode: u8,
     /// Envelope graph display scale (0=FIT, 1=0..2s, 2=0..5s).
     pub env_scale: u8,
+    /// Pigments-style preset dropdown open (overlay below header).
+    pub preset_open: bool,
     /// Last consumed visual snapshot, retained so a view rebuild landing between
     /// worker publishes never renders a blank frame (flicker-free, monotonic time).
     pub last_visual: std::cell::RefCell<Option<super::visual::analysis::VisualSnapshot>>,
@@ -447,6 +449,7 @@ impl Default for UiState {
             wave_a_mode: 0,
             wave_b_mode: 0,
             env_scale: 0,
+            preset_open: false,
             last_visual: std::cell::RefCell::new(None),
         }
     }

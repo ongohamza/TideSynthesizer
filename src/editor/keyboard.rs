@@ -212,6 +212,7 @@ impl canvas::Program<Message> for Keyboard {
             crate::engine::telemetry::held_bit(&ui, key)
                 || crate::engine::telemetry::held_bit(&host, key)
         };
+        const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
         for (i, &key) in WHITE_KEYS.iter().enumerate() {
             f.fill_rectangle(
                 Point::new(i as f32 * white_width, 0.),
@@ -219,12 +220,47 @@ impl canvas::Program<Message> for Keyboard {
                 color(if active(key) { self.p.accent } else { self.p.key_white }),
             );
         }
-        for &(white_index, key) in BLACK_KEYS.iter() {
+        // Thin separators between white keys for a crisper, more detailed roll.
+        for i in 1..WHITE_KEYS.len() {
             f.fill_rectangle(
-                Point::new((white_index as f32 + 0.7) * white_width, 0.),
-                iced::Size::new(0.6 * white_width, 0.6 * h),
+                Point::new(i as f32 * white_width - 0.5, 0.),
+                iced::Size::new(1.0, h),
+                color(self.p.border),
+            );
+        }
+        for &(white_index, key) in BLACK_KEYS.iter() {
+            let bx = (white_index as f32 + 0.7) * white_width;
+            let bw = 0.6 * white_width;
+            let bh = 0.6 * h;
+            f.fill_rectangle(
+                Point::new(bx, 0.),
+                iced::Size::new(bw, bh),
                 color(if active(key) { self.p.accent } else { self.p.key_black }),
             );
+            // Subtle top gloss + bottom edge so black keys read as raised.
+            if !active(key) {
+                f.fill_rectangle(Point::new(bx, 0.), iced::Size::new(bw, 1.5), color(self.p.raised));
+                f.fill_rectangle(Point::new(bx, bh - 2.), iced::Size::new(bw, 2.), color(self.p.display));
+            }
+        }
+        // Note-name labels on white keys; octave number on C.
+        for (i, &key) in WHITE_KEYS.iter().enumerate() {
+            let name = NAMES[(key % 12) as usize];
+            let label = if name == "C" {
+                format!("C{}", (key / 12) as i32 - 1)
+            } else {
+                name.to_string()
+            };
+            f.fill_text(canvas::Text {
+                content: label,
+                position: Point::new(i as f32 * white_width + white_width / 2.0, h - 4.0),
+                color: color(if active(key) { self.p.key_black } else { self.p.muted }),
+                size: iced::Pixels(9.0),
+                font: iced::Font::with_name("IBM Plex Mono"),
+                align_x: iced::alignment::Horizontal::Center.into(),
+                align_y: iced::alignment::Vertical::Bottom,
+                ..Default::default()
+            });
         }
         vec![f.into_geometry()]
     }
