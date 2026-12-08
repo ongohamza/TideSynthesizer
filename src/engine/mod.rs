@@ -110,6 +110,8 @@ pub struct SampleControls {
     pub oscx: [osc::OscExtra; 4],
     pub joy_x: f32,
     pub joy_y: f32,
+    pub joy_xsrc: u8,
+    pub joy_ysrc: u8,
     pub routes: [ModRouteSample; 8],
 }
 
@@ -127,7 +129,7 @@ impl SampleControls {
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
-            arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5,
+            arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -151,7 +153,7 @@ impl Default for SampleControls {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -703,8 +705,19 @@ impl Engine {
         ];
         for c in cfg.iter_mut() { c.0.unison = c.0.unison.clamp(1, 16); }
         // Joystick bilinear 4-corner mix (center = all unity).
-        let jx = sc.joy_x.clamp(0.0, 1.0);
-        let jy = sc.joy_y.clamp(0.0, 1.0);
+        let joy_src = |s: u8| -> f32 {
+            match s {
+                1 => lfo_output,
+                2 => mi.macro_motion,
+                3 => mi.macro_tone,
+                4 => mi.macro_space,
+                5 => mi.macro_texture,
+                6 => mi.mod_wheel,
+                _ => 0.0,
+            }
+        };
+        let jx = (sc.joy_x + 0.5 * joy_src(sc.joy_xsrc)).clamp(0.0, 1.0);
+        let jy = (sc.joy_y + 0.5 * joy_src(sc.joy_ysrc)).clamp(0.0, 1.0);
         let joy = [ (1.0-jx)*(1.0-jy), jx*(1.0-jy), (1.0-jx)*jy, jx*jy ];
         // Global subvoice CPU budget (auto-reduce unison at high polyphony).
         let active_notes = self.voices.iter().filter(|v| v.active).count().max(1);
@@ -810,7 +823,7 @@ mod tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -986,7 +999,7 @@ mod rt_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
             routes: [ModRouteSample::default(); 8],
         };
         crate::rt_guard::arm();
@@ -1018,7 +1031,7 @@ mod osc_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -1097,7 +1110,7 @@ mod unison_tests {
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
-            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5,
+            macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
             routes: [ModRouteSample::default(); 8],
         }
     }
@@ -1912,5 +1925,31 @@ mod four_osc_render_tests {
             dl += (l * l) as f64; dr += (r * r) as f64;
         }
         assert!(dl > 1e-6 && dr > 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod joy_mod_tests {
+    use super::*;
+    #[test]
+    fn joystick_lfo_assign_modulates_mix() {
+        let mut e = Engine::with_banks(wavetables::registry(), 48000.0);
+        let mut s = SampleControls::neutral();
+        s.level = 1.0;
+        s.a_bank = 1; s.b_on = true; s.b_bank = 2;
+        s.lfo_on = true; s.lfo_hz = 3.0;
+        s.joy_xsrc = 1; // LFO1 -> X
+        e.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        let mut var = 0.0f32;
+        let mut prev = {
+            let mut a = 0.0f64; for _ in 0..1200 { let l = e.process_sample(&s)[0]; a += (l*l) as f64; }
+            (a/1200.0).sqrt() as f32
+        };
+        for _ in 0..8 {
+            let mut a = 0.0f64; for _ in 0..1200 { let l = e.process_sample(&s)[0]; a += (l*l) as f64; }
+            let r = (a/1200.0).sqrt() as f32;
+            var += (r - prev).abs(); prev = r;
+        }
+        assert!(var > 1e-4, "LFO-assigned joystick must modulate mix: {}", var);
     }
 }

@@ -939,6 +939,40 @@ impl Panel {
         for i in 0..16 {
             self.perf.set_arp_step(i, patch.arp.pattern[i]);
         }
+        let ob = |b: &crate::engine::osc::OscBase, pre: &str| -> Vec<(String, f32)> {
+            vec![
+                (format!("{pre}_on"), b.on as u8 as f32), (format!("{pre}_oct"), b.oct),
+                (format!("{pre}_semi"), b.semi), (format!("{pre}_fine"), b.fine),
+                (format!("{pre}_bank"), b.bank as f32), (format!("{pre}_pos"), b.pos),
+                (format!("{pre}_warp"), b.warp), (format!("{pre}_uni"), b.unison as f32),
+                (format!("{pre}_gain"), b.gain),
+            ]
+        };
+        let ox = |x: &crate::engine::osc::OscExtra, pre: &str| -> Vec<(String, f32)> {
+            vec![
+                (format!("{pre}_wmode"), x.warp_mode as f32), (format!("{pre}_umode"), x.unison_mode as f32),
+                (format!("{pre}_stack"), x.stack as f32), (format!("{pre}_width"), x.width),
+                (format!("{pre}_detune"), x.detune), (format!("{pre}_blend"), x.blend),
+                (format!("{pre}_phase"), x.phase), (format!("{pre}_pan"), x.pan),
+            ]
+        };
+        let mut extra_pairs = ob(&patch.osc_c, "c");
+        extra_pairs.extend(ob(&patch.osc_d, "d"));
+        for (i, pre) in ["a", "b", "c", "d"].iter().enumerate() {
+            extra_pairs.extend(ox(&patch.oscx[i], pre));
+        }
+        extra_pairs.push(("joy_x".into(), patch.joy_x));
+        extra_pairs.push(("joy_y".into(), patch.joy_y));
+        extra_pairs.push(("joy_xsrc".into(), patch.joy_xsrc as f32));
+        extra_pairs.push(("joy_ysrc".into(), patch.joy_ysrc as f32));
+        for (id, plain) in extra_pairs {
+            if let Some(ptr) = self.resolve_ptr(&id) {
+                let norm = unsafe { ptr.preview_normalized(plain) };
+                self.boundary.begin(&id);
+                self.boundary.set_normalized(&id, norm);
+                self.boundary.end(&id);
+            }
+        }
         for i in 0..8 {
             let r = &patch.routes[i];
             for (id, plain) in [

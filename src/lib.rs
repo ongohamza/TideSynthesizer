@@ -227,6 +227,10 @@ struct Controls {
     joy_x: FloatParam,
     #[id = "joy_y"]
     joy_y: FloatParam,
+    #[id = "joy_xsrc"]
+    joy_xsrc: IntParam,
+    #[id = "joy_ysrc"]
+    joy_ysrc: IntParam,
     #[id = "arp_mode"]
     arp_mode: IntParam,
     #[id = "arp_route"]
@@ -479,6 +483,8 @@ impl Default for Controls {
             d_pan: param("Osc D pan", 0.0, -1.0, 1.0, ""),
             joy_x: param("Joystick X", 0.5, 0., 1., ""),
             joy_y: param("Joystick Y", 0.5, 0., 1., ""),
+            joy_xsrc: IntParam::new("Joystick X source", 0, IntRange::Linear { min: 0, max: 6 }),
+            joy_ysrc: IntParam::new("Joystick Y source", 0, IntRange::Linear { min: 0, max: 6 }),
             arp_mode: IntParam::new("Arp mode", 0, IntRange::Linear { min: 0, max: 1 }),
             arp_route: IntParam::new("Arp route", 0, IntRange::Linear { min: 0, max: 4 }),
             mod_en_0: BoolParam::new("Mod 0 enable", false),
@@ -810,6 +816,16 @@ impl Tide {
                 mode: p.arp_mode.value() as u8, route: p.arp_route.value() as u8,
                 pattern: self.perf.arp_pattern(),
             },
+            osc_c: engine::osc::OscBase { on: p.c_on.value(), oct: p.c_oct.value() as f32, semi: p.c_semi.value() as f32, fine: p.c_fine.value(), bank: p.c_bank.value() as u8, pos: p.c_pos.value(), warp: p.c_warp.value(), unison: p.c_uni.value() as u8, gain: p.c_gain.value() },
+            osc_d: engine::osc::OscBase { on: p.d_on.value(), oct: p.d_oct.value() as f32, semi: p.d_semi.value() as f32, fine: p.d_fine.value(), bank: p.d_bank.value() as u8, pos: p.d_pos.value(), warp: p.d_warp.value(), unison: p.d_uni.value() as u8, gain: p.d_gain.value() },
+            oscx: [
+                engine::osc::OscExtra { warp_mode: p.a_wmode.value() as u8, unison_mode: p.a_umode.value() as u8, stack: p.a_stack.value() as u8, width: p.a_width.value(), detune: p.a_detune.value(), blend: p.a_blend.value(), phase: p.a_phase.value(), pan: p.a_pan.value() },
+                engine::osc::OscExtra { warp_mode: p.b_wmode.value() as u8, unison_mode: p.b_umode.value() as u8, stack: p.b_stack.value() as u8, width: p.b_width.value(), detune: p.b_detune.value(), blend: p.b_blend.value(), phase: p.b_phase.value(), pan: p.b_pan.value() },
+                engine::osc::OscExtra { warp_mode: p.c_wmode.value() as u8, unison_mode: p.c_umode.value() as u8, stack: p.c_stack.value() as u8, width: p.c_width.value(), detune: p.c_detune.value(), blend: p.c_blend.value(), phase: p.c_phase.value(), pan: p.c_pan.value() },
+                engine::osc::OscExtra { warp_mode: p.d_wmode.value() as u8, unison_mode: p.d_umode.value() as u8, stack: p.d_stack.value() as u8, width: p.d_width.value(), detune: p.d_detune.value(), blend: p.d_blend.value(), phase: p.d_phase.value(), pan: p.d_pan.value() },
+            ],
+            joy_x: p.joy_x.value(), joy_y: p.joy_y.value(),
+            joy_xsrc: p.joy_xsrc.value() as u8, joy_ysrc: p.joy_ysrc.value() as u8,
         }
     }
 
@@ -892,6 +908,8 @@ impl Tide {
             ],
             joy_x: p.joy_x.value(),
             joy_y: p.joy_y.value(),
+            joy_xsrc: p.joy_xsrc.value() as u8,
+            joy_ysrc: p.joy_ysrc.value() as u8,
             routes: [
                 ModRouteSample { enabled: p.mod_en_0.value(), source: p.mod_src_0.value(), dest: p.mod_dst_0.value(), depth: p.mod_depth_0.value() },
                 ModRouteSample { enabled: p.mod_en_1.value(), source: p.mod_src_1.value(), dest: p.mod_dst_1.value(), depth: p.mod_depth_1.value() },

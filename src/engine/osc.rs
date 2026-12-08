@@ -7,7 +7,7 @@
 //! RM); phase (+random), pan, level.
 
 /// Base per-oscillator sound parameters.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OscBase {
     pub on: bool,
     pub oct: f32,
@@ -26,7 +26,7 @@ impl Default for OscBase {
 }
 
 /// Extra Serum per-oscillator controls.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OscExtra {
     pub warp_mode: u8,
     pub unison_mode: u8,

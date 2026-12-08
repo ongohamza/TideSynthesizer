@@ -195,7 +195,22 @@ pub struct Patch {
     pub lfo_curve: Vec<(f32, f32)>,
     pub routes: [Route; 8],
     pub arp: ArpState,
+    #[serde(default)]
+    pub osc_c: crate::engine::osc::OscBase,
+    #[serde(default)]
+    pub osc_d: crate::engine::osc::OscBase,
+    #[serde(default)]
+    pub oscx: [crate::engine::osc::OscExtra; 4],
+    #[serde(default = "half")]
+    pub joy_x: f32,
+    #[serde(default = "half")]
+    pub joy_y: f32,
+    #[serde(default)]
+    pub joy_xsrc: u8,
+    #[serde(default)]
+    pub joy_ysrc: u8,
 }
+fn half() -> f32 { 0.5 }
 impl Default for Patch {
     fn default() -> Self {
         Self {
@@ -209,6 +224,10 @@ impl Default for Patch {
             lfo_curve: Vec::new(),
             routes: [Route::default(); 8],
             arp: ArpState::default(),
+            osc_c: crate::engine::osc::OscBase::default(),
+            osc_d: crate::engine::osc::OscBase::default(),
+            oscx: [crate::engine::osc::OscExtra::default(); 4],
+            joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
         }
     }
 }
