@@ -317,3 +317,23 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   listening set diversified (Chord/Drum/Brass/Bell/Acid). SFZ unique pin 3192→2709
   (slash-normalization merges duplicates; all resolve).
 - Commits 3d3cf61, 1533ed7, eaa8407, 46b780d, a15be09 + fix pass. Next: P1 parser (`src/serum/`, ciborium + ruzstd).
+
+---
+
+## UPDATE — Serum 2 parity program P1: native `.SerumPreset` parser
+
+- **`src/serum/`** (read-only parser, pure-Rust deps `ciborium 0.2.2` + `ruzstd 0.9.1`):
+  XferJson container → zstd decode (declared-size verified, 16 MiB JSON / 64 MiB CBOR caps)
+  → CBOR module IR (`PVal` incl. Null, `Module.plain/extra`, `SerumPreset.top` for non-map
+  top-level entries). `SerumError` {Magic, Json, Size, Encoding, Zstd, Cbor, TooLarge}.
+- **Defaults accessors**: `Module::f32` expands absent keys from vendored MIT
+  `defaults.json` (rich-object `default_stored`, Env per-instance Env1..4); unknown → caller default.
+- **Paths/SFZ**: `normalize_rel_path` (slash/backslash/dup-collapse, `../` kept) +
+  `sfz_sample_refs` (opcode-boundary, next-opcode termination, `//` comments) — mirrors scanner.
+- **Corpus smoke**: `parse_entire_local_corpus` (ignored; `tools/serum/parse_all.sh`) →
+  **626/626 factory presets parse**, versions ⊆ 2.0.11–2.0.15. Root-caught + fixed CBOR-null
+  rejection (MidiClip expressionEvents) via `PVal::Null` (TDD).
+- **Verification**: 258/258 unit (+1 ignored corpus); gate 7/0/0; playback EXIT=0; Linux
+  validator 36/0/8; Wine validator 35/0/9; GUI 40/40, 8/8, input exit=0/0 FAIL, 4/4, 4/4,
+  2/2, 2/2; native release + windows-gnu cross rebuilt. Parser not yet engine-wired (P2).
+- Commits 889d743, 5995b98, 08a257e, 3f3996d, 4bc8b41. Next: P2a patch-driven core.
