@@ -44,4 +44,14 @@ impl RenderPatch {
             content: p.content.clone(),
         })
     }
+
+    /// Build from the persisted non-param document (off-RT state restore).
+    pub fn from_doc(d: &crate::patch::PatchDoc) -> Arc<Self> {
+        Arc::new(Self {
+            tempo_fallback: d.tempo_fallback,
+            lfo_curve: Arc::from(d.lfo_curve.as_slice()),
+            bank_id: d.bank_id.clone(),
+            content: d.content.clone(),
+        })
+    }
 }

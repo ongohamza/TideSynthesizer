@@ -31,6 +31,49 @@ mod audio_settings_tests;
 use filter::FilterMode;
 use modulation::LfoShape;
 
+/// Non-param patch state persisted via `#[persist]`. Couples the document with
+/// the engine's RenderPatch ArcSwap so a preset load / state restore rebuilds
+/// the immutable snapshot off-RT. The Mutex is touched ONLY off-RT (GUI/state);
+/// the audio path reads the ArcSwap lock-free, never the Mutex.
+pub struct PatchState {
+    doc: Mutex<patch::PatchDoc>,
+    render: Arc<arc_swap::ArcSwap<engine::render_patch::RenderPatch>>,
+}
+impl Default for PatchState {
+    fn default() -> Self {
+        let doc = patch::PatchDoc::default();
+        let render = Arc::new(arc_swap::ArcSwap::new(
+            engine::render_patch::RenderPatch::from_doc(&doc),
+        ));
+        Self { doc: Mutex::new(doc), render }
+    }
+}
+impl PatchState {
+    pub fn render_handle(&self) -> Arc<arc_swap::ArcSwap<engine::render_patch::RenderPatch>> {
+        self.render.clone()
+    }
+    pub fn doc(&self) -> patch::PatchDoc {
+        self.doc.lock().unwrap().clone()
+    }
+    /// Off-RT: rebuild + swap the RenderPatch, then store the document.
+    pub fn set_doc(&self, doc: patch::PatchDoc) {
+        let rp = engine::render_patch::RenderPatch::from_doc(&doc);
+        self.render.store(rp);
+        *self.doc.lock().unwrap() = doc;
+    }
+}
+impl<'a> nice_plug::params::persist::PersistentField<'a, patch::PatchDoc> for PatchState {
+    fn set(&self, new_value: patch::PatchDoc) {
+        self.set_doc(new_value);
+    }
+    fn map<F, R>(&self, f: F) -> R
+    where
+        F: Fn(&patch::PatchDoc) -> R,
+    {
+        f(&self.doc.lock().unwrap())
+    }
+}
+
 #[derive(Params)]
 struct Controls {
     #[id = "shape"]
@@ -331,6 +374,9 @@ struct Controls {
     b_uni: IntParam,
     #[id = "b_gain"]
     b_gain: FloatParam,
+    /// Persisted non-param patch state (LFO curve, bank, tempo, content, modules).
+    #[persist = "tide_patch"]
+    pub patch_state: PatchState,
 }
 impl Controls {
     fn mod_en(&self, i: usize) -> bool {
@@ -537,6 +583,7 @@ impl Default for Controls {
             b_warp: param("Osc B warp", 0., 0., 1., ""),
             b_uni: IntParam::new("Osc B unison", 1, IntRange::Linear { min: 1, max: 8 }),
             b_gain: param("Osc B gain", 1., 0., 1., ""),
+            patch_state: PatchState::default(),
         }
     }
 }
@@ -715,8 +762,13 @@ impl Default for Tide {
             notifier.clone(),
             Arc::clone(&clock),
         );
+        let controls: Arc<Controls> = Arc::default();
+        let mut engine = engine::Engine::with_banks(engine::wavetables::registry(), 48000.);
+        // Share one patch ArcSwap between the engine (RT reader) and the
+        // GUI/state writer (Controls.patch_state). Off-RT bind + warm-up.
+        engine.bind_patch(controls.patch_state.render_handle());
         Self {
-            controls: Arc::default(),
+            controls,
             editor: IcedEditorState::from_size(
                 LogicalSize::new(
                     std::env::var("TIDE_CAPTURE_W").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(editor::WIDTH as f32),
@@ -732,7 +784,7 @@ impl Default for Tide {
             ),
             notifier,
             tables: tables.clone(),
-            engine: engine::Engine::with_banks(engine::wavetables::registry(), 48000.),
+            engine,
             telemetry: telemetry.clone(),
             last_ui_gen: 0,
             note_consumer: Some(note_consumer),
@@ -831,6 +883,20 @@ impl Tide {
             joy_x: p.joy_x.value(), joy_y: p.joy_y.value(),
             joy_xsrc: p.joy_xsrc.value() as u8, joy_ysrc: p.joy_ysrc.value() as u8,
         }
+    }
+
+    /// Capture the full v2 patch: live host params (façade) merged with the
+    /// persisted non-param document (curve/bank/tempo/content/modules).
+    pub fn capture_patch_v2(&self, id: &str, name: &str) -> patch::PatchV2 {
+        let mut v2 = patch::PatchV2::from_v1(&self.capture_patch(id, name));
+        let doc = self.controls.patch_state.doc();
+        v2.lfo_curve = doc.lfo_curve;
+        v2.bank_id = doc.bank_id;
+        v2.bank_version = doc.bank_version;
+        v2.params.tempo_fallback = doc.tempo_fallback;
+        v2.content = doc.content;
+        v2.modules = doc.modules;
+        v2
     }
 
     /// Per-sample numeric control snapshot. Each host smoother's `next()` is
@@ -1256,6 +1322,56 @@ impl ClapPlugin for Tide {
 nice_export_clap!(Tide);
 
 /// Test-only RT allocation guard (Prompt 04). Counts alloc/dealloc/realloc on the
+#[cfg(test)]
+mod p2a_state_tests {
+    use super::*;
+
+    #[test]
+    fn persist_set_swaps_render_patch() {
+        let st = PatchState::default();
+        assert_eq!(st.render_handle().load().tempo_fallback, 120.0);
+        let mut doc = patch::PatchDoc::default();
+        doc.tempo_fallback = 90.0;
+        doc.bank_id = patch::TUNED_BANK.into();
+        st.set_doc(doc);
+        assert_eq!(st.render_handle().load().tempo_fallback, 90.0);
+        assert_eq!(st.render_handle().load().bank_id, patch::TUNED_BANK);
+    }
+
+    #[test]
+    fn state_fields_roundtrip_patch_doc() {
+        let c = Controls::default();
+        let mut doc = patch::PatchDoc::default();
+        doc.lfo_curve = vec![(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)];
+        doc.tempo_fallback = 140.0;
+        doc.bank_id = patch::TUNED_BANK.into();
+        doc.content.wavetables = vec!["S2 Tables/Digital/FM Piano.wav".into()];
+        c.patch_state.set_doc(doc.clone());
+        let fields = c.serialize_fields();
+        assert!(fields.contains_key("tide_patch"));
+        let c2 = Controls::default();
+        c2.deserialize_fields(&fields);
+        assert_eq!(c2.patch_state.doc(), doc);
+        assert_eq!(c2.patch_state.render_handle().load().tempo_fallback, 140.0);
+    }
+
+    #[test]
+    fn capture_patch_v2_merges_params_and_doc() {
+        let t = Tide::default();
+        let mut doc = patch::PatchDoc::default();
+        doc.lfo_curve = vec![(0.0, 0.5), (1.0, 0.5)];
+        doc.tempo_fallback = 100.0;
+        doc.bank_id = patch::TUNED_BANK.into();
+        t.controls.patch_state.set_doc(doc);
+        let v2 = t.capture_patch_v2("x", "X");
+        assert_eq!(v2.schema, patch::PATCH_SCHEMA_V2);
+        assert_eq!(v2.lfo_curve, vec![(0.0, 0.5), (1.0, 0.5)]);
+        assert_eq!(v2.bank_id, patch::TUNED_BANK);
+        assert_eq!(v2.params.tempo_fallback, 100.0);
+        assert!((v2.params.shape - t.controls.shape.value()).abs() < 1e-6);
+    }
+}
+
 /// armed thread so engine-callback tests can prove no heap work in the DSP path.
 #[cfg(test)]
 pub mod rt_guard {

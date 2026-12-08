@@ -487,6 +487,56 @@ impl PatchV2 {
     }
 }
 
+/// Non-parameter patch state persisted alongside host params (the `#[persist]`
+/// document). Holds everything the 146 host params do NOT carry: custom LFO
+/// curve, bank identity, internal tempo, content refs and the module tree.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PatchDoc {
+    pub lfo_curve: Vec<(f32, f32)>,
+    pub bank_id: String,
+    pub bank_version: u32,
+    pub tempo_fallback: f32,
+    pub content: ContentRefs,
+    pub modules: ModuleTree,
+}
+
+impl Default for PatchDoc {
+    fn default() -> Self {
+        Self {
+            lfo_curve: Vec::new(),
+            bank_id: SEED_BANK.into(),
+            bank_version: 1,
+            tempo_fallback: 120.,
+            content: ContentRefs::default(),
+            modules: ModuleTree::default(),
+        }
+    }
+}
+
+impl PatchDoc {
+    pub fn from_v1(p: &Patch) -> Self {
+        Self {
+            lfo_curve: p.lfo_curve.clone(),
+            bank_id: p.bank_id.clone(),
+            bank_version: p.bank_version,
+            tempo_fallback: p.params.tempo_fallback,
+            content: ContentRefs::default(),
+            modules: ModuleTree::default(),
+        }
+    }
+    pub fn from_v2(p: &PatchV2) -> Self {
+        Self {
+            lfo_curve: p.lfo_curve.clone(),
+            bank_id: p.bank_id.clone(),
+            bank_version: p.bank_version,
+            tempo_fallback: p.params.tempo_fallback,
+            content: p.content.clone(),
+            modules: p.modules.clone(),
+        }
+    }
+}
+
 fn apply_map(p: &mut SoundParams, map: &BTreeMap<String, f64>) {
     macro_rules! setf { ($id:expr, $f:ident) => { if let Some(v) = map.get($id) { p.$f = *v as f32; } }; }
     macro_rules! setb { ($id:expr, $f:ident) => { if let Some(v) = map.get($id) { p.$f = *v != 0.0; } }; }

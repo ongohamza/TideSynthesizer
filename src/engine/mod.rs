@@ -315,6 +315,14 @@ impl Engine {
         self.patch.clone()
     }
 
+    /// Bind the engine to an externally-owned patch ArcSwap (off-RT), so the
+    /// GUI/state writer and the engine share one snapshot source. Warms the
+    /// arc_swap thread-local debt on the calling thread.
+    pub fn bind_patch(&mut self, p: Arc<arc_swap::ArcSwap<render_patch::RenderPatch>>) {
+        self.patch = p;
+        let _ = self.patch.load();
+    }
+
     /// Set the 16-step ARP pattern (packed on|note<<1|vel<<8).
     pub fn set_arp_pattern(&mut self, p: [u32; 16]) {
         self.arp_pattern = p;

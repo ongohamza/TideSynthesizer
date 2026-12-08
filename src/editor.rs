@@ -911,6 +911,9 @@ impl Panel {
     fn load_preset_by_id(&mut self, id: &str) {
         if let Some(patch) = self.browser.presets.iter().find(|p| p.id == id).cloned() {
             self.apply_patch_scalars(&patch);
+            // Rebuild + swap the immutable engine snapshot off-RT (non-param
+            // state: curve/bank/tempo/content). Param façade glides via the queue.
+            self.controls.patch_state.set_doc(crate::patch::PatchDoc::from_v1(&patch));
             self.perf.set_bank(if patch.bank_id == crate::patch::TUNED_BANK { 1 } else { 0 });
             self.browser.current_id = Some(id.into());
             self.browser.clear_dirty();
