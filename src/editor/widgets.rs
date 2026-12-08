@@ -501,8 +501,7 @@ pub fn panel<'a>(p: &Palette, title: &str, body_el: Element<'a, Message>) -> Ele
 }
 
 struct MeterSeg {
-    hot: bool,
-    p: Palette,
+    col: u32,
 }
 
 impl canvas::Program<Message> for MeterSeg {
@@ -516,33 +515,52 @@ impl canvas::Program<Message> for MeterSeg {
         _: iced::mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut f = canvas::Frame::new(renderer, rect.size());
-        f.fill_rectangle(
-            Point::ORIGIN,
-            rect.size(),
-            color(if self.hot { self.p.meter_low } else { self.p.display }),
-        );
+        f.fill_rectangle(Point::ORIGIN, rect.size(), color(self.col));
         vec![f.into_geometry()]
     }
 }
 
-/// Idle L/R meter region: honest "no signal", not a fake live meter.
-pub fn meter_idle(p: &Palette) -> Element<'static, Message> {
+/// Map a linear peak to a lit-segment count over a -60..0 dB scale (8 segments).
+fn meter_segments(peak: f32) -> usize {
+    if peak < 1.0e-4 { return 0; }
+    let db = 20.0 * peak.max(1.0e-6).log10();
+    let frac = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+    (frac * 8.0).round() as usize
+}
+
+/// Live L/R meter driven by real engine telemetry (peak). Segments light over a
+/// -60..0 dB scale; top segments use the hot color. "NO SIGNAL" only when silent.
+pub fn meter_live(p: &Palette, peak_l: f32, peak_r: f32) -> Element<'static, Message> {
     let p = *p;
-    let seg_row = move || -> Vec<Element<'static, Message>> {
+    let seg_row = move |peak: f32| -> Vec<Element<'static, Message>> {
+        let lit = meter_segments(peak);
         (0..8)
-            .map(move |i| canvas(MeterSeg { hot: i < 3, p }).width(9).height(7).into())
+            .map(move |i| {
+                let col = if i < lit {
+                    if i >= 6 { p.meter_hot } else { p.meter_low }
+                } else {
+                    p.display
+                };
+                canvas(MeterSeg { col }).width(9).height(7).into()
+            })
             .collect()
     };
+    let silent = peak_l < 1.0e-4 && peak_r < 1.0e-4;
     let column = column![
-        row![mono("L", 9, p.display_muted), row(seg_row()).spacing(2)].spacing(4),
-        row![mono("R", 9, p.display_muted), row(seg_row()).spacing(2)].spacing(4),
-        mono("NO SIGNAL", 8, p.display_muted),
+        row![mono("L", 9, p.display_muted), row(seg_row(peak_l)).spacing(2)].spacing(4),
+        row![mono("R", 9, p.display_muted), row(seg_row(peak_r)).spacing(2)].spacing(4),
+        mono(if silent { "NO SIGNAL" } else { "SIGNAL" }, 8, p.display_muted),
     ]
     .spacing(2);
     container(column)
         .padding([4, 6])
         .style(move |_| box_style(p.display, p.border, 4.0))
         .into()
+}
+
+/// Idle meter (no telemetry available): honest "no signal".
+pub fn meter_idle(p: &Palette) -> Element<'static, Message> {
+    meter_live(p, 0.0, 0.0)
 }
 
 struct WheelBar {
@@ -552,14 +570,15 @@ struct WheelBar {
 }
 
 #[derive(Default)]
-struct WheelState { dragging: bool }
+struct WheelState {
+    dragging: bool,
+}
 
 impl canvas::Program<Message> for WheelBar {
     type State = WheelState;
     fn draw(&self, _: &WheelState, renderer: &iced::Renderer, _: &iced::Theme, rect: Rectangle, _: iced::mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut f = canvas::Frame::new(renderer, rect.size());
         f.fill_rectangle(Point::ORIGIN, rect.size(), color(self.p.display));
-        // thumb position: pitch center=0.5, mod bottom=0
         let frac = if self.kind == 0 { (self.value + 1.0) / 2.0 } else { self.value };
         let y = rect.height * (1.0 - frac.clamp(0.0, 1.0));
         f.fill_rectangle(Point::new(0., y - 3.), Size::new(rect.width, 6.), color(self.p.accent));
@@ -571,8 +590,6 @@ impl canvas::Program<Message> for WheelBar {
     fn update(&self, state: &mut WheelState, event: &canvas::Event, rect: Rectangle, cursor: iced::mouse::Cursor) -> Option<canvas::Action<Message>> {
         use nice_plug_iced::iced::mouse;
         let publish = |m: Message| Some(canvas::Action::publish(m).and_capture());
-        // Absolute cursor y mapped into the wheel rect, so drag/release work even
-        // when the cursor leaves the narrow wheel bounds.
         let rel_y = cursor.position().map(|p| p.y - rect.y);
         let value_at = |y: f32| -> f32 {
             let frac = (1.0 - y / rect.height).clamp(0.0, 1.0);
@@ -589,7 +606,6 @@ impl canvas::Program<Message> for WheelBar {
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 if !state.dragging { return None; }
                 state.dragging = false;
-                // pitch springs to center; mod latches at current value
                 publish(Message::Wheel { kind: self.kind, value: value_at(rel_y.unwrap_or(0.0)), released: self.kind == 0 })
             }
             canvas::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {

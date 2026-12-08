@@ -1069,7 +1069,10 @@ impl Panel {
         .padding([0u16, p.panel_padding as u16]);
         nice_plug_iced::iced::widget::container(
             nice_plug_iced::iced::widget::column![
-                shell::header(p, &self.ui, &self.controls, &self.browser),
+                {
+                    let m = self.telemetry.read_metrics();
+                    shell::header(p, &self.ui, &self.controls, &self.browser, m.1, m.2)
+                },
                 shell::nav(p, &self.ui),
                 body,
                 keyboard_row,

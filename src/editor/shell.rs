@@ -10,7 +10,7 @@ use super::model::{
 };
 use super::theme::Palette;
 use super::widgets::{
-    self, action, body, color, knob_observed, meter_idle, mono, note, panel, pill, tab,
+    self, action, body, color, knob_observed, meter_live, mono, note, panel, pill, tab,
 };
 use super::Message;
 use crate::Controls;
@@ -28,7 +28,7 @@ use nice_plug::wrapper::standalone::controller::{
 };
 use nice_plug_iced::iced::{
     Border, Element, Fill,
-    widget::{button, column, container, row, scrollable, space::Space, text_editor},
+    widget::{button, column, container, pick_list, row, scrollable, space::Space, text_editor},
 };
 
 /// Observed readout for one of the original five / master parameters.
@@ -82,7 +82,7 @@ fn inert_button(p: &Palette, _id: ControlId, glyph: &str) -> Element<'static, Me
         .into()
 }
 
-pub fn header(p: &Palette, ui: &UiState, controls: &Controls, browser: &crate::patch::Browser) -> Element<'static, Message> {
+pub fn header(p: &Palette, ui: &UiState, controls: &Controls, browser: &crate::patch::Browser, peak_l: f32, peak_r: f32) -> Element<'static, Message> {
     let logo = row![body("TIDE", 26, p.text), mono("WAVETABLE SYNTH", 11, p.muted)].spacing(10);
     let scene = mono(
         format!("{:02} / {}", scene_number(ui.scene), ui.scene.name().to_uppercase()),
@@ -112,7 +112,7 @@ pub fn header(p: &Palette, ui: &UiState, controls: &Controls, browser: &crate::p
             knob_observed(p, ControlId::MasterLevel, observed_fmt(ControlId::MasterLevel, controls), 34.0)
         }
     };
-    let meters = meter_idle(p);
+    let meters = meter_live(p, peak_l, peak_r);
     row![
         logo,
         Space::new().width(Fill),
@@ -556,110 +556,88 @@ fn audio_panel<'a>(
         let status = &audio.status;
         let draft = &audio.draft;
 
-        // Backend pills: real availability with the real reason when missing.
-        let mut backend_row = row![mono("BACKEND", 11, p.muted)].spacing(6);
+        // Dropdowns (pick_list) instead of pill rows: long device names truncate
+        // inside a fixed-width control instead of overflowing button boundaries.
+        let ps = *p;
+        let pick_style = move |_: &nice_plug_iced::iced::Theme, _: pick_list::Status| pick_list::Style {
+            text_color: color(ps.display_text),
+            placeholder_color: color(ps.display_muted),
+            handle_color: color(ps.muted),
+            background: color(ps.display).into(),
+            border: Border { color: color(ps.border), width: 1.0, radius: 4.0.into() },
+        };
+        let dd = |opts: Vec<String>, sel: Option<String>, w: u32, f: Box<dyn Fn(String) -> Message>| -> Element<'static, Message> {
+            pick_list(opts, sel, f).text_size(11).padding([4, 8]).width(w).style(pick_style).into()
+        };
+
+        // Backend dropdown + honest unavailable reasons.
         let mut reasons: Vec<String> = Vec::new();
         for info in &status.capabilities.backends {
-            if info.available {
-                backend_row = backend_row.push(pill(
-                    p,
-                    info.label,
-                    draft.backend == info.id,
-                    Message::AudioSettings(super::model::AudioSettingsAction::Backend(
-                        info.id.id().to_string(),
-                    )),
-                ));
-            } else {
-                backend_row = backend_row.push(pill(
-                    p,
-                    info.label,
-                    draft.backend == info.id,
-                    Message::AudioSettings(super::model::AudioSettingsAction::Backend(
-                        info.id.id().to_string(),
-                    )),
-                ));
+            if !info.available {
                 if let Some(reason) = &info.reason {
                     reasons.push(format!("{}: {reason}", info.label));
                 }
             }
         }
+        let backend_opts: Vec<String> = status.capabilities.backends.iter().map(|b| b.label.to_string()).collect();
+        let backend_sel = status.capabilities.backends.iter().find(|b| b.id == draft.backend).map(|b| b.label.to_string());
+        let backend_map: Vec<(String, String)> = status.capabilities.backends.iter().map(|b| (b.label.to_string(), b.id.id().to_string())).collect();
+        let backend_row = row![
+            mono("BACKEND", 11, p.muted),
+            dd(backend_opts, backend_sel, 200, Box::new(move |label| {
+                let id = backend_map.iter().find(|(l, _)| *l == label).map(|(_, i)| i.clone()).unwrap_or_default();
+                Message::AudioSettings(super::model::AudioSettingsAction::Backend(id))
+            })),
+        ].spacing(8);
 
-        // Device pills for the selected backend. Under Auto (which negotiates
-        // the backend at launch) show every enumerated output device so the
-        // user can still pick one explicitly.
-        let mut device_row = row![mono("DEVICE", 11, p.muted)].spacing(6);
+        // Device dropdown (Default + enumerated outputs for the selected backend).
+        let mut device_opts: Vec<String> = vec!["Default".to_string()];
         let mut seen_devices: Vec<String> = Vec::new();
-        for dev in status
-            .capabilities
-            .devices
-            .iter()
-            .filter(|d| {
-                draft.backend == BackendId::Auto || d.backend == draft.backend
-            })
-        {
-            // Skip unnamed/unknown devices and duplicates across hosts.
-            if dev.name.trim().is_empty() || dev.name == "unknown" {
-                continue;
-            }
-            if seen_devices.contains(&dev.name) {
-                continue;
-            }
+        for dev in status.capabilities.devices.iter().filter(|d| draft.backend == BackendId::Auto || d.backend == draft.backend) {
+            if dev.name.trim().is_empty() || dev.name == "unknown" || seen_devices.contains(&dev.name) { continue; }
             seen_devices.push(dev.name.clone());
-            let active = match &draft.device {
-                Some(name) => name == &dev.name,
-                None => dev.is_default,
-            };
-            device_row = device_row.push(pill(
-                p,
-                &dev.name,
-                active,
-                Message::AudioSettings(super::model::AudioSettingsAction::Device(
-                    dev.name.clone(),
-                )),
-            ));
+            device_opts.push(dev.name.clone());
         }
+        let device_sel = Some(draft.device.clone().unwrap_or_else(|| "Default".to_string()));
+        let device_row = row![
+            mono("DEVICE", 11, p.muted),
+            dd(device_opts, device_sel, 380, Box::new(|name| {
+                Message::AudioSettings(super::model::AudioSettingsAction::Device(if name == "Default" { String::new() } else { name }))
+            })),
+        ].spacing(8);
 
-        // Channels / rates / buffers.
-        let mut channel_row = row![mono("CHANNELS", 11, p.muted)].spacing(6);
-        for ch in &status.capabilities.channels {
-            channel_row = channel_row.push(pill(
-                p,
-                &format!("{ch}"),
-                draft.channels == *ch,
-                Message::AudioSettings(super::model::AudioSettingsAction::Channels(*ch)),
-            ));
-        }
-        let mut rate_row = row![mono("RATE", 11, p.muted)].spacing(6);
-        for rate in &status.capabilities.rates {
-            rate_row = rate_row.push(pill(
-                p,
-                &format!("{rate}"),
-                draft.sample_rate == *rate,
-                Message::AudioSettings(super::model::AudioSettingsAction::Rate(*rate)),
-            ));
-        }
-        let mut buffer_row = row![mono("BUFFER", 11, p.muted)].spacing(6);
-        buffer_row = buffer_row.push(pill(
-            p,
-            "Automatic",
-            draft.buffer == BufferRequest::Automatic,
-            Message::AudioSettings(super::model::AudioSettingsAction::Buffer(0)),
-        ));
+        // Channels / rate / buffer dropdowns.
+        let ch_opts: Vec<String> = status.capabilities.channels.iter().map(|c| c.to_string()).collect();
+        let ch_sel = Some(draft.channels.to_string());
+        let channel_row = row![
+            mono("CHANNELS", 11, p.muted),
+            dd(ch_opts, ch_sel, 90, Box::new(|s| {
+                Message::AudioSettings(super::model::AudioSettingsAction::Channels(s.parse().unwrap_or(2)))
+            })),
+        ].spacing(8);
+        let rate_opts: Vec<String> = status.capabilities.rates.iter().map(|r| r.to_string()).collect();
+        let rate_sel = Some(draft.sample_rate.to_string());
+        let rate_row = row![
+            mono("RATE", 11, p.muted),
+            dd(rate_opts, rate_sel, 110, Box::new(|s| {
+                Message::AudioSettings(super::model::AudioSettingsAction::Rate(s.parse().unwrap_or(48000)))
+            })),
+        ].spacing(8);
+        let mut buf_opts: Vec<String> = vec!["Automatic".to_string()];
         for opt in &status.capabilities.buffers {
-            if let Some(frames) = opt.frames {
-                let label = if opt.verified {
-                    format!("{frames}")
-                } else {
-                    format!("{frames}?")
-                };
-                buffer_row = buffer_row.push(pill(
-                    p,
-                    &label,
-                    draft.buffer == BufferRequest::Fixed(frames),
-                    Message::AudioSettings(super::model::AudioSettingsAction::Buffer(frames)),
-                ));
-            }
+            if let Some(frames) = opt.frames { buf_opts.push(format!("{frames}")); }
         }
+        let buf_sel = Some(match draft.buffer {
+            BufferRequest::Automatic => "Automatic".to_string(),
+            BufferRequest::Fixed(f) => format!("{f}"),
+        });
+        let buffer_row = row![
+            mono("BUFFER", 11, p.muted),
+            dd(buf_opts, buf_sel, 120, Box::new(|s| {
+                let f = if s == "Automatic" { 0 } else { s.parse().unwrap_or(0) };
+                Message::AudioSettings(super::model::AudioSettingsAction::Buffer(f))
+            })),
+        ].spacing(8);
 
         let apply_btn = button(
             widgets::body("APPLY", 12, p.selection_text),
