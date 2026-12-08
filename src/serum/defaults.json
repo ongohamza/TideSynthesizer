@@ -1,0 +1,686 @@
+{
+  "provenance": {
+    "sources": [
+      {
+        "repo": "wiillownet/serum2-preset-loader",
+        "license": "MIT",
+        "copyright": "Copyright (c) 2026 wiillownet",
+        "files": [
+          "LICENSE",
+          "README.md",
+          "docs/DERIVATION.md",
+          "docs/decisions.md",
+          "src/serum2_preset_loader/params.py",
+          "src/serum2_preset_loader/converter.py",
+          "tests/fixtures/serum2_subset_map.json",
+          "tests/test_converter.py",
+          "tests/test_serum_host.py"
+        ],
+        "note": "All numeric values in this file come from this repo. Curves measured on Serum 2.1.5 (processor version 11.0) through DawDreamer 0.9.0 at 21 points (0, 0.05, ..., 1); absent field in a preset means the value equals Serum's default."
+      },
+      {
+        "repo": "btesser/serum2vital",
+        "license": "GPL-3.0-or-later",
+        "copyright": "LICENSE is the verbatim GPL-3.0 template with no copyright line; README states: 'The project is licensed under the GPL-3.0-or-later (LICENSE): the Vital parameter table it ships and regenerates from is GPL-3.0 code from the Vital repository.' Repository owner: btesser.",
+        "files": [
+          "LICENSE",
+          "README.md",
+          "docs/FORMATS.md"
+        ],
+        "note": "EXCLUDED from data porting: not MIT and not compatible with this port (Tide declares no license; GPL-3.0 cannot be incorporated into a permissive/proprietary work). The three files listed were read for license verification only. NO data values were ported from this repo. S2_FX_DEFAULTS, SERUM2_SOURCES, the synced LFO rate law, serum2_reverb_rt60, DELAY_SYNC_BOUNDS and FX_RATE_RUNS therefore remain in probe_needed."
+      }
+    ],
+    "generated": "2026-12-08"
+  },
+  "module_defaults": {
+    "Env": {
+      "kParamAttack": {
+        "law": "stored = 32 * n^5 seconds (n = host knob 0..1)",
+        "default_norm": {
+          "Env1": 0.12559431791305542,
+          "Env2": 0.10999999940395355,
+          "Env3": 0.10999999940395355,
+          "Env4": 0.10999999940395355
+        },
+        "default_stored": {
+          "Env1": 0.0009999998541962993,
+          "Env2": 0.0005153631860372545,
+          "Env3": 0.0005153631860372545,
+          "Env4": 0.0005153631860372545
+        },
+        "note": "Env1 (amp envelope, module Env0) attack default differs from Env2-4 (~0.5 ms). Stored values computed from default_norm via the measured law; README shows 0.0005153631860372513 for an Env0 attack (float roundtrip drift).",
+        "source": "params.py; tests/fixtures/serum2_subset_map.json"
+      },
+      "kParamDecay": {
+        "default_norm": 0.5,
+        "default_stored": 1.0,
+        "law": "stored = 32 * n^5 seconds",
+        "source": "params.py"
+      },
+      "kParamSustain": {
+        "default_norm": 1.0,
+        "default_stored": 1.0,
+        "law": "stored as the norm itself; Serum displays gain norm^2 (dB for Env1, percent for Env2-4)",
+        "source": "params.py"
+      },
+      "kParamRelease": {
+        "default_norm": 0.2150000035762787,
+        "default_stored": 0.014700845522658556,
+        "law": "stored = 32 * n^5 seconds",
+        "source": "params.py"
+      },
+      "note": "Modules Env0..Env3 = Env1..Env4. Envelope curves are stored as 50.0, not 0..1 (README); kParamCurve semantics otherwise undocumented, see laws.env_curve and probe_needed."
+    },
+    "LFO": {},
+    "Oscillator": {
+      "kParamType": {
+        "default": "kOsc_WT",
+        "note": "absent field means kOsc_WT (wavetable); type is stored as a name string",
+        "source": "params.py (_check_wavetable); README.md"
+      },
+      "kParamUnison": {
+        "default_norm": 0.0,
+        "default_stored": 1,
+        "law": "stored = min(16, floor(16*n) + 1) voices, discrete 1..16",
+        "source": "params.py; tests/fixtures/serum2_subset_map.json"
+      },
+      "kParamDetune": {
+        "default_norm": 0.5,
+        "default_stored": 0.25,
+        "law": "stored = n^2",
+        "source": "params.py; tests/fixtures/serum2_subset_map.json"
+      },
+      "note": "Measured for Oscillator0..2 (A/B/C; DAW unison/detune indexes 44/46, 99/101, 154/156). Oscillator0..4 exist (DERIVATION.md) but the types and defaults of Oscillator3/4 are not documented. Every OscillatorN keeps a WTOscN submodule regardless of type (docs/decisions.md)."
+    },
+    "WTOsc": {
+      "kParamTablePos": {
+        "default_norm": 0.0,
+        "default_stored": 1,
+        "law": "stored = 1 + 255*n (wavetable position on a 1..256 scale)",
+        "source": "params.py; tests/fixtures/serum2_subset_map.json"
+      },
+      "kParamUnisonWTPos": {
+        "default_stored": 0,
+        "law": "stored = -100 + 200*n",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamInitialPhase": {
+        "default_stored": 180,
+        "law": "stored = 360*n degrees",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamRandomPhase": {
+        "default_stored": 100,
+        "law": "stored = 100*n",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "note": "README table measured on oscillator A in Serum 2.1.5 (30 norms per field); oscillators B and C are assumed to match A. These defaults are the values Serum leaves out of the file; the host defaultValue for the same slot describes the wavetable meaning and is wrong for most of them."
+    },
+    "SampleOsc": {},
+    "MultiSampleOsc": {
+      "kParamTimbreShift": {
+        "default_stored": 0,
+        "law": "stored = -64 + 128*n",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamRandomPhase": {
+        "default_stored": 0,
+        "law": "stored = 100*n",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamEnvOverride": {
+        "default_stored": 0.0,
+        "law": "stored = 1.0 if n >= 0.5 else 0.0",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamEnvDelay": {
+        "default_stored": 0,
+        "law": "stored = 8*n^5 seconds",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamEnvDecay": {
+        "default_stored": 1.0,
+        "law": "stored = 32*n^5 seconds",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamEnvSustain": {
+        "default_stored": 1.0,
+        "law": "stored = n",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamEnvAttack": {
+        "default_stored": null,
+        "law": "stored = 32*n^5 seconds",
+        "note": "default not determined in source; see probe_needed",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamEnvRelease": {
+        "default_stored": null,
+        "law": "stored = 32*n^5 seconds",
+        "note": "default not determined in source; see probe_needed",
+        "source": "README.md (oscillator type fields table)"
+      }
+    },
+    "GranularOsc": {
+      "kParamDensity": {
+        "default_stored": 3.90625,
+        "law": "stored = 1000*n^4 (shown as 30*n grains)",
+        "note": "measured in the default (non-BPM) mode",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamGrainLength": {
+        "default_stored": 0.625,
+        "law": "stored = 10*n^4 seconds",
+        "note": "measured in the default (non-BPM) mode",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamGrainReverse": {
+        "default_stored": 0.0,
+        "law": "stored = 1.0 if n >= 0.5 else 0.0",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamWindowParam": {
+        "default_stored": 100,
+        "law": "stored = 100*n",
+        "source": "README.md (oscillator type fields table)"
+      }
+    },
+    "SpectralOsc": {
+      "kParamSpecFltShift": {
+        "default_stored": 0,
+        "law": "stored = -100 + 200*n",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamSpecFltWetDry": {
+        "default_stored": 100,
+        "law": "stored = 100*n",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamFreqLo": {
+        "default_stored": 10,
+        "law": "stored = 10 * 2205^n Hz",
+        "source": "README.md (oscillator type fields table)"
+      },
+      "kParamFreqHi": {
+        "default_stored": 22050,
+        "law": "stored = 10 * 2205^n Hz",
+        "source": "README.md (oscillator type fields table)"
+      }
+    },
+    "NoiseOsc": {},
+    "SubOsc": {},
+    "VoiceFilter": {
+      "kParamFreq": {
+        "default_norm": 0.5,
+        "default_stored": 0.5,
+        "law": "stored as the norm itself; Serum displays about 8.18 * 2697^n Hz",
+        "source": "params.py; tests/fixtures/serum2_subset_map.json"
+      },
+      "kParamReso": {
+        "default_norm": 0.10000000149011612,
+        "default_stored": 10.000000149011612,
+        "law": "stored = 100*n",
+        "source": "params.py; tests/fixtures/serum2_subset_map.json"
+      },
+      "note": "VoiceFilter0/1 = Filter 1/2 (DAW freq/res indexes 205/206, 216/217). Filter types are stored as name strings like \"MgL6\" (README); the field name and default type are not documented in the MIT sources, see probe_needed."
+    },
+    "Global": {
+      "mpeEnabled": {
+        "default": false,
+        "note": "top-level state key; Serum 2.1.5 reads a state without it as MPE off",
+        "source": "README.md (Caveats); tests/test_serum_host.py"
+      },
+      "mpeConfig": {
+        "default": 0,
+        "note": "top-level state key; Serum 2.1.5 reads a state without it as config 0",
+        "source": "README.md (Caveats); tests/test_serum_host.py"
+      },
+      "mpePitchBendRange": {
+        "default": 48,
+        "note": "top-level state key; Serum 2.1.5 reads a state without it as range 48",
+        "source": "README.md (Caveats); tests/test_serum_host.py"
+      },
+      "note": "Top-level version markers: version = 11.0 (CBOR float), productVersion = \"2.1.5\" are the converter fallbacks for a tree without them (converter.py PROCESSOR_FORMAT_VERSION / PROCESSOR_PRODUCT_VERSION). A state with version < 11.0 loads with noteOnExpressionCompat and roundingModeCompat forced on; they cannot be turned off from the state (README Caveats; tests/test_serum_host.py). XferJson envelope format version is 2 (converter.py SUPPORTED_XFERJSON_VERSION)."
+    },
+    "Arp": {
+      "activeClip": {
+        "default": 0,
+        "note": "processor-state field; defaults to the first clip, added by the converter when the preset does not carry one; not present in preset files",
+        "source": "converter.py (preset_cbor_to_processor_cbor); README.md"
+      }
+    },
+    "Macro": {},
+    "FXEQ": {},
+    "FXComp": {},
+    "FXReverb": {},
+    "FXDelay": {},
+    "FXDistortion": {},
+    "FXFilter": {},
+    "FXConv": {},
+    "FXUtils": {},
+    "FXChorus": {},
+    "FXHyperD": {},
+    "FXBode": {},
+    "FXPhaser": {},
+    "FXFlanger": {},
+    "FXSplit": {},
+    "FXSplit3": {},
+    "FXSplitMS": {},
+    "ModSlot": {},
+    "RoutingSlot": {}
+  },
+  "source_ids": {
+    "1": "ModWheel",
+    "2": "Env1",
+    "3": "Env2",
+    "4": "Env3",
+    "5": "Env4",
+    "6": "LFO1",
+    "7": "LFO2",
+    "8": "LFO3",
+    "9": "LFO4",
+    "10": "LFO5",
+    "11": "LFO6",
+    "12": "LFO7",
+    "13": "?",
+    "14": "?",
+    "15": "?",
+    "16": "Velocity",
+    "17": "Note",
+    "18": "Aftertouch",
+    "19": "PolyAftertouch",
+    "20": "NoiseOsc",
+    "21": "NoteOnRand1",
+    "22": "NoteOnRand2",
+    "23": "NoteOnAlt",
+    "24": "NoteOnAlt2",
+    "25": "Macro1",
+    "26": "Macro2",
+    "27": "Macro3",
+    "28": "Macro4",
+    "29": "Macro5",
+    "30": "Macro6",
+    "31": "Macro7",
+    "32": "Macro8",
+    "33": "PitchBend",
+    "34": "ExprX",
+    "35": "ExprY",
+    "36": "ExprZ",
+    "37": "ReleaseVelocity",
+    "38": "Fixed",
+    "39": "?",
+    "40": "?",
+    "41": "?",
+    "42": "?",
+    "43": "?",
+    "44": "?",
+    "49": "OscAAudio",
+    "50": "OscBAudio",
+    "51": "OscCAudio",
+    "52": "SubAudio",
+    "53": "Filter1Audio",
+    "54": "Filter2Audio",
+    "55": "ActiveVoices",
+    "56": "VoiceMod1",
+    "57": "VoiceMod2",
+    "58": "VoiceIndex",
+    "59": "NoteOnRandDiscrete"
+  },
+  "laws": {
+    "lfo_sync": {
+      "description": "synced rate stores 100*n^4 on 15-step knob, n=k/14",
+      "steps": null,
+      "verified": false,
+      "note": "Description supplied by the porting task, NOT verified against any MIT-licensed source: the wiillownet repo does not document LFO rate laws, and the repo that documents them (btesser/serum2vital) is GPL-3.0-or-later and was excluded. Step table and law remain probe_needed.",
+      "source": null
+    },
+    "reverb_rt60": {
+      "per_type": null,
+      "status": "probe_needed",
+      "note": "Per-type RT60 laws are documented only in btesser/serum2vital serum2vital/fx_common.py (serum2_reverb_rt60), GPL-3.0-or-later — excluded, not ported.",
+      "source": null
+    },
+    "delay_sync_bounds": {
+      "bounds": null,
+      "status": "probe_needed",
+      "note": "Documented only in btesser/serum2vital serum2vital/fx_common.py (DELAY_SYNC_BOUNDS), GPL-3.0-or-later — excluded, not ported.",
+      "source": null
+    },
+    "fx_rate_runs": {
+      "runs": null,
+      "status": "probe_needed",
+      "note": "Documented only in btesser/serum2vital serum2vital/fx_common.py (FX_RATE_RUNS), GPL-3.0-or-later — excluded, not ported.",
+      "source": null
+    },
+    "env_curve": {
+      "stored_example": 50.0,
+      "status": "partial",
+      "note": "README: values are not all the 0-1 range a DAW sees — envelope curves are stored as 50.0. kParamCurve1/2/3 semantics and defaults are not further documented in the MIT sources; see probe_needed.",
+      "source": "README.md (Reading and writing presets)"
+    },
+    "indexed_params": {
+      "fx_type_ids": {
+        "0": {
+          "fx": "FXDistortion",
+          "param_count": 11
+        },
+        "1": {
+          "fx": "FXFlanger",
+          "param_count": 9
+        },
+        "2": {
+          "fx": "FXPhaser",
+          "param_count": 12
+        },
+        "3": {
+          "fx": "FXChorus",
+          "param_count": 12
+        },
+        "4": {
+          "fx": "FXDelay",
+          "param_count": 14
+        },
+        "5": {
+          "fx": "FXComp",
+          "param_count": 35
+        },
+        "6": {
+          "fx": "FXReverb",
+          "param_count": 16
+        },
+        "7": {
+          "fx": "FXEQ",
+          "param_count": 10
+        },
+        "8": {
+          "fx": "FXFilter",
+          "param_count": 13
+        },
+        "9": {
+          "fx": "FXHyperD",
+          "param_count": 10
+        },
+        "10": {
+          "fx": "FXBode",
+          "param_count": 15
+        },
+        "11": {
+          "fx": "FXConv",
+          "param_count": 12
+        },
+        "12": {
+          "fx": "FXUtils",
+          "param_count": 11
+        },
+        "13": {
+          "fx": "FXSplit",
+          "param_count": 7
+        },
+        "14": {
+          "fx": "FXSplit3",
+          "param_count": 10
+        },
+        "15": {
+          "fx": "FXSplitMS",
+          "param_count": 6
+        }
+      },
+      "menu_storage": {
+        "osc_type": "Oscillator kParamType absent or \"kOsc_WT\" means wavetable; type stored as a name string",
+        "filter_type": "stored as a type-name string, e.g. \"MgL6\" (field name/default not documented)",
+        "lfo_mode": "stored as a name string, e.g. \"Free\" (test-fixture example, not a measured default)",
+        "source": "params.py; README.md; tests/test_converter.py"
+      },
+      "note": "FX entry 'type' indexes fx_type_ids; Serum 2.1.5 saves exactly param_count defaultPlainValues for each FX it creates, and a proxyParams paramIndex must be below that count (one at the count crashes the host). An FX entry with no type, or a type outside 0..15, crashes Serum 2.1.5. Names follow the converter.py comment order (Distortion, Flanger, Phaser, Chorus, Delay, Comp, Reverb, EQ, Filter, HyperD, Bode, Convolve, Utils, Split, Split3, SplitMS); FXConv corresponds to 'Convolve'. kUIParamMixOrGain reads as 0.0 when absent (converter.py _controller_fx fallback). Macro kParamValue is stored 0..100; the controller-state 'default' is value/100 (converter.py _controller_macro).",
+      "source": "converter.py (_FX_PARAM_COUNTS, _valid_proxies, _controller_fx, _controller_macro); README.md"
+    }
+  },
+  "probe_needed": [
+    {
+      "module": "LFO",
+      "params": [
+        "kParamRate default",
+        "kParamMode default",
+        "synced rate law and 15-step table",
+        "free-run Hz law",
+        "shape/curveData defaults",
+        "switch defaults (anchor, dotted, triplet, trig/env/off)",
+        "rise/delay defaults"
+      ],
+      "note": "Not in MIT sources. Format facts only: kParamRate is stored in real units (fixture example 3.276) and kParamMode as a name string (example \"Free\") per tests/test_converter.py; LFO0..LFO9 exist (DERIVATION.md). The synced-rate law documenting repo (btesser/serum2vital) is GPL-3.0-or-later and excluded. Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "NoiseOsc",
+      "params": [
+        "all plainParams defaults"
+      ],
+      "note": "Not in MIT sources. Oscillator0..4 exist but only Oscillator0..2 (A/B/C) are documented; which index is the noise oscillator is unverified. Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "SubOsc",
+      "params": [
+        "all plainParams defaults"
+      ],
+      "note": "Not in MIT sources. Oscillator0..4 exist but only Oscillator0..2 (A/B/C) are documented; which index is the sub oscillator is unverified. Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "SampleOsc",
+      "params": [
+        "warp mode fields and defaults"
+      ],
+      "note": "README: the sample type has no fields of its own beyond warp; warp storage is not documented in the MIT sources. Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "MultiSampleOsc",
+      "params": [
+        "kParamEnvAttack default",
+        "kParamEnvRelease default"
+      ],
+      "note": "README oscillator type fields table: law 32*n^5 seconds is measured but the attack and release defaults are 'not determined'. Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "GranularOsc",
+      "params": [
+        "BPM-mode kParamDensity law",
+        "BPM-mode kParamGrainLength law"
+      ],
+      "note": "README: density and grain length were measured in the default (non-BPM) mode only; BPM-mode behavior is not documented. Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "VoiceFilter",
+      "params": [
+        "filter type field name and default type",
+        "all other plainParams defaults (keytrack, drive, etc.)"
+      ],
+      "note": "README: filter types are stored as names like \"MgL6\"; the field name, menu order and default type are not documented in the MIT sources. Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "Env",
+      "params": [
+        "kParamCurve1 semantics/default",
+        "kParamCurve2 semantics/default",
+        "kParamCurve3 semantics/default"
+      ],
+      "note": "Only known fact: envelope curves are stored as 50.0 (README). Curve parameter semantics are not documented in the MIT sources. Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "Macro",
+      "params": [
+        "kParamValue default"
+      ],
+      "note": "converter.py: kParamValue is stored 0..100 and the controller 'default' is value/100, but the factory default value is not documented. Macro0..Macro7 exist. Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "Global",
+      "params": [
+        "polyphony",
+        "portamento",
+        "mono/legato",
+        "A4 tuning",
+        "oversampling",
+        "master volume",
+        "other global plainParams defaults"
+      ],
+      "note": "Only MPE read-back defaults (off/0/48) and version-marker behavior are documented in the MIT sources. Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "Arp",
+      "params": [
+        "all plainParams defaults beyond activeClip"
+      ],
+      "note": "Only activeClip=0 (processor state) is documented. Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXEQ",
+      "params": [
+        "all plainParams defaults (10 params, type 7)"
+      ],
+      "note": "FX defaults not mapped in MIT sources (docs/decisions.md: FX parameters were not mapped because the probe baseline had no FX loaded). S2_FX_DEFAULTS exists only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXComp",
+      "params": [
+        "all plainParams defaults (35 params, type 5)"
+      ],
+      "note": "FX defaults not mapped in MIT sources (docs/decisions.md). S2_FX_DEFAULTS exists only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXReverb",
+      "params": [
+        "all plainParams defaults (16 params, type 6)",
+        "per-type RT60 laws (serum2_reverb_rt60)",
+        "kParamDelay/kSpace behavior"
+      ],
+      "note": "FX defaults and RT60 laws documented only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXDelay",
+      "params": [
+        "all plainParams defaults (14 params, type 4)",
+        "synced time bounds (DELAY_SYNC_BOUNDS)",
+        "dotted/triplet offsets"
+      ],
+      "note": "FX defaults and sync bounds documented only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXDistortion",
+      "params": [
+        "all plainParams defaults (11 params, type 0)"
+      ],
+      "note": "FX defaults not mapped in MIT sources (docs/decisions.md). S2_FX_DEFAULTS exists only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXFilter",
+      "params": [
+        "all plainParams defaults (13 params, type 8)"
+      ],
+      "note": "FX defaults not mapped in MIT sources (docs/decisions.md). S2_FX_DEFAULTS exists only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXConv",
+      "params": [
+        "all plainParams defaults (12 params, type 11, 'Convolve')"
+      ],
+      "note": "FX defaults not mapped in MIT sources (docs/decisions.md). S2_FX_DEFAULTS exists only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXUtils",
+      "params": [
+        "all plainParams defaults (11 params, type 12)"
+      ],
+      "note": "FX defaults not mapped in MIT sources (docs/decisions.md). S2_FX_DEFAULTS exists only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXChorus",
+      "params": [
+        "all plainParams defaults (12 params, type 3)",
+        "synced rate runs (FX_RATE_RUNS)"
+      ],
+      "note": "FX defaults and rate runs documented only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXHyperD",
+      "params": [
+        "all plainParams defaults (10 params, type 9)",
+        "synced rate runs (FX_RATE_RUNS)"
+      ],
+      "note": "FX defaults and rate runs documented only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXBode",
+      "params": [
+        "all plainParams defaults (15 params, type 10)"
+      ],
+      "note": "FX defaults not mapped in MIT sources (docs/decisions.md). S2_FX_DEFAULTS exists only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXPhaser",
+      "params": [
+        "all plainParams defaults (12 params, type 2)",
+        "synced rate runs (FX_RATE_RUNS)"
+      ],
+      "note": "FX defaults and rate runs documented only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXFlanger",
+      "params": [
+        "all plainParams defaults (9 params, type 1)",
+        "synced rate runs (FX_RATE_RUNS)"
+      ],
+      "note": "FX defaults and rate runs documented only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXSplit",
+      "params": [
+        "all plainParams defaults (7 params, type 13)"
+      ],
+      "note": "FX defaults not mapped in MIT sources (docs/decisions.md). S2_FX_DEFAULTS exists only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXSplit3",
+      "params": [
+        "all plainParams defaults (10 params, type 14)"
+      ],
+      "note": "FX defaults not mapped in MIT sources (docs/decisions.md). S2_FX_DEFAULTS exists only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "FXSplitMS",
+      "params": [
+        "all plainParams defaults (6 params, type 15)"
+      ],
+      "note": "FX defaults not mapped in MIT sources (docs/decisions.md). S2_FX_DEFAULTS exists only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "ModSlot",
+      "params": [
+        "all plainParams defaults (amount, output, curve, etc.)",
+        "source/aux id field semantics"
+      ],
+      "note": "ModSlot0..ModSlot63 exist (DERIVATION.md) and docs/decisions.md mentions a 'ModSlot output' migration step, but no defaults or source-id semantics are documented in the MIT sources. SERUM2_SOURCES exists only in GPL-3.0-or-later btesser/serum2vital (excluded). Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "RoutingSlot",
+      "params": [
+        "all fields and defaults"
+      ],
+      "note": "Not mentioned at all in the MIT sources. Probe installed Serum 2.1.5 or manual."
+    },
+    {
+      "module": "source_ids",
+      "params": [
+        "13",
+        "14",
+        "15",
+        "39",
+        "40",
+        "41",
+        "42",
+        "43",
+        "44"
+      ],
+      "note": "Ids 13-15 and 39-44 are not identified in any MIT-licensed source; the repo documenting them (btesser/serum2vital, SERUM2_SOURCES) is GPL-3.0-or-later and excluded. The remaining source_ids entries were supplied by the porting task skeleton and could not be cross-checked against the MIT sources (wiillownet does not document modulation source ids); spot-check them against Serum 2.1.5. Ids 45-48 are likewise unverified."
+    }
+  ],
+  "source_ids_verified": false,
+  "source_ids_note": "Unverified factual observations (corpus correlation + manual menu order); verify via probe P-4 (docs/serum2-parity-inventory.md) before relying on ids 13-15/39-44."
+}
