@@ -1636,3 +1636,89 @@ mod macro_render_tests {
         assert!(t1 > t0 * 1.3, "space must lengthen release: {} vs {}", t0, t1);
     }
 }
+
+#[cfg(test)]
+mod fx_render_tests {
+    use super::*;
+
+    fn engine() -> Engine {
+        Engine::new(assets::tables(), assets::warp_grid(), 48000.0)
+    }
+    fn base() -> SampleControls {
+        let mut s = SampleControls::neutral();
+        s.level = 1.0;
+        s
+    }
+    fn rms(e: &mut Engine, s: &SampleControls, n: usize) -> f32 {
+        let mut a = 0.0f64;
+        for _ in 0..n { let l = e.process_sample(s)[0]; a += (l * l) as f64; }
+        (a / n as f64).sqrt() as f32
+    }
+
+    #[test]
+    fn delay_produces_echo_after_source_stops() {
+        let mut e = engine();
+        let mut s = base();
+        s.delay_on = true;
+        s.delay_time = 100.0;
+        s.delay_feedback = 0.5;
+        s.delay_mix = 1.0;
+        e.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        let _ = rms(&mut e, &s, 2400);
+        e.stop_note(Some(69), None, None, false, 5.0);
+        let _ = rms(&mut e, &s, 2400); // source gone
+        // echo at ~100ms after stop should still be audible
+        let echo = rms(&mut e, &s, 2400);
+        assert!(echo > 1e-3, "delay must echo after source stops: {}", echo);
+    }
+
+    #[test]
+    fn reverb_produces_tail_after_source_stops() {
+        let mut e = engine();
+        let mut s = base();
+        s.reverb_on = true;
+        s.reverb_size = 0.7;
+        s.reverb_mix = 1.0;
+        e.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        let _ = rms(&mut e, &s, 2400);
+        e.stop_note(Some(69), None, None, false, 5.0);
+        let _ = rms(&mut e, &s, 2400);
+        let tail = rms(&mut e, &s, 4800);
+        assert!(tail > 1e-4, "reverb must tail after source stops: {}", tail);
+    }
+
+    #[test]
+    fn chorus_modulates_steady_tone() {
+        let mut e0 = engine(); let mut e1 = engine();
+        let mut s = base();
+        e0.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        e1.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        let _ = rms(&mut e0, &s, 2400);
+        let _ = rms(&mut e1, &s, 2400);
+        s.chorus_on = true;
+        s.chorus_rate = 2.0;
+        s.chorus_depth = 0.8;
+        s.chorus_mix = 0.5;
+        let mut var = 0.0f32; let mut prev = rms(&mut e1, &s, 1200);
+        for _ in 0..8 { let r = rms(&mut e1, &s, 1200); var += (r - prev).abs(); prev = r; }
+        let mut s0 = s.clone();
+        s0.chorus_on = false;
+        let mut var0 = 0.0f32; let mut prev0 = rms(&mut e0, &s0, 1200);
+        for _ in 0..8 { let r = rms(&mut e0, &s0, 1200); var0 += (r - prev0).abs(); prev0 = r; }
+        assert!(var > var0 * 1.5 + 1e-5, "chorus must modulate: {} vs {}", var, var0);
+    }
+
+    #[test]
+    fn fx_off_is_transparent() {
+        let mut e0 = engine(); let mut e1 = engine();
+        let s = base();
+        e0.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        e1.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        let mut s1 = s.clone();
+        s1.chorus_on = false; s1.delay_on = false; s1.reverb_on = false;
+        s1.chorus_mix = 0.5; s1.delay_mix = 0.5; s1.reverb_mix = 0.5;
+        let mut diff = 0.0f32;
+        for _ in 0..4000 { diff += (e0.process_sample(&s)[0] - e1.process_sample(&s1)[0]).abs(); }
+        assert!(diff < 1e-4, "FX off must be transparent: {}", diff);
+    }
+}
