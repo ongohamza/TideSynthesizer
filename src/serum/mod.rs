@@ -227,4 +227,142 @@ mod tests {
         assert_eq!(p.meta.name, "T");
         assert_eq!(p.modules["Env0"].f32("kParamAttack", 0.0), 0.5);
     }
+
+    fn meta() -> &'static str {
+        r#"{"fileType":"SerumPreset","presetName":"T"}"#
+    }
+
+    #[test]
+    fn ir_value_kinds() {
+        let plain = fixtures::map(&[
+            ("h", fixtures::f16bits(0x3C00)),
+            ("f", fixtures::f32v(1.5)),
+            ("d", fixtures::f64v(0.5)),
+            ("i", fixtures::uint(7)),
+            ("n", fixtures::negint(-3)),
+            ("b", fixtures::boolv(true)),
+            ("t", fixtures::text("hi")),
+            ("y", fixtures::bytes(&[1, 2, 3])),
+            ("l", fixtures::array(&[fixtures::uint(1), fixtures::text("a")])),
+            ("m", fixtures::map(&[("k", fixtures::uint(2))])),
+        ]);
+        let cbor = fixtures::map(&[("M0", fixtures::map(&[("plainParams", plain)]))]);
+        let p = parse(&fixtures::preset(meta(), &cbor)).unwrap();
+        let m = &p.modules["M0"];
+        assert_eq!(m.plain["h"], PVal::Float(1.0));
+        assert_eq!(m.plain["f"], PVal::Float(1.5));
+        assert_eq!(m.plain["d"], PVal::Float(0.5));
+        assert_eq!(m.plain["i"], PVal::Int(7));
+        assert_eq!(m.plain["n"], PVal::Int(-3));
+        assert_eq!(m.plain["b"], PVal::Bool(true));
+        assert_eq!(m.plain["t"], PVal::Text("hi".into()));
+        assert_eq!(m.plain["y"], PVal::Bytes(vec![1, 2, 3]));
+        assert_eq!(
+            m.plain["l"],
+            PVal::List(vec![PVal::Int(1), PVal::Text("a".into())])
+        );
+        assert_eq!(
+            m.plain["m"],
+            PVal::Map(BTreeMap::from([("k".to_string(), PVal::Int(2))]))
+        );
+    }
+
+    #[test]
+    fn default_sentinel_yields_empty_plain() {
+        let cbor = fixtures::map(&[(
+            "Arp0",
+            fixtures::map(&[
+                ("plainParams", fixtures::text("default")),
+                ("activeClip", fixtures::uint(0)),
+            ]),
+        )]);
+        let p = parse(&fixtures::preset(meta(), &cbor)).unwrap();
+        let m = &p.modules["Arp0"];
+        assert!(m.plain.is_empty());
+        assert_eq!(m.extra["activeClip"], PVal::Int(0));
+    }
+
+    #[test]
+    fn fx_rack_list_preserved() {
+        let eq = fixtures::map(&[
+            ("type", fixtures::uint(7)),
+            (
+                "FXEQ",
+                fixtures::map(&[(
+                    "plainParams",
+                    fixtures::map(&[("kParamGain1", fixtures::f64v(-3.0))]),
+                )]),
+            ),
+        ]);
+        let dist = fixtures::map(&[
+            ("type", fixtures::uint(0)),
+            (
+                "FXDistortion",
+                fixtures::map(&[("plainParams", fixtures::text("default"))]),
+            ),
+        ]);
+        let cbor = fixtures::map(&[(
+            "FXRack0",
+            fixtures::map(&[
+                ("FX", fixtures::array(&[eq, dist])),
+                ("displayName", fixtures::text("")),
+            ]),
+        )]);
+        let p = parse(&fixtures::preset(meta(), &cbor)).unwrap();
+        let m = &p.modules["FXRack0"];
+        let fx = match &m.extra["FX"] {
+            PVal::List(l) => l,
+            _ => panic!("FX not a list"),
+        };
+        assert_eq!(fx.len(), 2);
+        let first = match &fx[0] {
+            PVal::Map(mm) => mm,
+            _ => panic!("fx[0] not a map"),
+        };
+        assert_eq!(first["type"], PVal::Int(7));
+        let eqm = match &first["FXEQ"] {
+            PVal::Map(mm) => mm,
+            _ => panic!("FXEQ not a map"),
+        };
+        let pp = match &eqm["plainParams"] {
+            PVal::Map(mm) => mm,
+            _ => panic!("plainParams not a map"),
+        };
+        assert_eq!(pp["kParamGain1"], PVal::Float(-3.0));
+        let second = match &fx[1] {
+            PVal::Map(mm) => mm,
+            _ => panic!("fx[1] not a map"),
+        };
+        assert_eq!(second["type"], PVal::Int(0));
+    }
+
+    #[test]
+    fn curve_data_arrays() {
+        let curve = fixtures::map(&[
+            ("numPoints", fixtures::uint(2)),
+            ("xVals", fixtures::array(&[fixtures::f64v(0.0), fixtures::f64v(1.0)])),
+            ("yVals", fixtures::array(&[fixtures::f64v(1.0), fixtures::f64v(0.0)])),
+            ("curveVals", fixtures::array(&[fixtures::f64v(0.5), fixtures::f64v(0.5)])),
+        ]);
+        let cbor = fixtures::map(&[(
+            "LFO0",
+            fixtures::map(&[("curveData", curve), ("plainParams", fixtures::text("default"))]),
+        )]);
+        let p = parse(&fixtures::preset(meta(), &cbor)).unwrap();
+        let m = &p.modules["LFO0"];
+        let cd = match &m.extra["curveData"] {
+            PVal::Map(mm) => mm,
+            _ => panic!("curveData not a map"),
+        };
+        assert_eq!(cd["numPoints"], PVal::Int(2));
+        assert_eq!(
+            cd["xVals"],
+            PVal::List(vec![PVal::Float(0.0), PVal::Float(1.0)])
+        );
+        assert_eq!(
+            cd["yVals"],
+            PVal::List(vec![PVal::Float(1.0), PVal::Float(0.0)])
+        );
+        assert!(m.plain.is_empty());
+    }
 }
