@@ -116,7 +116,7 @@ class CheckBaseline(unittest.TestCase):
             "decoded": 626, "fails": [],
             "resolution": {"wt_unique": 191, "wt_missing": [],
                            "sample_unique": 100, "sample_missing": [],
-                           "sfz_unique": 2709, "sfz_missing": [],
+                           "sfz_unique": 3192, "sfz_missing": [],
                            "ir_unique": 75, "ir_missing": []},
         }
 

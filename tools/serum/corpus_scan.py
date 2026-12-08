@@ -157,9 +157,11 @@ def sfz_sample_refs(sfz):
         raise TypeError("embedded_sfz not text")
     refs = []
     for line in sfz.splitlines():
-        ci = line.find("//")
-        if ci >= 0:
-            line = line[:ci]
+        for cm in re.finditer(r"//", line):
+            i = cm.start()
+            if i == 0 or line[i - 1].isspace():
+                line = line[:i]
+                break
         for m in _SAMPLE_OP.finditer(line):
             rest = line[m.end():]
             nm = _NEXT_OPCODE.search(rest)
@@ -448,7 +450,7 @@ def check_baseline(res):
         problems.append("decode failures: %s" % res["fails"][:3])
     rez = res["resolution"]
     for key, expect in (("wt_unique", 191), ("sample_unique", 100),
-                        ("sfz_unique", 2709), ("ir_unique", 75)):
+                        ("sfz_unique", 3192), ("ir_unique", 75)):
         if rez[key] != expect:
             problems.append("%s %d != %d" % (key, rez[key], expect))
     for key in ("wt_missing", "sample_missing", "sfz_missing", "ir_missing"):

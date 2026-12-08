@@ -211,53 +211,60 @@ impl ContentRegistry {
         self.index.get_or_init(|| PathIndex::build(&self.root))
     }
 
-    /// Resolve a relative ref within one area (case-insensitive, any depth).
-    fn resolve_area(&self, area: &AreaIndex, rel: &str) -> Option<PathBuf> {
+    /// Resolve a normalized ref across the given areas (priority order): exact
+    /// relpath or suffix match, then the `../`-stripped tail (cross-area refs).
+    /// Only indexed files within the root resolve, so `../` can never escape.
+    fn resolve_in(&self, areas: &[&AreaIndex], rel: &str) -> Option<PathBuf> {
         let norm = normalize_rel_path(rel).to_lowercase();
         if norm.is_empty() {
             return None;
         }
-        if let Some(p) = area.find(&norm) {
-            return Some(p);
+        for a in areas {
+            if let Some(p) = a.find(&norm) {
+                return Some(p);
+            }
         }
         let tail = strip_leading_parents(&norm);
         if tail != norm {
-            return area.find(&tail);
+            for a in areas {
+                if let Some(p) = a.find(&tail) {
+                    return Some(p);
+                }
+            }
         }
         None
     }
 
-    /// Resolve a wavetable path (Tables area).
+    /// Resolve a wavetable path (Tables area, cross-area fallback).
     pub fn resolve_wt_path(&self, rel: &str) -> Result<PathBuf, ContentError> {
-        self.resolve_area(&self.index().tables, rel)
+        let i = self.index();
+        self.resolve_in(&[&i.tables, &i.samples, &i.multisamples, &i.impulses], rel)
             .ok_or_else(|| ContentError::Missing(rel.to_string()))
     }
-    /// Resolve a sample path (Samples area).
+    /// Resolve a sample path (Samples area, cross-area fallback).
     pub fn resolve_sample_path(&self, rel: &str) -> Result<PathBuf, ContentError> {
-        self.resolve_area(&self.index().samples, rel)
+        let i = self.index();
+        self.resolve_in(&[&i.samples, &i.multisamples, &i.tables, &i.impulses], rel)
             .ok_or_else(|| ContentError::Missing(rel.to_string()))
     }
-    /// Resolve an IR path (Impulses area).
+    /// Resolve an IR path (Impulses area, cross-area fallback).
     pub fn resolve_ir_path(&self, rel: &str) -> Result<PathBuf, ContentError> {
-        self.resolve_area(&self.index().impulses, rel)
+        let i = self.index();
+        self.resolve_in(&[&i.impulses, &i.samples, &i.multisamples, &i.tables], rel)
             .ok_or_else(|| ContentError::Missing(rel.to_string()))
     }
     /// Resolve an SFZ instrument path (Multisamples area).
     pub fn resolve_sfz_path(&self, rel: &str) -> Result<PathBuf, ContentError> {
-        self.resolve_area(&self.index().multisamples, rel)
+        let i = self.index();
+        self.resolve_in(&[&i.multisamples, &i.samples], rel)
             .ok_or_else(|| ContentError::Missing(rel.to_string()))
     }
     /// Resolve an SFZ region sample ref: any depth under Multisamples, with
     /// `../` cross-over into Samples. Matches the proven scanner semantics.
     pub fn resolve_sfz_sample_path(&self, rel: &str) -> Result<PathBuf, ContentError> {
-        let idx = self.index();
-        if let Some(p) = self.resolve_area(&idx.multisamples, rel) {
-            return Ok(p);
-        }
-        if let Some(p) = self.resolve_area(&idx.samples, rel) {
-            return Ok(p);
-        }
-        Err(ContentError::Missing(rel.to_string()))
+        let i = self.index();
+        self.resolve_in(&[&i.multisamples, &i.samples, &i.tables, &i.impulses], rel)
+            .ok_or_else(|| ContentError::Missing(rel.to_string()))
     }
 }
 
@@ -914,5 +921,86 @@ mod tests {
         assert!(matches!(reg.resolve_wt("Nope.wav"), Err(ContentError::Missing(_))));
         assert!(matches!(reg.resolve_sample("Nope.flac"), Err(ContentError::Missing(_))));
         assert!(matches!(reg.resolve_sfz_sample("Nope.flac"), Err(ContentError::Missing(_))));
+    }
+
+    /// Env-gated (TIDE_SERUM_ROOT): resolve every content ref in the real
+    /// factory corpus, matching the Python scanner's 100% resolution. Also
+    /// loads one of each kind to verify the decoders on real files.
+    #[test]
+    #[ignore]
+    fn resolve_entire_local_corpus() {
+        use crate::serum::{parse, PVal};
+        use std::collections::BTreeSet;
+        let root = std::env::var("TIDE_SERUM_ROOT").expect("TIDE_SERUM_ROOT not set");
+        let reg = ContentRegistry::new(PathBuf::from(&root));
+        let factory = Path::new(&root).join("Presets").join("Factory");
+        let (mut wt, mut samp, mut sfz, mut ir) =
+            (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        let mut stack = vec![factory];
+        let mut npreset = 0u32;
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().map(|x| x == "SerumPreset").unwrap_or(false) {
+                    let sp = parse(&std::fs::read(&p).unwrap()).unwrap();
+                    npreset += 1;
+                    for i in 0..3 {
+                        let Some(o) = sp.modules.get(&format!("Oscillator{i}")) else { continue };
+                        if let Some(PVal::Map(w)) = o.extra.get(&format!("WTOsc{i}")) {
+                            if let Some(PVal::Text(t)) = w.get("relativePathToWT") {
+                                wt.insert(normalize_rel_path(t));
+                            }
+                        }
+                        if let Some(PVal::Map(s)) = o.extra.get(&format!("SampleOsc{i}")) {
+                            if let Some(PVal::Text(t)) = s.get("samplePathRelative") {
+                                samp.insert(normalize_rel_path(t));
+                            }
+                        }
+                        if let Some(PVal::Map(m)) = o.extra.get(&format!("MultiSampleOsc{i}")) {
+                            if let Some(PVal::Text(t)) = m.get("embedded_sfz") {
+                                for r in crate::serum::paths::sfz_sample_refs(t) {
+                                    sfz.insert(normalize_rel_path(&r));
+                                }
+                            }
+                        }
+                    }
+                    for r in 0..3 {
+                        if let Some(PVal::List(fxs)) =
+                            sp.modules.get(&format!("FXRack{r}")).and_then(|m| m.extra.get("FX"))
+                        {
+                            for fx in fxs {
+                                if let PVal::Map(m) = fx {
+                                    if let Some(PVal::Map(c)) = m.get("FXConv") {
+                                        if let Some(PVal::Text(t)) = c.get("relativePathToIR") {
+                                            ir.insert(normalize_rel_path(t));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(npreset, 626);
+        let mut missing = Vec::new();
+        for r in &wt { if reg.resolve_wt_path(r).is_err() { missing.push(format!("wt {r}")); } }
+        for r in &samp { if reg.resolve_sample_path(r).is_err() { missing.push(format!("samp {r}")); } }
+        for r in &ir { if reg.resolve_ir_path(r).is_err() { missing.push(format!("ir {r}")); } }
+        for r in &sfz { if reg.resolve_sfz_sample_path(r).is_err() { missing.push(format!("sfz {r}")); } }
+        assert!(missing.is_empty(), "{} missing: {:?}", missing.len(), &missing[..missing.len().min(10)]);
+        // Load one of each kind to verify decoders on real files.
+        if let Some(r) = wt.iter().next() {
+            assert!(!reg.resolve_wt(r).unwrap().frames.is_empty());
+        }
+        if let Some(r) = samp.iter().next() {
+            assert!(!reg.resolve_sample(r).unwrap().samples.is_empty());
+        }
+        if let Some(r) = ir.iter().next() {
+            assert!(!reg.resolve_ir(r).unwrap().samples.is_empty());
+        }
+        eprintln!("resolved wt={} samp={} sfz={} ir={}", wt.len(), samp.len(), sfz.len(), ir.len());
     }
 }

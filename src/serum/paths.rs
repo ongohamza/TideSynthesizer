@@ -21,16 +21,28 @@ pub fn normalize_rel_path(s: &str) -> String {
     out.trim_start_matches('/').to_string()
 }
 
+/// Strip a `//` SFZ comment only when it starts a token (line start or after
+/// whitespace). A `//` embedded in a sample path (duplicate slash) is NOT a
+/// comment — it is normalized away later by `normalize_rel_path`.
+fn strip_sfz_comment(line: &str) -> &str {
+    let b = line.as_bytes();
+    let mut i = 0;
+    while i + 1 < b.len() {
+        if b[i] == b'/' && b[i + 1] == b'/' && (i == 0 || b[i - 1].is_ascii_whitespace()) {
+            return &line[..i];
+        }
+        i += 1;
+    }
+    line
+}
+
 /// Extract `sample=` opcode values from SFZ text. Values run to end-of-line
 /// or the next `key=` opcode (spaces preserved); `//` comments are stripped;
 /// the opcode must start at a line/whitespace boundary.
 pub fn sfz_sample_refs(sfz: &str) -> Vec<String> {
     let mut refs = Vec::new();
     for line in sfz.lines() {
-        let line = match line.find("//") {
-            Some(i) => &line[..i],
-            None => line,
-        };
+        let line = strip_sfz_comment(line);
         let bytes = line.as_bytes();
         let mut from = 0;
         while let Some(pos) = line[from..].find("sample=") {
@@ -125,6 +137,25 @@ mod tests {
         assert_eq!(
             sfz_sample_refs("// sample=notreal.flac\n<region> sample=real.flac"),
             vec!["real.flac".to_string()]
+        );
+    }
+
+    #[test]
+    fn sfz_double_slash_in_path_is_not_comment() {
+        // A duplicate slash inside a sample path must NOT be treated as a
+        // comment; the full path is preserved (normalize_rel_path collapses it).
+        assert_eq!(
+            sfz_sample_refs("<region> sample=Balafon Samples//XFBalafon 01 G2.flac"),
+            vec!["Balafon Samples//XFBalafon 01 G2.flac".to_string()]
+        );
+        assert_eq!(
+            normalize_rel_path("Balafon Samples//XFBalafon 01 G2.flac"),
+            "Balafon Samples/XFBalafon 01 G2.flac"
+        );
+        // A real trailing comment is still stripped.
+        assert_eq!(
+            sfz_sample_refs("<region> sample=x.flac // comment"),
+            vec!["x.flac".to_string()]
         );
     }
 }

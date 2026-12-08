@@ -102,7 +102,7 @@ Direct 61, Master 44. Arp enabled: 33 presets.
 |---|---|---|---|
 | Wavetables | 191 (217 raw) | 191/191 | leading `/`/`//` variants normalize |
 | Samples | 100 | 100/100 | FLAC under `Samples/` |
-| SFZ sample refs | 2709 normalized (3192 raw) | 2709/2709 | `sample=` runs to end-of-line or next opcode (spaces kept, `//` comments stripped); refs relative to the SFZ's own dir at ANY depth under `Multisamples/`, incl. `../../../../Samples/...` crossovers; duplicate-slash variants normalize |
+| SFZ sample refs | 3192 | 3192/3192 | `sample=` runs to end-of-line or next opcode (spaces kept); `//` stripped only at a token boundary (a `//` inside a path is a duplicate slash, normalized — not a comment); refs relative to the SFZ's own dir at ANY depth under `Multisamples/`, incl. `../../../../Samples/...` crossovers |
 | IRs | 75 | 75/75 | `Factory/Medium/maze.flac` → actual `Maze.flac`: **case-insensitive filename fallback required** |
 
 ## Findings that bind implementation
