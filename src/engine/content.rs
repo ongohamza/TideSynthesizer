@@ -462,6 +462,140 @@ pub fn parse_sfz(text: &str) -> SfzInstrument {
     SfzInstrument { regions }
 }
 
+// ---- Sample/IR loaders + registry resolve API ----
+
+/// Decode interleaved PCM16/24 or float32 (all channels) to f32.
+fn decode_interleaved_f32(data: &[u8], af: u16, bits: u16, channels: u16) -> Result<Vec<f32>, ContentError> {
+    let ch = (channels.max(1)) as usize;
+    let mut out = Vec::new();
+    let push16 = |out: &mut Vec<f32>, fr: &[u8], c: usize| {
+        out.push(i16::from_le_bytes([fr[2 * c], fr[2 * c + 1]]) as f32 / 32768.0);
+    };
+    match (af, bits) {
+        (1, 16) => {
+            for fr in data.chunks_exact(2 * ch) {
+                for c in 0..ch { push16(&mut out, fr, c); }
+            }
+        }
+        (1, 24) => {
+            for fr in data.chunks_exact(3 * ch) {
+                for c in 0..ch {
+                    let b = &fr[3 * c..3 * c + 3];
+                    let mut v = (b[0] as i32) | ((b[1] as i32) << 8) | ((b[2] as i32) << 16);
+                    if b[2] & 0x80 != 0 { v |= !0xFF_FFFF; }
+                    out.push(v as f32 / 8_388_608.0);
+                }
+            }
+        }
+        (3, 32) => {
+            for fr in data.chunks_exact(4 * ch) {
+                for c in 0..ch {
+                    out.push(f32::from_le_bytes([fr[4 * c], fr[4 * c + 1], fr[4 * c + 2], fr[4 * c + 3]]));
+                }
+            }
+        }
+        _ => return Err(ContentError::Format(format!("unsupported wav format af={af} bits={bits}"))),
+    }
+    Ok(out)
+}
+
+/// Load a WAV as audio (samples/IRs), all channels interleaved.
+pub fn load_wav_sample(bytes: &[u8]) -> Result<SampleData, ContentError> {
+    let chunks = riff_chunks(bytes)?;
+    let fmt = chunks.iter().find(|(id, _)| id == b"fmt ").map(|(_, d)| *d)
+        .ok_or_else(|| ContentError::Format("no fmt chunk".into()))?;
+    if fmt.len() < 16 {
+        return Err(ContentError::Format("short fmt chunk".into()));
+    }
+    let af = u16le(&fmt[0..2]);
+    let channels = u16le(&fmt[2..4]);
+    let sample_rate = u32le(&fmt[4..8]);
+    let bits = u16le(&fmt[14..16]);
+    let data = chunks.iter().find(|(id, _)| id == b"data").map(|(_, d)| *d)
+        .ok_or_else(|| ContentError::Format("no data chunk".into()))?;
+    let samples = decode_interleaved_f32(data, af, bits, channels)?;
+    if samples.len() > MAX_SAMPLE_FRAMES * channels.max(1) as usize {
+        return Err(ContentError::Format("wav too long".into()));
+    }
+    Ok(SampleData { sample_rate, channels: channels.clamp(1, 8) as u8, samples })
+}
+
+/// Load audio by extension (.flac → claxon, .wav → RIFF).
+fn load_audio(path: &Path, bytes: &[u8]) -> Result<SampleData, ContentError> {
+    match path.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).as_deref() {
+        Some("flac") => load_flac(bytes),
+        Some("wav") => load_wav_sample(bytes),
+        _ => Err(ContentError::Format(format!("unsupported audio extension: {}", path.display()))),
+    }
+}
+
+impl ContentRegistry {
+    fn read_file(&self, path: &Path) -> Result<Vec<u8>, ContentError> {
+        std::fs::read(path).map_err(|e| ContentError::Io(e.to_string()))
+    }
+
+    /// Resolve + load a wavetable (cached, off-RT).
+    pub fn resolve_wt(&self, rel: &str) -> Result<Arc<WtTable>, ContentError> {
+        let key = normalize_rel_path(rel).to_lowercase();
+        if let Some(c) = self.wt_cache.lock().unwrap().get(&key) {
+            return Ok(c);
+        }
+        let path = self.resolve_wt_path(rel)?;
+        let bytes = self.read_file(&path)?;
+        let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let wt = Arc::new(load_wav_wt(&bytes, &name)?);
+        self.wt_cache.lock().unwrap().insert(key, wt.clone());
+        Ok(wt)
+    }
+
+    fn resolve_audio_cached(
+        &self,
+        cache: &Mutex<Cache<Arc<SampleData>>>,
+        path: PathBuf,
+        rel: &str,
+    ) -> Result<Arc<SampleData>, ContentError> {
+        let key = normalize_rel_path(rel).to_lowercase();
+        if let Some(c) = cache.lock().unwrap().get(&key) {
+            return Ok(c);
+        }
+        let bytes = self.read_file(&path)?;
+        let sd = Arc::new(load_audio(&path, &bytes)?);
+        cache.lock().unwrap().insert(key, sd.clone());
+        Ok(sd)
+    }
+
+    /// Resolve + load a sample (Samples area; cached).
+    pub fn resolve_sample(&self, rel: &str) -> Result<Arc<SampleData>, ContentError> {
+        let path = self.resolve_sample_path(rel)?;
+        self.resolve_audio_cached(&self.sample_cache, path, rel)
+    }
+
+    /// Resolve + load a convolution IR (Impulses area; cached).
+    pub fn resolve_ir(&self, rel: &str) -> Result<Arc<SampleData>, ContentError> {
+        let path = self.resolve_ir_path(rel)?;
+        self.resolve_audio_cached(&self.sample_cache, path, rel)
+    }
+
+    /// Resolve + load an SFZ region sample (any-depth Multisamples/Samples).
+    pub fn resolve_sfz_sample(&self, rel: &str) -> Result<Arc<SampleData>, ContentError> {
+        let path = self.resolve_sfz_sample_path(rel)?;
+        self.resolve_audio_cached(&self.sample_cache, path, rel)
+    }
+
+    /// Resolve + parse an SFZ instrument (cached).
+    pub fn resolve_sfz(&self, rel: &str) -> Result<Arc<SfzInstrument>, ContentError> {
+        let key = normalize_rel_path(rel).to_lowercase();
+        if let Some(c) = self.sfz_cache.lock().unwrap().get(&key) {
+            return Ok(c);
+        }
+        let path = self.resolve_sfz_path(rel)?;
+        let text = std::fs::read_to_string(&path).map_err(|e| ContentError::Io(e.to_string()))?;
+        let inst = Arc::new(parse_sfz(&text));
+        self.sfz_cache.lock().unwrap().insert(key, inst.clone());
+        Ok(inst)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -728,5 +862,57 @@ mod tests {
         assert_eq!(inst.regions[0].hikey, 60);
         assert_eq!(inst.regions[0].pitch_keycenter, 60);
         assert_eq!(inst.regions[0].sample, "My Sample.flac");
+    }
+
+    #[test]
+    fn resolve_wt_loads_and_caches() {
+        let r = TempRoot::new("wtload");
+        let mut data = Vec::new();
+        for _ in 0..2 {
+            for i in 0..2048 { data.extend_from_slice(&(i as f32 / 2048.0).to_le_bytes()); }
+        }
+        r.file("Tables/Analog/Test.wav", &wav_bytes(3, 32, 1, &data, Some(2048)));
+        let reg = ContentRegistry::new(r.path());
+        let a = reg.resolve_wt("Analog/Test.wav").unwrap();
+        assert_eq!(a.frames.len(), 2);
+        assert_eq!(a.name, "Test");
+        let b = reg.resolve_wt("analog/test.wav").unwrap();
+        assert!(Arc::ptr_eq(&a, &b), "second resolve hits cache");
+    }
+
+    #[test]
+    fn resolve_sample_and_ir_flac() {
+        let r = TempRoot::new("samp");
+        r.file("Samples/Factory/kick.flac", FLAC_FIXTURE);
+        r.file("Impulses/Factory/hall.flac", FLAC_FIXTURE);
+        let reg = ContentRegistry::new(r.path());
+        let s = reg.resolve_sample("Factory/kick.flac").unwrap();
+        assert_eq!(s.samples.len(), 64);
+        assert_eq!(s.sample_rate, 44100);
+        let ir = reg.resolve_ir("Factory/hall.flac").unwrap();
+        assert_eq!(ir.samples.len(), 64);
+    }
+
+    #[test]
+    fn resolve_sfz_sample_any_depth_and_instrument() {
+        let r = TempRoot::new("sfzload");
+        r.file("Multisamples/Factory/Keys/Pack Samples/note.flac", FLAC_FIXTURE);
+        r.file("Multisamples/Factory/Keys/inst.sfz",
+            b"<region> key=60 sample=Pack Samples/note.flac\n");
+        let reg = ContentRegistry::new(r.path());
+        let s = reg.resolve_sfz_sample("Pack Samples/note.flac").unwrap();
+        assert_eq!(s.samples.len(), 64);
+        let inst = reg.resolve_sfz("Factory/Keys/inst.sfz").unwrap();
+        assert_eq!(inst.regions.len(), 1);
+        assert_eq!(inst.regions[0].sample, "Pack Samples/note.flac");
+    }
+
+    #[test]
+    fn resolve_missing_badge_error() {
+        let r = TempRoot::new("missload");
+        let reg = ContentRegistry::new(r.path());
+        assert!(matches!(reg.resolve_wt("Nope.wav"), Err(ContentError::Missing(_))));
+        assert!(matches!(reg.resolve_sample("Nope.flac"), Err(ContentError::Missing(_))));
+        assert!(matches!(reg.resolve_sfz_sample("Nope.flac"), Err(ContentError::Missing(_))));
     }
 }
