@@ -371,3 +371,10 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
 - **Rulings**: v2 incremental module migration (one owner per field); appended performance
   params staged to wiring phases (none inert in P2a); PatchSlot replaces arc_swap for
   hard-RT safety. Next: P2b content registry.
+- **Final-review fix pass** (0 Critical, 5 Important): tempo telemetry now publishes the
+  audible fallback (was 0 sentinel); `PatchDoc::sanitize` guards persisted state (tempo
+  clamp, invalid-curve drop); GUI Save merges the persisted doc (no silent curve/bank/tempo
+  loss); `set_doc` holds the doc lock across render-swap + write (no doc↔render desync);
+  PatchSlot store is retain-then-publish (panic-safe). Tracked for P2b: off-RT grace-period
+  reclamation of PatchSlot retention (unbounded under automated cycling). 284/284 unit;
+  all gates re-verified green.
