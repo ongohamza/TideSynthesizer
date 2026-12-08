@@ -32,24 +32,24 @@ use filter::FilterMode;
 use modulation::LfoShape;
 
 /// Non-param patch state persisted via `#[persist]`. Couples the document with
-/// the engine's RenderPatch ArcSwap so a preset load / state restore rebuilds
+/// the engine's RenderPatch slot so a preset load / state restore rebuilds
 /// the immutable snapshot off-RT. The Mutex is touched ONLY off-RT (GUI/state);
-/// the audio path reads the ArcSwap lock-free, never the Mutex.
+/// the audio path reads the slot lock-free, never the Mutex.
 pub struct PatchState {
     doc: Mutex<patch::PatchDoc>,
-    render: Arc<arc_swap::ArcSwap<engine::render_patch::RenderPatch>>,
+    render: Arc<engine::render_patch::PatchSlot>,
 }
 impl Default for PatchState {
     fn default() -> Self {
         let doc = patch::PatchDoc::default();
-        let render = Arc::new(arc_swap::ArcSwap::new(
+        let render = Arc::new(engine::render_patch::PatchSlot::new(
             engine::render_patch::RenderPatch::from_doc(&doc),
         ));
         Self { doc: Mutex::new(doc), render }
     }
 }
 impl PatchState {
-    pub fn render_handle(&self) -> Arc<arc_swap::ArcSwap<engine::render_patch::RenderPatch>> {
+    pub fn render_handle(&self) -> Arc<engine::render_patch::PatchSlot> {
         self.render.clone()
     }
     pub fn doc(&self) -> patch::PatchDoc {
@@ -764,7 +764,7 @@ impl Default for Tide {
         );
         let controls: Arc<Controls> = Arc::default();
         let mut engine = engine::Engine::with_banks(engine::wavetables::registry(), 48000.);
-        // Share one patch ArcSwap between the engine (RT reader) and the
+        // Share one patch slot between the engine (RT reader) and the
         // GUI/state writer (Controls.patch_state). Off-RT bind + warm-up.
         engine.bind_patch(controls.patch_state.render_handle());
         Self {
@@ -1369,6 +1369,16 @@ mod p2a_state_tests {
         assert_eq!(v2.bank_id, patch::TUNED_BANK);
         assert_eq!(v2.params.tempo_fallback, 100.0);
         assert!((v2.params.shape - t.controls.shape.value()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn v1_state_without_patch_field_loads_default_doc() {
+        // Legacy host state carries params only (no "tide_patch" field): the
+        // document stays at its neutral default and the render snapshot too.
+        let c = Controls::default();
+        c.deserialize_fields(&std::collections::BTreeMap::new());
+        assert_eq!(c.patch_state.doc(), patch::PatchDoc::default());
+        assert_eq!(c.patch_state.render_handle().load().tempo_fallback, 120.0);
     }
 }
 

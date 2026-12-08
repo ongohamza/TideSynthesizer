@@ -8,8 +8,52 @@
 //! are carried for P3+ and are not read on the RT path yet.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 use crate::patch::{ContentRefs, PatchV2, SEED_BANK};
+
+/// RT-safe immutable snapshot slot. Writers `store()` off-RT; readers `load()`
+/// lock-free on the audio thread. Every stored snapshot is RETAINED for the
+/// slot's lifetime, so a reader's Arc clone is never the last reference and its
+/// drop never deallocates on the RT thread (zero heap ops under churn). Retired
+/// snapshots are freed only when the slot drops (off-RT teardown). Preset swaps
+/// are user-driven and infrequent, so retention is bounded by the session's
+/// swap count (each snapshot is tiny). This replaces arc_swap, whose debt-based
+/// readers reclaim retired values on the reader thread (measured RT deallocs).
+pub struct PatchSlot {
+    ptr: AtomicPtr<RenderPatch>,
+    retain: std::sync::Mutex<Vec<Arc<RenderPatch>>>,
+}
+
+impl PatchSlot {
+    pub fn new(rp: Arc<RenderPatch>) -> Self {
+        let ptr = Arc::as_ptr(&rp) as *mut RenderPatch;
+        Self { ptr: AtomicPtr::new(ptr), retain: std::sync::Mutex::new(vec![rp]) }
+    }
+
+    /// RT read: clone the current snapshot Arc (atomic increment). The retention
+    /// list always holds a reference, so this clone's drop is never the last
+    /// ref → no deallocation on the RT thread. No lock, no allocation.
+    pub fn load(&self) -> Arc<RenderPatch> {
+        let p = self.ptr.load(Ordering::Acquire);
+        // SAFETY: `p` is a live `Arc<RenderPatch>` pointer retained in `retain`
+        // for the entire lifetime of `self`; it is never freed while `self`
+        // lives. Incrementing then reconstructing mirrors `Arc::clone`.
+        unsafe {
+            Arc::increment_strong_count(p);
+            Arc::from_raw(p)
+        }
+    }
+
+    /// Off-RT swap: publish the new pointer and retain its Arc. Previously
+    /// stored snapshots stay alive (readers may still hold clones); they are
+    /// freed only on slot drop.
+    pub fn store(&self, rp: Arc<RenderPatch>) {
+        let p = Arc::as_ptr(&rp) as *mut RenderPatch;
+        self.ptr.store(p, Ordering::Release);
+        self.retain.lock().unwrap().push(rp);
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct RenderPatch {

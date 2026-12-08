@@ -252,7 +252,7 @@ pub struct Engine {
     /// 16-step ARP pattern (packed on|note|vel), copied from GUI atomics per callback.
     arp_pattern: [u32; 16],
     /// Immutable patch snapshot, swapped off-RT (GUI/state), read lock-free here.
-    patch: Arc<arc_swap::ArcSwap<render_patch::RenderPatch>>,
+    patch: Arc<render_patch::PatchSlot>,
 }
 
 impl Engine {
@@ -291,11 +291,9 @@ impl Engine {
             motion_lfo: modulation::Lfo::default(),
             banks,
             arp_pattern: [0; 16],
-            patch: Arc::new(arc_swap::ArcSwap::from_pointee(render_patch::RenderPatch::default())),
+            patch: Arc::new(render_patch::PatchSlot::new(Arc::new(render_patch::RenderPatch::default()))),
         };
-        // Warm up the arc_swap thread-local debt slot off-RT so the first
-        // armed RT load on this thread is allocation-free. (The audio thread
-        // initializes its own slot on its first callback — one-time, benign.)
+        // Touch the slot once off-RT (retention is initialized in new()).
         let _ = e.patch.load();
         e
     }
@@ -310,15 +308,14 @@ impl Engine {
         self.patch.store(rp);
     }
 
-    /// Shared handle to the patch ArcSwap (for the GUI/state writer side).
-    pub fn share_patch(&self) -> Arc<arc_swap::ArcSwap<render_patch::RenderPatch>> {
+    /// Shared handle to the patch slot (for the GUI/state writer side).
+    pub fn share_patch(&self) -> Arc<render_patch::PatchSlot> {
         self.patch.clone()
     }
 
-    /// Bind the engine to an externally-owned patch ArcSwap (off-RT), so the
-    /// GUI/state writer and the engine share one snapshot source. Warms the
-    /// arc_swap thread-local debt on the calling thread.
-    pub fn bind_patch(&mut self, p: Arc<arc_swap::ArcSwap<render_patch::RenderPatch>>) {
+    /// Bind the engine to an externally-owned patch slot (off-RT), so the
+    /// GUI/state writer and the engine share one snapshot source.
+    pub fn bind_patch(&mut self, p: Arc<render_patch::PatchSlot>) {
         self.patch = p;
         let _ = self.patch.load();
     }
@@ -615,8 +612,8 @@ impl Engine {
 
     pub fn process_sample(&mut self, sc: &SampleControls) -> [f32; 2] {
         // Resolve tempo: host transport (sc.tempo > 0) or the immutable patch
-        // fallback. Narrow-scope arc_swap guard: extract the Copy value and drop
-        // the guard before any &mut self call (RT-safe, no heap).
+        // fallback. Narrow-scope slot load: extract the Copy value; the Arc clone
+        // drops immediately (never the last ref -> no RT dealloc).
         let tempo_fb = self.patch.load().tempo_fallback;
         let tempo = if sc.tempo > 0.0 { sc.tempo } else { tempo_fb };
         // ENV power off => fixed 2ms attack / 20ms release gate (cannot stick).
@@ -1122,6 +1119,51 @@ mod render_patch_tests {
         for _ in 0..4096 { let _ = e.process_sample(&sc)[0]; }
         let n = crate::rt_guard::disarm_and_count();
         assert_eq!(n, 0, "RenderPatch load performed {n} heap ops on RT");
+    }
+
+    #[test]
+    fn preset_churn_during_render_no_heap() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
+        let handle = e.share_patch();
+        e.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        let sc = base_sc(); // tempo=120 (>0): fallback swaps don't alter sound
+        let _ = e.process_sample(&sc); // warm render-thread debt slot
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let writer = std::thread::spawn(move || {
+            let mut i = 0u32;
+            while !stop2.load(Ordering::Relaxed) {
+                let mut p = PatchV2::from_v1(&Patch::default());
+                p.params.tempo_fallback = 120.0 + (i % 3) as f32;
+                handle.store(render_patch::RenderPatch::from_v2(&p));
+                i = i.wrapping_add(1);
+                std::thread::yield_now();
+            }
+        });
+        crate::rt_guard::arm();
+        for _ in 0..20000 { let _ = e.process_sample(&sc)[0]; }
+        let n = crate::rt_guard::disarm_and_count();
+        stop.store(true, Ordering::Relaxed);
+        writer.join().unwrap();
+        assert_eq!(n, 0, "concurrent RenderPatch churn caused {n} heap ops on RT");
+    }
+
+    #[test]
+    fn held_note_survives_render_patch_swap() {
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
+        e.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        let sc = base_sc();
+        for _ in 0..100 { e.process_sample(&sc); }
+        assert_eq!(e.active_count(), 1);
+        let mut p = PatchV2::from_v1(&Patch::default());
+        p.params.tempo_fallback = 90.0;
+        e.set_render_patch(render_patch::RenderPatch::from_v2(&p));
+        for _ in 0..100 { e.process_sample(&sc); }
+        assert_eq!(e.active_count(), 1, "held note must survive a patch swap");
+        e.stop_note(Some(69), Some(0), None, false, 180.);
+        for _ in 0..20000 { e.process_sample(&sc); }
+        assert_eq!(e.active_count(), 0, "no stuck note after release");
     }
 }
 
