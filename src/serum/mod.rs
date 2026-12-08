@@ -98,6 +98,7 @@ pub fn parse(bytes: &[u8]) -> Result<SerumPreset, SerumError> {
     if n != declared {
         return Err(SerumError::Size);
     }
+    cbor_budget(&buf)?;
     let value: ciborium::Value = ciborium::from_reader(&buf[..]).map_err(|_| SerumError::Cbor)?;
     let entries = match value {
         ciborium::Value::Map(m) => m,
@@ -169,6 +170,105 @@ fn text_key(k: ciborium::Value) -> Result<String, SerumError> {
     match k {
         ciborium::Value::Text(s) => Ok(s),
         _ => Err(SerumError::Cbor),
+    }
+}
+
+/// Linear pre-scan budget: bound IR node count and nesting depth BEFORE
+/// deserialization (a small compressed payload can otherwise amplify into
+/// gigabytes of Value/PVal nodes). Serum writes definite-length CBOR only;
+/// indefinite forms and break codes are rejected. Stops after the first
+/// top-level value (trailing bytes stay lenient, matching ciborium).
+fn cbor_budget(buf: &[u8]) -> Result<(), SerumError> {
+    const MAX_ITEMS: usize = 1_000_000;
+    const MAX_DEPTH: usize = 64;
+    let mut pos = 0usize;
+    let mut items = 0usize;
+    let mut stack: Vec<u64> = Vec::new();
+    loop {
+        while stack.last() == Some(&0) {
+            stack.pop();
+        }
+        if stack.is_empty() && items > 0 {
+            return Ok(());
+        }
+        if pos >= buf.len() {
+            return Err(SerumError::Cbor);
+        }
+        if let Some(top) = stack.last_mut() {
+            *top -= 1;
+        }
+        items += 1;
+        if items > MAX_ITEMS {
+            return Err(SerumError::TooLarge);
+        }
+        let b = buf[pos];
+        pos += 1;
+        let mt = b >> 5;
+        let ai = b & 31;
+        if mt == 7 {
+            let skip = match ai {
+                20..=22 => 0,
+                25 => 2,
+                26 => 4,
+                27 => 8,
+                _ => return Err(SerumError::Cbor),
+            };
+            if buf.len() - pos < skip {
+                return Err(SerumError::Cbor);
+            }
+            pos += skip;
+            continue;
+        }
+        if ai == 31 {
+            return Err(SerumError::Cbor);
+        }
+        let n: u64 = match ai {
+            0..=23 => ai as u64,
+            24 => {
+                if pos >= buf.len() {
+                    return Err(SerumError::Cbor);
+                }
+                let v = buf[pos] as u64;
+                pos += 1;
+                v
+            }
+            25 | 26 | 27 => {
+                let w = match ai {
+                    25 => 2,
+                    26 => 4,
+                    _ => 8,
+                };
+                if buf.len() - pos < w {
+                    return Err(SerumError::Cbor);
+                }
+                let mut tmp = [0u8; 8];
+                tmp[8 - w..].copy_from_slice(&buf[pos..pos + w]);
+                pos += w;
+                u64::from_be_bytes(tmp)
+            }
+            _ => return Err(SerumError::Cbor),
+        };
+        match mt {
+            0 | 1 => {}
+            2 | 3 => {
+                if n > (buf.len() - pos) as u64 {
+                    return Err(SerumError::Cbor);
+                }
+                pos += n as usize;
+            }
+            4 | 5 | 6 => {
+                if stack.len() >= MAX_DEPTH {
+                    return Err(SerumError::TooLarge);
+                }
+                let children = match mt {
+                    4 => n,
+                    5 => n.saturating_mul(2),
+                    _ => 1,
+                };
+                stack.push(children);
+            }
+            _ => return Err(SerumError::Cbor),
+        }
     }
 }
 
@@ -474,6 +574,102 @@ mod tests {
         let cut = &cbor[..cbor.len() - 2];
         let b = fixtures::preset(meta(), cut);
         assert_eq!(parse(&b).unwrap_err(), SerumError::Cbor);
+    }
+
+    #[test]
+    fn rejects_ir_amplification_bomb() {
+        let mut cbor = vec![0x9A];
+        cbor.extend_from_slice(&1_000_001u32.to_be_bytes());
+        cbor.extend(std::iter::repeat(0x00).take(1_000_001));
+        let b = fixtures::preset(meta(), &cbor);
+        assert_eq!(parse(&b).unwrap_err(), SerumError::TooLarge);
+    }
+
+    #[test]
+    fn rejects_excessive_nesting() {
+        let mut cbor = Vec::new();
+        for _ in 0..70 {
+            cbor.push(0x81);
+        }
+        cbor.push(0x00);
+        let b = fixtures::preset(meta(), &cbor);
+        assert_eq!(parse(&b).unwrap_err(), SerumError::TooLarge);
+    }
+
+    #[test]
+    fn rejects_integer_overflow() {
+        let cbor = fixtures::map(&[(
+            "M0",
+            fixtures::map(&[(
+                "plainParams",
+                fixtures::map(&[("k", fixtures::uint(u64::MAX))]),
+            )]),
+        )]);
+        assert_eq!(
+            parse(&fixtures::preset(meta(), &cbor)).unwrap_err(),
+            SerumError::Cbor
+        );
+    }
+
+    #[test]
+    fn rejects_declared_zero_with_payload() {
+        let cbor = minimal_cbor();
+        let b = fixtures::preset_raw(meta(), &cbor, 0, 2);
+        assert_eq!(parse(&b).unwrap_err(), SerumError::Size);
+    }
+
+    #[test]
+    fn rejects_empty_payload() {
+        let b = fixtures::preset(meta(), &[]);
+        assert_eq!(parse(&b).unwrap_err(), SerumError::Cbor);
+    }
+
+    #[test]
+    fn rejects_non_text_map_key() {
+        let cbor = vec![0xA1, 0x01, 0x00];
+        assert_eq!(
+            parse(&fixtures::preset(meta(), &cbor)).unwrap_err(),
+            SerumError::Cbor
+        );
+    }
+
+    #[test]
+    fn rejects_wrong_type_plain_params() {
+        let cbor = fixtures::map(&[(
+            "M0",
+            fixtures::map(&[("plainParams", fixtures::uint(5))]),
+        )]);
+        assert_eq!(
+            parse(&fixtures::preset(meta(), &cbor)).unwrap_err(),
+            SerumError::Cbor
+        );
+    }
+
+    #[test]
+    fn duplicate_module_keys_last_wins() {
+        let e1 = fixtures::map(&[(
+            "plainParams",
+            fixtures::map(&[("k", fixtures::f64v(0.1))]),
+        )]);
+        let e2 = fixtures::map(&[(
+            "plainParams",
+            fixtures::map(&[("k", fixtures::f64v(0.9))]),
+        )]);
+        let mut cbor = vec![0xA2];
+        cbor.extend(fixtures::text("Env0"));
+        cbor.extend(e1);
+        cbor.extend(fixtures::text("Env0"));
+        cbor.extend(e2);
+        let p = parse(&fixtures::preset(meta(), &cbor)).unwrap();
+        assert_eq!(p.modules["Env0"].f32("k", 0.0), 0.9);
+    }
+
+    #[test]
+    fn trailing_bytes_after_value_lenient() {
+        let mut cbor = minimal_cbor();
+        cbor.extend_from_slice(&[0xFF, 0xFF, 0xFF]);
+        let b = fixtures::preset(meta(), &cbor);
+        assert!(parse(&b).is_ok());
     }
 
     #[test]

@@ -24,9 +24,12 @@ fn head(major: u8, n: u64) -> Vec<u8> {
     } else if n <= u16::MAX as u64 {
         let b = (n as u16).to_be_bytes();
         vec![mt | 25, b[0], b[1]]
-    } else {
+    } else if n <= u32::MAX as u64 {
         let b = (n as u32).to_be_bytes();
         vec![mt | 26, b[0], b[1], b[2], b[3]]
+    } else {
+        let b = n.to_be_bytes();
+        vec![mt | 27, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]
     }
 }
 

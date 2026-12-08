@@ -336,4 +336,9 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
 - **Verification**: 258/258 unit (+1 ignored corpus); gate 7/0/0; playback EXIT=0; Linux
   validator 36/0/8; Wine validator 35/0/9; GUI 40/40, 8/8, input exit=0/0 FAIL, 4/4, 4/4,
   2/2, 2/2; native release + windows-gnu cross rebuilt. Parser not yet engine-wired (P2).
-- Commits 889d743, 5995b98, 08a257e, 3f3996d, 4bc8b41. Next: P2a patch-driven core.
+- **Final-review fix pass**: Critical IR-amplification bomb (2 KB preset → 4 GB RSS) fixed
+  with a linear CBOR pre-scan budget (≤1M items, ≤64 depth, definite-length only) before
+  deserialization; 9 hostile-input cases pinned as tests (bomb, nesting, i64 overflow,
+  declared-zero, empty payload, non-text keys, wrong-type plainParams, duplicate-key
+  last-wins, trailing-byte leniency). Fixture builder gained 64-bit CBOR heads.
+- Commits 889d743, 5995b98, 08a257e, 3f3996d, 4bc8b41, fa6e580 + fix pass. Next: P2a patch-driven core.
