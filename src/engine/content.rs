@@ -381,6 +381,87 @@ pub fn load_wav_wt(bytes: &[u8], name: &str) -> Result<WtTable, ContentError> {
     Ok(WtTable { name: name.to_string(), frames })
 }
 
+// ---- FLAC loader (claxon) ----
+
+/// Decode a FLAC file to interleaved f32 in [-1, 1].
+pub fn load_flac(bytes: &[u8]) -> Result<SampleData, ContentError> {
+    let mut reader = claxon::FlacReader::new(std::io::Cursor::new(bytes))
+        .map_err(|e| ContentError::Format(format!("flac header: {e}")))?;
+    let info = reader.streaminfo();
+    let channels = info.channels.clamp(1, 8) as u8;
+    let bits = info.bits_per_sample.clamp(1, 32);
+    let scale = (1u64 << (bits - 1)) as f32;
+    let cap = MAX_SAMPLE_FRAMES * channels as usize;
+    let mut samples = Vec::new();
+    for s in reader.samples() {
+        let v = s.map_err(|e| ContentError::Format(format!("flac decode: {e}")))?;
+        samples.push(v as f32 / scale);
+        if samples.len() > cap {
+            return Err(ContentError::Format("flac too long".into()));
+        }
+    }
+    Ok(SampleData { sample_rate: info.sample_rate, channels, samples })
+}
+
+// ---- SFZ region parser ----
+
+impl Default for SfzRegion {
+    fn default() -> Self {
+        Self { lokey: 0, hikey: 127, pitch_keycenter: 60, lovel: 0, hivel: 127, sample: String::new() }
+    }
+}
+
+fn parse_sfz_key(v: &str) -> Option<u8> {
+    v.trim().parse::<u8>().ok()
+}
+
+/// Parse SFZ `<region>` zones (key/velocity ranges + sample). `sample=` values
+/// run to end-of-line/next opcode (spaces preserved); `//` comments stripped.
+/// `<group>` global opcodes are not inherited in P2b (zone mapping only).
+pub fn parse_sfz(text: &str) -> SfzInstrument {
+    let mut regions = Vec::new();
+    let mut cur = SfzRegion::default();
+    let mut in_region = false;
+    for raw in text.lines() {
+        let line = raw.split("//").next().unwrap_or("");
+        if line.contains("<region>") {
+            if in_region && !cur.sample.is_empty() {
+                regions.push(std::mem::take(&mut cur));
+            }
+            cur = SfzRegion::default();
+            in_region = true;
+        }
+        if !in_region {
+            continue;
+        }
+        let before = line.split("sample=").next().unwrap_or(line);
+        for token in before.split_whitespace() {
+            if let Some((k, v)) = token.split_once('=') {
+                match k {
+                    "lokey" => cur.lokey = parse_sfz_key(v).unwrap_or(cur.lokey),
+                    "hikey" => cur.hikey = parse_sfz_key(v).unwrap_or(cur.hikey),
+                    "pitch_keycenter" => cur.pitch_keycenter = parse_sfz_key(v).unwrap_or(cur.pitch_keycenter),
+                    "lovel" => cur.lovel = parse_sfz_key(v).unwrap_or(cur.lovel),
+                    "hivel" => cur.hivel = parse_sfz_key(v).unwrap_or(cur.hivel),
+                    "key" => {
+                        if let Some(k) = parse_sfz_key(v) {
+                            cur.lokey = k; cur.hikey = k; cur.pitch_keycenter = k;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(s) = crate::serum::paths::sfz_sample_refs(line).into_iter().next() {
+            cur.sample = s;
+        }
+    }
+    if in_region && !cur.sample.is_empty() {
+        regions.push(cur);
+    }
+    SfzInstrument { regions }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -589,5 +670,63 @@ mod tests {
         assert!(matches!(load_wav_wt(b"not a wav", "T"), Err(ContentError::Format(_))));
         let bad_af = wav_bytes(99, 16, 1, &vec![0; 4096], Some(2048));
         assert!(matches!(load_wav_wt(&bad_af, "T"), Err(ContentError::Format(_))));
+    }
+
+    // Synthetic FLAC: mono 16-bit 44100 Hz, 64 samples of 0.5*sin(2πi/16),
+    // generated once via the `flac` CLI (no Xfer content).
+    const FLAC_FIXTURE: &[u8] = &[
+        102, 76, 97, 67, 0, 0, 0, 34, 16, 0, 16, 0, 0, 0, 78, 0,
+        0, 78, 10, 196, 64, 240, 0, 0, 0, 64, 118, 176, 152, 5, 21, 76,
+        0, 145, 73, 104, 243, 177, 109, 97, 192, 254, 132, 0, 0, 40, 32, 0,
+        0, 0, 114, 101, 102, 101, 114, 101, 110, 99, 101, 32, 108, 105, 98, 70,
+        76, 65, 67, 32, 49, 46, 53, 46, 48, 32, 50, 48, 50, 53, 48, 50,
+        49, 49, 0, 0, 0, 0, 255, 248, 105, 8, 0, 63, 160, 70, 0, 0,
+        24, 125, 45, 64, 59, 32, 180, 28, 45, 128, 26, 231, 139, 0, 173, 220,
+        189, 87, 252, 185, 40, 116, 240, 129, 114, 42, 47, 74, 221, 203, 213, 127,
+        203, 146, 135, 79, 8, 23, 34, 162, 244, 173, 220, 189, 87, 252, 185, 40,
+        116, 240, 129, 114, 42, 47, 74, 221, 203, 213, 127, 203, 146, 135, 79, 8,
+        23, 0, 122, 126,
+    ];
+
+    #[test]
+    fn flac_decodes_to_f32() {
+        let sd = load_flac(FLAC_FIXTURE).unwrap();
+        assert_eq!(sd.sample_rate, 44100);
+        assert_eq!(sd.channels, 1);
+        assert_eq!(sd.samples.len(), 64);
+        assert!(sd.samples[0].abs() < 1e-4);
+        assert!((sd.samples[4] - 0.5).abs() < 1e-3, "i=4 → 0.5·sin(π/2)=0.5, got {}", sd.samples[4]);
+        assert!(matches!(load_flac(b"not flac"), Err(ContentError::Format(_))));
+    }
+
+    #[test]
+    fn sfz_parses_regions() {
+        let text = "<group> amp_veltrack=0 ampeg_release=0.85\n\
+                    <region> hikey=23 pitch_keycenter=21 hivel=41 sample=Baby Grand Samples/XF 04 A-1.flac\n\
+                    <region> lokey=24 hikey=26 pitch_keycenter=24 lovel=42 hivel=69 sample=Baby Grand Samples/XF 05 C0.flac\n";
+        let inst = parse_sfz(text);
+        assert_eq!(inst.regions.len(), 2);
+        let r0 = &inst.regions[0];
+        assert_eq!(r0.hikey, 23);
+        assert_eq!(r0.pitch_keycenter, 21);
+        assert_eq!(r0.hivel, 41);
+        assert_eq!(r0.lovel, 0);
+        assert_eq!(r0.sample, "Baby Grand Samples/XF 04 A-1.flac");
+        let r1 = &inst.regions[1];
+        assert_eq!(r1.lokey, 24);
+        assert_eq!(r1.hikey, 26);
+        assert_eq!(r1.lovel, 42);
+        assert_eq!(r1.hivel, 69);
+        assert_eq!(r1.sample, "Baby Grand Samples/XF 05 C0.flac");
+    }
+
+    #[test]
+    fn sfz_key_opcode_and_comments() {
+        let inst = parse_sfz("// comment sample=ignored.flac\n<region> key=60 sample=My Sample.flac\n");
+        assert_eq!(inst.regions.len(), 1);
+        assert_eq!(inst.regions[0].lokey, 60);
+        assert_eq!(inst.regions[0].hikey, 60);
+        assert_eq!(inst.regions[0].pitch_keycenter, 60);
+        assert_eq!(inst.regions[0].sample, "My Sample.flac");
     }
 }
