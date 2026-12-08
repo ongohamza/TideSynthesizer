@@ -8,6 +8,9 @@
 
 use std::collections::BTreeMap;
 
+pub mod paths;
+pub use paths::{normalize_rel_path, sfz_sample_refs};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SerumError {
     Magic,
