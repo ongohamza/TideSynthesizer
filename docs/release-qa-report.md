@@ -403,3 +403,11 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   gate 7/0/0; playback EXIT=0; validators 36/0/8 + 35/0/9; GUI 40/40, 8/8, input 0-FAIL,
   4/4, 4/4, 2/2, 2/2; protected_ipc 3/3; native lib/standalone/worker + windows-gnu rebuilt.
   Sound unchanged (registry not yet DSP-consumed; P3 wires wavetables). Next: P3.
+- **Final-review fix pass** (1 Critical, 7 Important): committed the claxon dep (HEAD
+  builds clean); `parse_sfz` reuses the token-boundary comment stripper; OOM bounds
+  moved PRE-decode (frame/sample counts from data size, FLAC streaminfo pre-check,
+  256 MiB file-read cap); caches byte-budgeted (256/512/16 MiB) + entry caps; PatchSlot
+  safety docs + `load()` thread contract corrected, epoch AcqRel, held-clone guard test;
+  WT resolution restricted to Tables; index skips symlinks; pcm24 sign-extension pinned.
+  Tracked for P11: base-dir-aware SFZ sample resolution + scanner path-identity check.
+  310/310 unit; corpus 0-missing; all gates re-verified green.
