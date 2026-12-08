@@ -244,3 +244,22 @@ one (same path) to update an existing install; NSIS overwrites in place and pres
 **Verification:** 232/232 standalone; controls 8/8; preset-menu 4/4; input 15/15; visual 40/40;
 Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + installer rebuilt
 (installer SHA-256 bfa7fc4d…). Commits c774a0c, 01e949a, f16a5e7, 8b627a1 + this.
+
+---
+
+## UPDATE — 4 Serum oscillators + joystick + real scopes + optimal scaling (WS1-7)
+
+- **4 oscillators A/B/C/D** with Serum-manual feature set: WT POS smooth morph; unison 1-16
+  (Linear/Super/Exp/Inv/Random; STACK Off/12/12+7/C-12/C-24; WIDTH/DETUNE/BLEND); warp modes
+  Off/Bend±/PWM/Sync/Asym/Mirror/Fold/Distort/FM/AM/RM; phase/pan/level; auto CPU subvoice budget.
+- **Joystick XY** bilinear 4-corner osc mix (center unity), X/Y assignable to LFO1/macros/wheel;
+  persisted in patch. Render-tests: C/D sound, warp distinct, joystick solo/center, LFO-mod mix.
+- **Real scopes**: tall 2D current-frame + 3D receding wavetable surface (current frame highlighted),
+  replacing static ribbons — the sine is now clearly visible.
+- **Optimal scaling**: Palette.scale + responsive auto-fit (per-page design height) × user zoom
+  (50-200%, UI SCALE pills); min window 640×400. At 1280×800 the full 4-osc synth + joystick fits
+  with NO scrollbar; 75%/50% scale uniformly (50% synth may scroll slightly at min scale).
+- **Verification**: 237/237 unit; controls 8/8; input 15/15; preset-menu 4/4; visual 40/40;
+  style 4/4; flicker 2/2; hover 2/2; Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12.
+- **All artifacts rebuilt** (Linux+Windows CLAP/standalone/worker + both installers); SHA256SUMS +
+  SOURCE_REVISION refreshed. Installer SHA-256 7f3d43d8…. Commits 7fa5f0c, c524b4b, d9a40b7, fa07e80 + this.
