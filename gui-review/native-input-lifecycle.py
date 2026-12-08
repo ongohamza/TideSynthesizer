@@ -51,17 +51,17 @@ MIDI_C, MIDI_D, MIDI_E, MIDI_F, MIDI_G = 48, 50, 52, 53, 55
 KB_CSHARP = 184
 KB_CSHARP_Y = 660
 APPEARANCE = (1224, 202)  # "APPEARANCE" button, top-right of the Play page
-BACK = (45, 203)          # "← BACK" at the top of the Settings page
+BACK = (45, 157)          # "← BACK" at the top of the Settings page
 GEAR = (45, 782)          # footer gear icon (toggles Settings)
 SCENE_MIDNIGHT, SCENE_GRAPHITE = 75, 183
-SCENE_Y = 308
+SCENE_Y = 261
 EDITOR_CLICK = (400, 600)
 AUDIO_APPLY = (52, 499)
 # Theme action row, visible after scrolling the settings column down (6 wheel
 # clicks) at 1280x800. User-theme pill sits in the THEME row at the top.
 USER_PILL = (245, 338)
-APPLY_SCROLLED, REVERT_SCROLLED, RESET_SCROLLED = (52, 425), (120, 425), (215, 425)
-IMPORT_SCROLLED, SAVE_SCROLLED, SAVEAS_SCROLLED, EXPORT_SCROLLED = (310, 425), (372, 425), (437, 425), (515, 425)
+APPLY_SCROLLED, REVERT_SCROLLED, RESET_SCROLLED = (52, 475), (120, 475), (215, 475)
+IMPORT_SCROLLED, SAVE_SCROLLED, SAVEAS_SCROLLED, EXPORT_SCROLLED = (310, 475), (372, 475), (437, 475), (515, 475)
 DIALOG_CANCEL, DIALOG_OK = (752, 392), (828, 392)
 
 AMBER = (255, 180, 84)

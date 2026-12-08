@@ -94,19 +94,19 @@ def main():
             # Drag a vertical strip across the filter/env knob row and confirm the
             # readout region changes (a live knob updates its value text).
             # OSC A POSITION knob face ~ (47,400), readout "50%" ~ (47,447).
-            knob_box = (8, 296, 60, 310)
+            knob_box = (30, 258, 75, 272)
             before = shot("knob-before")
-            drag(28, 265, 233)    # drag POSITION knob up
+            drag(52, 250, 225)    # drag POSITION knob up
             after = shot("knob-after")
             diff = region_diff(before, after, knob_box)
             record("knob-drag-changes-readout", diff > 3, f"diff_px={diff}")
             # Regression: releasing OUTSIDE the knob must end the gesture; hovering
             # afterwards without clicking must NOT keep changing the value.
-            move(28, 265); time.sleep(0.08); press(); time.sleep(0.08)
-            move(28, 245); time.sleep(0.05)
+            move(52, 247); time.sleep(0.08); press(); time.sleep(0.08)
+            move(52, 235); time.sleep(0.05)
             move(600, 300); time.sleep(0.08); release(); time.sleep(0.35)
             ra = shot("knob-rel-a")
-            for (x, y) in [(28, 265), (28, 250), (40, 270)]:
+            for (x, y) in [(52, 247), (52, 235), (60, 250)]:
                 move(x, y); time.sleep(0.07)
             rb = shot("knob-rel-b")
             rdiff = region_diff(ra, rb, knob_box)
@@ -115,30 +115,30 @@ def main():
             # Toggle: click a power toggle region (osc A power top-left of osc panel)
             # and confirm ON/OFF text region changes.
             # OSC A POWER toggle dot+ON ~ (28,250).
-            tog_box = (10, 180, 60, 208)
+            tog_box = (10, 138, 60, 165)
             tb = shot("toggle-before")
-            click(17, 190)
+            click(17, 145)
             ta = shot("toggle-after")
             tdiff = region_diff(tb, ta, tog_box)
             record("toggle-click-changes-state", tdiff > 3, f"diff_px={tdiff}")
             # OSC A OCT discrete selector ~ (537,265): click steps the value.
-            oct_box = (540, 194, 556, 208)
+            oct_box = (500, 148, 515, 162)
             ob = shot("oct-before")
-            click(505, 203)
+            click(468, 157)
             oa = shot("oct-after")
             odiff = region_diff(ob, oa, oct_box)
             record("discrete-selector-steps", odiff > 2, f"diff_px={odiff}")
 
             # Header MASTER knob (outside scrollable) ~ (1128,22), readout 60% ~ (1128,64).
-            master_box = (1095, 56, 1170, 72)
+            master_box = (1100, 48, 1160, 62)
             mb = shot("master-before")
-            drag(1115, 28, 8)
+            drag(1130, 22, 6)
             ma = shot("master-after")
             mdiff = region_diff(mb, ma, master_box)
             record("master-knob-drag-outside-scrollable", mdiff > 3, f"diff_px={mdiff}")
 
             # Pitch wheel: bottom-left, left of the keyboard (keyboard C starts x=142).
-            wheel_box = (8, 650, 35, 725)
+            wheel_box = (8, 670, 35, 750)
             wb = shot("wheel-before")
             move(20, 705); time.sleep(0.05); press(); time.sleep(0.1)
             for y in [695, 685, 675, 665]: move(20, y); time.sleep(0.04)
@@ -149,9 +149,9 @@ def main():
 
             # Navigate to FX page via the nav tab and confirm a different page renders.
             fx_before = shot("nav-before")
-            click(192, 106)  # FX tab in the nav strip
+            click(192, 86)  # FX tab in the nav strip
             fx_after = shot("nav-fx")
-            ndiff = region_diff(fx_before, fx_after, (60, 200, 1200, 620))
+            ndiff = region_diff(fx_before, fx_after, (60, 120, 1200, 640))
             record("nav-tab-switches-page", ndiff > 200, f"diff_px={ndiff}")
 
         finally:
