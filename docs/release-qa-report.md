@@ -378,3 +378,28 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   PatchSlot store is retain-then-publish (panic-safe). Tracked for P2b: off-RT grace-period
   reclamation of PatchSlot retention (unbounded under automated cycling). 284/284 unit;
   all gates re-verified green.
+
+---
+
+## UPDATE — Serum 2 parity program P2b: content registry
+
+- **`src/engine/content.rs`**: runtime name-keyed `ContentRegistry` (root + lazily-built
+  per-area `PathIndex` + bounded FIFO caches, all off-RT). Resolution: normalize →
+  exact/suffix match across areas (priority order) → `../`-stripped tail for cross-area
+  refs; case-insensitive; only indexed files within root resolve (no `../` escape).
+- **Loaders**: WAV wavetable (RIFF + `clm ` frame chunk, PCM16/24/float32, full frame
+  depth, resample to 2048, bounded); WAV audio (interleaved); FLAC via `claxon 0.4.3`
+  (i32→f32 by bit depth, bounded); SFZ region parser (key/vel zones, `sample=` to EOL).
+- **API**: `resolve_wt/sample/ir/sfz/sfz_sample` → `Arc<WtTable/SampleData/SfzInstrument>`
+  or `ContentError::{Missing,Io,Format}` (Missing → upstream badge/fallback).
+- **PatchSlot retention reclamation** (P2a carry): epoch-grace — `tick()` per
+  process_sample; `store()` reclaims retired snapshots past 2 epochs with sole reference.
+  Retention now bounded (≤3 under cycling); churn test still 0 RT heap ops.
+- **SFZ `//` comment-boundary fix**: duplicate slashes inside sample paths were truncated
+  as comments (→ directory refs); fixed in `serum/paths.rs` + `corpus_scan.py` to strip
+  `//` only at a token boundary. Corrected corpus sfz refs 2709→3192 (all resolve).
+- **Verification**: 307/307 unit + 2 ignored; real-corpus env-gated test resolves
+  **wt=191 samp=100 sfz=3192 ir=75, 0 missing** (matches scanner) + loads one of each kind;
+  gate 7/0/0; playback EXIT=0; validators 36/0/8 + 35/0/9; GUI 40/40, 8/8, input 0-FAIL,
+  4/4, 4/4, 2/2, 2/2; protected_ipc 3/3; native lib/standalone/worker + windows-gnu rebuilt.
+  Sound unchanged (registry not yet DSP-consumed; P3 wires wavetables). Next: P3.
