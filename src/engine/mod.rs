@@ -688,7 +688,7 @@ impl Engine {
                             None => 0.0,
                         }
                     };
-                    let g = amp * a_gain_eff / na as f32;
+                    let g = amp * a_gain_eff * v.level * v.velocity / na as f32;
                     sum_l += wave * gl * g;
                     sum_r += wave * gr * g;
                     v.phase_a[i] = (v.phase_a[i] + inc).fract();
@@ -711,7 +711,7 @@ impl Engine {
                             None => 0.0,
                         }
                     };
-                    let g = amp * b_gain_eff / nb as f32;
+                    let g = amp * b_gain_eff * v.level * v.velocity / nb as f32;
                     sum_l += wave * gl * g;
                     sum_r += wave * gr * g;
                     v.phase_b[i] = (v.phase_b[i] + inc).fract();
@@ -1463,5 +1463,72 @@ mod prompt15_tests {
             d += (e1.process_sample(&sc)[0] - e2.process_sample(&sc)[0]).abs();
         }
         assert!(d < 1e-9);
+    }
+}
+
+#[cfg(test)]
+mod adsr_render_tests {
+    use super::*;
+
+    fn engine() -> Engine {
+        Engine::new(assets::tables(), assets::warp_grid(), 48000.0)
+    }
+    fn sc() -> SampleControls {
+        let mut s = SampleControls::neutral();
+        s.level = 1.0;
+        s.attack_ms = 100.0;
+        s.decay_ms = 100.0;
+        s.sustain = 0.5;
+        s.release_ms = 100.0;
+        s.env_on = true;
+        s
+    }
+    fn block_rms(e: &mut Engine, s: &SampleControls, n: usize) -> f32 {
+        let mut acc = 0.0f64;
+        for _ in 0..n {
+            let l = e.process_sample(s)[0];
+            acc += (l * l) as f64;
+        }
+        (acc / n as f64).sqrt() as f32
+    }
+
+    #[test]
+    fn attack_fades_in() {
+        let mut e = engine();
+        let s = sc();
+        e.start_note(69, 0, None, 1.0, s.attack_ms, s.sustain, Origin::Host, 0);
+        let early = block_rms(&mut e, &s, 1200);
+        let late = block_rms(&mut e, &s, 1200);
+        assert!(late > early * 1.5, "attack must rise: early={} late={}", early, late);
+    }
+
+    #[test]
+    fn decay_fades_to_sustain() {
+        let mut e = engine();
+        let s = sc();
+        e.start_note(69, 0, None, 1.0, s.attack_ms, s.sustain, Origin::Host, 0);
+        let _ = block_rms(&mut e, &s, 4800); // attack to 1
+        let d_early = block_rms(&mut e, &s, 1200);
+        let _ = block_rms(&mut e, &s, 2400);
+        let d_late = block_rms(&mut e, &s, 1200);
+        assert!(d_late < d_early * 0.8, "decay must fall: early={} late={}", d_early, d_late);
+        // sustain ~0.5 of peak: late decay rms should be ~half of attack-peak rms
+        assert!(d_late > 0.01, "sustain must remain audible: {}", d_late);
+    }
+
+    #[test]
+    fn release_fades_out() {
+        let mut e = engine();
+        let s = sc();
+        e.start_note(69, 0, None, 1.0, s.attack_ms, s.sustain, Origin::Host, 0);
+        let _ = block_rms(&mut e, &s, 4800);
+        let _ = block_rms(&mut e, &s, 4800);
+        e.stop_note(Some(69), None, None, false, s.release_ms);
+        let r_early = block_rms(&mut e, &s, 1200);
+        let _ = block_rms(&mut e, &s, 2400);
+        let r_late = block_rms(&mut e, &s, 1200);
+        assert!(r_late < r_early * 0.2, "release must fade: early={} late={}", r_early, r_late);
+        let tail = block_rms(&mut e, &s, 2400);
+        assert!(tail < 1e-4, "release must reach silence: {}", tail);
     }
 }
