@@ -41,8 +41,8 @@ def region_diff(a, b, box):
     pa, pb = ia.load(), ib.load()
     x0, y0, x1, y1 = box
     n = 0
-    for x in range(x0, x1, 2):
-        for y in range(y0, y1, 2):
+    for x in range(x0, x1):
+        for y in range(y0, y1):
             if sum(abs(pa[x, y][i] - pb[x, y][i]) for i in range(3)) > 40:
                 n += 1
     return n
@@ -94,12 +94,23 @@ def main():
             # Drag a vertical strip across the filter/env knob row and confirm the
             # readout region changes (a live knob updates its value text).
             # OSC A POSITION knob face ~ (47,400), readout "50%" ~ (47,447).
-            knob_box = (15, 495, 95, 512)
+            knob_box = (8, 354, 60, 368)
             before = shot("knob-before")
-            drag(47, 465, 432)    # drag POSITION knob up
+            drag(28, 325, 293)    # drag POSITION knob up
             after = shot("knob-after")
             diff = region_diff(before, after, knob_box)
             record("knob-drag-changes-readout", diff > 3, f"diff_px={diff}")
+            # Regression: releasing OUTSIDE the knob must end the gesture; hovering
+            # afterwards without clicking must NOT keep changing the value.
+            move(28, 325); time.sleep(0.08); press(); time.sleep(0.08)
+            move(28, 305); time.sleep(0.05)
+            move(600, 300); time.sleep(0.08); release(); time.sleep(0.35)
+            ra = shot("knob-rel-a")
+            for (x, y) in [(28, 325), (28, 310), (40, 330)]:
+                move(x, y); time.sleep(0.07)
+            rb = shot("knob-rel-b")
+            rdiff = region_diff(ra, rb, knob_box)
+            record("knob-release-stops-tracking", rdiff == 0, f"drift_px={rdiff}")
 
             # Toggle: click a power toggle region (osc A power top-left of osc panel)
             # and confirm ON/OFF text region changes.
@@ -111,9 +122,9 @@ def main():
             tdiff = region_diff(tb, ta, tog_box)
             record("toggle-click-changes-state", tdiff > 3, f"diff_px={tdiff}")
             # OSC A OCT discrete selector ~ (537,265): click steps the value.
-            oct_box = (425, 266, 460, 290)
+            oct_box = (540, 254, 556, 268)
             ob = shot("oct-before")
-            click(400, 277)
+            click(505, 262)
             oa = shot("oct-after")
             odiff = region_diff(ob, oa, oct_box)
             record("discrete-selector-steps", odiff > 2, f"diff_px={odiff}")

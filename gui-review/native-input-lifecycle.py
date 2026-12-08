@@ -59,7 +59,7 @@ EDITOR_CLICK = (400, 600)
 AUDIO_APPLY = (52, 499)
 # Theme action row, visible after scrolling the settings column down (6 wheel
 # clicks) at 1280x800. User-theme pill sits in the THEME row at the top.
-USER_PILL = (245, 385)
+USER_PILL = (220, 398)
 APPLY_SCROLLED, REVERT_SCROLLED, RESET_SCROLLED = (60, 473), (120, 473), (215, 473)
 IMPORT_SCROLLED, SAVE_SCROLLED, SAVEAS_SCROLLED, EXPORT_SCROLLED = (308, 473), (378, 473), (455, 473), (535, 473)
 DIALOG_CANCEL, DIALOG_OK = (752, 392), (828, 392)

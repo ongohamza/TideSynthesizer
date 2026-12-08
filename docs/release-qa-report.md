@@ -175,3 +175,25 @@ under Wine and is the primary verified build. Both yield equivalent EXE installe
 
 **Limits:** unsigned (SmartScreen warning); Win10+ x64 + admin; Wine test ≠ native Windows
 hardware proof (real-hardware install UNVERIFIED); worker bundled but live Protected not wired.
+
+---
+
+## UPDATE — UI professionalization (knob feel, fit, settings, meters)
+
+- **Knob/wheel gestures:** fixed the release bug (drag kept tracking after mouse-up until the
+  next click) — root cause was `position_in(rect)?` swallowing `ButtonReleased` outside the knob.
+  Now absolute-cursor tracking + unconditional release + `Grabbing` capture. Precision raised to
+  **500px full-scale**, **Shift = ~2000px fine**. Native regression: release outside then hover →
+  0 drift. Same fix for pitch/mod wheels.
+- **Fit without scrolling:** compact density for SYNTH/FX/MOD/ARP (knob 30, macro 42, tighter
+  padding/gaps, smaller scopes, FINE moved to knob row, macros percent readout, compact MOD rows).
+  Verified native screenshots at 1280×800: all four pages fit, **no scrollbar**; scrollable kept as
+  fallback for very small windows. PLAY keeps full density.
+- **Audio settings:** backend/device/channels/rate/buffer pill rows → themed **pick_list dropdowns**
+  (fixed width; long device names truncate; fixes text overflowing button bounds).
+- **L/R meters:** now live from engine telemetry (−60…0 dB → 8 segments, hot top); "NO SIGNAL" only
+  when silent. Verified 0 lit idle → 364 lit holding a note.
+- Harness coordinates recalibrated for the compact layout; added knob-release regression check.
+- **Regression:** 214/214 standalone; visual 40/40; controls 8/8; input/lifecycle 15/15; style 4/4;
+  flicker 2/2; hover 2/2; Linux validator 36/0/8; Wine 35/0/9; gate 7/0/0; playback PASS;
+  installer 12/12. Release candidates + installer rebuilt with the new UI (checksums refreshed).
