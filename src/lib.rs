@@ -1,5 +1,6 @@
 mod dsp;
 mod effects;
+mod fx;
 pub mod engine;
 use engine::modmatrix::{ModDest, ModRouteSample, ModSource};
 mod bank;
