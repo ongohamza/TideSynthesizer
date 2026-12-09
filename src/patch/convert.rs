@@ -100,12 +100,28 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
             _ => None,
         });
         let path = wt.and_then(|w| mtext(w, "relativePathToWT")).unwrap_or("");
-        let is_wt = ty == "kOsc_Wavetable" && !path.is_empty();
+        // Canonical WT token is kOsc_WT (kOsc_Wavetable alias); absent = WT.
+        let is_wt_type = ty == "kOsc_Wavetable" || ty == "kOsc_WT";
+        let is_wt = is_wt_type && !path.is_empty();
         if !is_wt {
-            if ty != "kOsc_Wavetable" {
+            // Detect a sample/granular/spectral/multisample engine even when
+            // kParamType is absent (Serum omits defaults) so it is never silent.
+            let engine = ["SampleOsc", "MultiSampleOsc", "GranularOsc", "SpectralOsc"]
+                .iter()
+                .find_map(|e| {
+                    let m = nested(om, &format!("{e}{i}"))?;
+                    let has_content = m.contains_key("samplePathRelative")
+                        || m.contains_key("embedded_sfz")
+                        || matches!(m.get("plainParams"), Some(PVal::Map(p)) if !p.is_empty());
+                    if has_content { Some(*e) } else { None }
+                });
+            if let Some(e) = engine {
+                cov.push(format!("osc {} {e} engine (P11/P12/P13)", i + 1));
+            } else if !is_wt_type {
                 cov.push(format!("osc {} engine {} (P11/P12/P13)", i + 1, ty));
+            } else if enable {
+                cov.push(format!("osc {} wavetable missing/unresolved", i + 1));
             }
-            // non-WT or missing table: leave this osc off (best-effort)
             match i {
                 0 => params.a_on = false,
                 1 => params.b_on = false,
@@ -116,14 +132,18 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
         let oct = om.f32("kParamOctave", 0.0);
         let semi = om.f32("kParamPitch", 0.0);
         let fine = om.f32("kParamFine", 0.0);
+        // kParamVolume is dB-like (0 = unity; the 808 reference plays at vol 0).
         let gain_db = om.f32("kParamVolume", 0.0);
         let gain = 10.0f32.powf(gain_db / 20.0).clamp(0.0, 2.0);
         let uni = om.f32("kParamUnison", 1.0).clamp(1.0, 16.0) as u8;
         let pan = om.f32("kParamPan", 0.0);
-        let detune_wid = om.f32("kParamDetuneWid", 0.0);
+        // kParamDetune stored = norm^2 (MIT-measured); Tide detune is 0..100 cents.
+        let detune = om.f32("kParamDetune", 0.0).max(0.0).sqrt() * 100.0;
+        if oct.abs() > 2.0 { cov.push(format!("osc {} octave {oct} clamped to ±2 (P10)", i + 1)); }
         let (pos, warp, wmenu, warp2, wmenu2, phase, rphase) = match wt_plain {
             Some(pp) => (
-                mf(pp, "kParamTablePos", 0.5),
+                // WT pos stored on a 1..256 scale (MIT law: stored = 1 + 255*norm).
+                ((mf(pp, "kParamTablePos", 1.0) - 1.0) / 255.0).clamp(0.0, 1.0),
                 mf(pp, "kParamWarp", 0.0),
                 mtext(pp, "kParamWarpMenu").unwrap_or("").to_string(),
                 mf(pp, "kParamWarp2", 0.0),
@@ -131,14 +151,14 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
                 mf(pp, "kParamInitialPhase", 0.0) / 360.0,
                 mf(pp, "kParamRandomPhase", 0.0) > 0.5,
             ),
-            None => (0.5, 0.0, String::new(), 0.0, String::new(), 0.0, false),
+            None => (0.0, 0.0, String::new(), 0.0, String::new(), 0.0, false),
         };
         let wm = warp_mode(&wmenu);
         let wm2 = warp_mode(&wmenu2);
         if !wmenu.is_empty() && wm == 0 { cov.push(format!("osc {} warp {} (P3 tail)", i + 1, wmenu)); }
         let extra = OscExtra {
             warp_mode: wm, unison_mode: 0, stack: 0, width: 0.8,
-            detune: detune_wid.clamp(0.0, 100.0), blend: 0.75,
+            detune: detune.clamp(0.0, 100.0), blend: 0.75,
             phase: phase.clamp(0.0, 1.0), pan: pan.clamp(-1.0, 1.0),
             random_phase: rphase, warp2_mode: wm2, warp2: warp2.clamp(0.0, 1.0),
         };
@@ -149,21 +169,27 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
             0 => {
                 params.a_on = enable; params.a_oct = oct; params.a_semi = semi; params.a_fine = fine;
                 params.a_warp = warp.clamp(0.0, 1.0); params.a_uni = uni; params.a_gain = gain;
-                params.shape = pos.clamp(0.0, 1.0);
+                params.shape = pos;
             }
             1 => {
                 params.b_on = enable; params.b_oct = oct; params.b_semi = semi; params.b_fine = fine;
                 params.b_warp = warp.clamp(0.0, 1.0); params.b_uni = uni; params.b_gain = gain;
-                params.b_position = pos.clamp(0.0, 1.0);
+                params.b_position = pos;
             }
             _ => {
-                osc_c = OscBase { on: enable, oct, semi, fine, bank: 0, pos: pos.clamp(0.0, 1.0), warp: warp.clamp(0.0, 1.0), unison: uni, gain };
+                osc_c = OscBase { on: enable, oct, semi, fine, bank: 0, pos, warp: warp.clamp(0.0, 1.0), unison: uni, gain };
             }
         }
     }
-    // Sub / noise oscillators (Serum 3/4) — not yet implemented.
-    if sp.modules.contains_key("Oscillator3") { cov.push("noise oscillator (P10)".into()); }
-    if sp.modules.contains_key("Oscillator4") { cov.push("sub oscillator (P10)".into()); }
+    // Sub / noise oscillators (Serum 3/4) — note only when actually used.
+    if let Some(o3) = sp.modules.get("Oscillator3") {
+        if o3.f32("kParamEnable", 0.0) > 0.5 || !o3.plain.is_empty() {
+            cov.push("noise oscillator (P10)".into());
+        }
+    }
+    if let Some(o4) = sp.modules.get("Oscillator4") {
+        if !o4.plain.is_empty() { cov.push("sub oscillator (P10)".into()); }
+    }
 
     // Filter 1 (VoiceFilter0). Filter 2 → coverage.
     if let Some(vf) = sp.modules.get("VoiceFilter0") {
@@ -171,11 +197,14 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
         let cutoff = (8.18 * 2697.0f32.powf(freq)).clamp(80.0, 18000.0);
         params.tone = cutoff;
         params.filter_resonance = (vf.f32("kParamReso", 0.0) / 100.0).clamp(0.0, 1.0);
-        params.filter_mode = filter_mode(vf.text("kParamType").unwrap_or("MgL12"));
-        params.filter_drive = (vf.f32("kParamDrive", 0.0) / 24.0).clamp(0.0, 1.0) * 24.0;
+        let ftype = vf.text("kParamType").unwrap_or("MgL12");
+        params.filter_mode = filter_mode(ftype);
+        // kParamDrive stored 0..100 (percent); Tide drive domain 0..24 dB.
+        params.filter_drive = (vf.f32("kParamDrive", 0.0) / 100.0).clamp(0.0, 1.0) * 24.0;
         params.filter_mix = 1.0;
-        if vf.text("kParamType").map(|t| !t.starts_with("MgL") && !t.starts_with('L') && !t.starts_with('H') && !t.starts_with('B')).unwrap_or(false) {
-            cov.push(format!("filter type {} approximated (P6)", vf.text("kParamType").unwrap_or("")));
+        // Tide has 5 filter modes; note any Serum type not exactly representable.
+        if !matches!(ftype, "MgL12" | "MgL24" | "L12" | "L24" | "H12" | "H24" | "B12" | "B24") {
+            cov.push(format!("filter type {ftype} approximated (P6)"));
         }
     }
     if let Some(vf1) = sp.modules.get("VoiceFilter1") {
@@ -184,10 +213,14 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
 
     // Amp envelope (Env0). Envs 1-3 → coverage.
     if let Some(e0) = sp.modules.get("Env0") {
-        params.attack = (e0.f32("kParamAttack", 0.001) * 1000.0).clamp(1.0, 500.0);
+        let atk = e0.f32("kParamAttack", 0.001) * 1000.0;
+        let rel = e0.f32("kParamRelease", 0.18) * 1000.0;
+        if atk > 500.0 { cov.push(format!("amp attack {atk:.0}ms clamped to 500ms (P5)")); }
+        if rel > 1500.0 { cov.push(format!("amp release {rel:.0}ms clamped to 1500ms (P5)")); }
+        params.attack = atk.clamp(1.0, 500.0);
         params.env_decay = (e0.f32("kParamDecay", 0.0) * 1000.0).clamp(0.0, 2000.0);
         params.env_sustain = e0.f32("kParamSustain", 1.0).clamp(0.0, 1.0);
-        params.release = (e0.f32("kParamRelease", 0.18) * 1000.0).clamp(5.0, 1500.0);
+        params.release = rel.clamp(5.0, 1500.0);
     }
     for i in 1..4 {
         if let Some(e) = sp.modules.get(&format!("Env{i}")) {
@@ -197,7 +230,9 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
 
     // LFO 1 (LFO0). LFOs 1-9 → coverage.
     if let Some(l0) = sp.modules.get("LFO0") {
-        params.lfo_hz = l0.f32("kParamRate", 1.0).clamp(0.01, 20.0);
+        let rate = l0.f32("kParamRate", 1.0);
+        if rate > 20.0 { cov.push(format!("LFO1 rate {rate:.1}Hz clamped to 20Hz (P5)")); }
+        params.lfo_hz = rate.clamp(0.01, 20.0);
         params.lfo_sync = l0.f32("kParamBeatSync", 0.0) > 0.5;
         params.lfo_on = true;
     }
@@ -209,9 +244,13 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
 
     // Macros 0-3 → Tide's 4 fixed macros (best-effort). 4-7 → coverage.
     let macro_fields = ["macro_motion", "macro_tone", "macro_space", "macro_texture"];
+    let mut macro_used = false;
     for i in 0..8 {
         if let Some(m) = sp.modules.get(&format!("Macro{i}")) {
-            let v = (m.f32("kParamValue", 0.0) / 100.0).clamp(0.0, 1.0);
+            let raw = m.f32("kParamValue", 0.0);
+            if raw == 0.0 && m.plain.is_empty() { continue; }
+            macro_used = true;
+            let v = (raw / 100.0).clamp(0.0, 1.0);
             if i < 4 {
                 match macro_fields[i] {
                     "macro_motion" => params.macro_motion = v,
@@ -224,9 +263,11 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
             }
         }
     }
-    cov.push("macros are fixed-function approximations (P5 assignable)".into());
+    if macro_used { cov.push("macros are fixed-function approximations (P5 assignable)".into()); }
 
     // Modulation routes: first 8 mappable slots. Rest → coverage.
+    // dest strings live in `extra` (not plainParams); destModuleID selects the
+    // target osc (0=A, 1=B) so B/C routes don't silently modulate A.
     let mut routes = [Route::default(); 8];
     let mut ri = 0;
     let mut dropped_slots = 0;
@@ -237,8 +278,9 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
             _ => 0,
         };
         if src == 0 { continue; }
-        let dest_mod = ms.text("destModuleTypeString").unwrap_or("");
-        let dest_param = ms.text("destModuleParamName").unwrap_or("");
+        let dest_mod = match ms.extra.get("destModuleTypeString") { Some(PVal::Text(s)) => s.as_str(), _ => "" };
+        let dest_param = match ms.extra.get("destModuleParamName") { Some(PVal::Text(s)) => s.as_str(), _ => "" };
+        let dest_id = match ms.extra.get("destModuleID") { Some(PVal::Int(v)) => *v, Some(PVal::Float(v)) => *v as i64, _ => 0 };
         let amount = (ms.f32("kParamAmount", 0.0) / 100.0).clamp(-1.0, 1.0);
         let tsrc: Option<u8> = match src {
             6 => Some(0),                  // LFO1
@@ -246,12 +288,15 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
             25 => Some(1), 26 => Some(2), 27 => Some(3), 28 => Some(4), // macros 1-4
             _ => None,
         };
-        let tdst: Option<u8> = match (dest_mod, dest_param) {
-            ("VoiceFilter", "kParamFreq") => Some(6),   // Cutoff
-            ("VoiceFilter", "kParamReso") => Some(7),   // Res
-            ("Oscillator", "kParamVolume") => Some(4),  // AGain (approx)
-            ("WTOsc", "kParamTablePos") => Some(0),     // APos
-            ("WTOsc", "kParamWarp") => Some(2),         // AWarp
+        let tdst: Option<u8> = match (dest_mod, dest_param, dest_id) {
+            ("VoiceFilter", "kParamFreq", 0) => Some(6),   // Cutoff (filter 1)
+            ("VoiceFilter", "kParamReso", 0) => Some(7),   // Res
+            ("Oscillator", "kParamVolume", 0) => Some(4),  // AGain
+            ("Oscillator", "kParamVolume", 1) => Some(5),  // BGain
+            ("WTOsc", "kParamTablePos", 0) => Some(0),     // APos
+            ("WTOsc", "kParamTablePos", 1) => Some(1),     // BPos
+            ("WTOsc", "kParamWarp", 0) => Some(2),         // AWarp
+            ("WTOsc", "kParamWarp", 1) => Some(3),         // BWarp
             _ => None,
         };
         if let (Some(s), Some(d)) = (tsrc, tdst) {
@@ -350,7 +395,7 @@ mod tests {
     fn convert_maps_osc_pitch_pos_wt() {
         let om = module(
             vec![("kParamOctave", PVal::Float(-1.0)), ("kParamPitch", PVal::Float(4.0)), ("kParamVolume", PVal::Float(0.0))],
-            vec![("WTOsc0", wt_mod("S2 Tables/Digital/Basic OPL.wav", 0.3))],
+            vec![("WTOsc0", wt_mod("S2 Tables/Digital/Basic OPL.wav", 77.5))],
         );
         let sp = preset_with(vec![("Oscillator0", om)]);
         let p = serum_to_patchv2(&sp, "Bass");
@@ -405,6 +450,44 @@ mod tests {
     /// Dev tool: convert the entire local Serum factory corpus to the embedded
     /// Tide bank. Run: TIDE_BUILD_BANK=1 TIDE_SERUM_ROOT=… cargo test … -- --ignored generate_serum_bank
     #[test]
+    fn convert_wt_pos_uses_1_to_256_scale() {
+        let om = module(vec![], vec![("WTOsc0", PVal::Map(BTreeMap::from([
+            ("relativePathToWT".to_string(), PVal::Text("X.wav".into())),
+            ("plainParams".to_string(), PVal::Map(BTreeMap::from([
+                ("kParamTablePos".to_string(), PVal::Float(129.0)),
+            ]))),
+        ])))]);
+        let sp = preset_with(vec![("Oscillator0", om)]);
+        let p = serum_to_patchv2(&sp, "Bass");
+        assert!((p.params.shape - (129.0 - 1.0) / 255.0).abs() < 1e-5, "pos {}", p.params.shape);
+        // absent kParamTablePos → stored default 1 → first frame (pos 0)
+        let om2 = module(vec![], vec![("WTOsc0", PVal::Map(BTreeMap::from([
+            ("relativePathToWT".to_string(), PVal::Text("X.wav".into())),
+        ])))]);
+        let p2 = serum_to_patchv2(&preset_with(vec![("Oscillator0", om2)]), "Bass");
+        assert!(p2.params.shape.abs() < 1e-6);
+    }
+
+    #[test]
+    fn convert_maps_mod_routes_from_extra() {
+        let ms = Module {
+            name: String::new(),
+            plain: BTreeMap::from([("kParamAmount".to_string(), PVal::Float(50.0))]),
+            extra: BTreeMap::from([
+                ("source".to_string(), PVal::List(vec![PVal::Int(6), PVal::Int(0)])),
+                ("destModuleTypeString".to_string(), PVal::Text("VoiceFilter".into())),
+                ("destModuleParamName".to_string(), PVal::Text("kParamFreq".into())),
+                ("destModuleID".to_string(), PVal::Int(0)),
+            ]),
+        };
+        let p = serum_to_patchv2(&preset_with(vec![("ModSlot0", ms)]), "Bass");
+        assert!(p.routes[0].enabled);
+        assert_eq!(p.routes[0].source, 0); // LFO1
+        assert_eq!(p.routes[0].dest, 6); // Cutoff
+        assert!((p.routes[0].depth - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
     #[ignore]
     fn generate_serum_bank() {
         if std::env::var("TIDE_BUILD_BANK").is_err() {
@@ -444,5 +527,36 @@ mod tests {
         eprintln!("wrote {} presets ({} parse fails) to {}", presets.len(), fails, out.display());
         assert_eq!(fails, 0);
         assert!(presets.len() >= 600);
+    }
+
+    /// Corpus-wide conversion invariants (env-gated): guard against the unit
+    /// errors that shipped green before (WT-pos pinned, 0 routes, vol scale).
+    #[test]
+    #[ignore]
+    fn corpus_conversion_invariants() {
+        let root = std::env::var("TIDE_SERUM_ROOT").expect("TIDE_SERUM_ROOT");
+        let factory = std::path::Path::new(&root).join("Presets").join("Factory");
+        let mut mid_pos = 0;
+        let mut total_routes = 0;
+        let mut vol0_unity = 0;
+        let mut stack = vec![factory];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = e.path();
+                if path.is_dir() { stack.push(path); }
+                else if path.extension().map(|x| x == "SerumPreset").unwrap_or(false) {
+                    if let Ok(sp) = crate::serum::parse(&std::fs::read(&path).unwrap()) {
+                        let p = serum_to_patchv2(&sp, "X");
+                        if p.params.shape > 0.01 && p.params.shape < 0.99 { mid_pos += 1; }
+                        total_routes += p.routes.iter().filter(|r| r.enabled).count();
+                        // an enabled osc at stored vol 0 maps to unity gain (~1)
+                        if p.params.a_on && (p.params.a_gain - 1.0).abs() < 0.02 { vol0_unity += 1; }
+                    }
+                }
+            }
+        }
+        assert!(mid_pos > 50, "WT positions must spread across the scale (mid_pos {mid_pos})");
+        assert!(total_routes > 100, "mod routes must map corpus-wide (total {total_routes})");
+        assert!(vol0_unity > 50, "vol 0 = unity gain (vol0_unity {vol0_unity})");
     }
 }

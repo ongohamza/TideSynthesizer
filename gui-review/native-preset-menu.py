@@ -92,14 +92,17 @@ def main():
             so = light(opened, (375, 110, 520, 127))
             sc = light(closed, (375, 110, 520, 127))
             record("search box inside dropdown", so > sc + 20, f"open={so} closed={sc}")
-            # Category filter (Bass) narrows the list without typing.
+            # Category pill (Serum folder categories, wrapped rows) narrows the list.
             click(500, 150)
             filtered = grab(env, "pm-filtered")
             diff_filter = sum(1 for x in range(300, 980, 4) for y in range(170, 460, 4)
                               if sum(abs(px(filtered, x, y)[i] - px(opened, x, y)[i]) for i in range(3)) > 40)
             record("category filters list", diff_filter > 50, f"diff={diff_filter}")
-            # Click first filtered row (Bass I) -> loads + closes overlay.
-            click(640, 182)
+            # Click first filtered row (a Serum factory preset) -> loads + closes
+            # overlay. The first load resolves Serum wavetables (content index +
+            # mipmaps, off-RT) so allow extra settle time.
+            click(400, 336)
+            time.sleep(2.5)
             after = grab(env, "pm-after-select")
             # Overlay gone: interior returns to page content (differs from opened).
             diff_closed = sum(1 for x in range(300, 980, 4) for y in range(110, 130, 2)

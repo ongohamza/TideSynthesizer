@@ -976,6 +976,49 @@ impl Panel {
         sp.reverb_size = get("reverb_size"); sp.reverb_damp = get("reverb_damp"); sp.reverb_mix = get("reverb_mix");
         sp.macro_motion = get("macro_motion"); sp.macro_tone = get("macro_tone");
         sp.macro_space = get("macro_space"); sp.macro_texture = get("macro_texture");
+        // Discrete + structural params (the inverse of apply_patch_scalars) so a
+        // saved preset reloads with its warp/unison/routes/arp/osc C-D intact.
+        sp.a_on = get("a_on") > 0.5; sp.b_on = get("b_on") > 0.5;
+        sp.filter_mode = get("filter_mode") as u8;
+        sp.lfo_on = get("lfo_on") > 0.5; sp.lfo_shape = get("lfo_shape") as u8;
+        sp.lfo_sync = get("lfo_sync") > 0.5; sp.lfo_div = get("lfo_div") as u8;
+        sp.a_uni = get("a_uni") as u8; sp.b_uni = get("b_uni") as u8;
+        sp.chorus_on = get("chorus_on") > 0.5; sp.delay_on = get("delay_on") > 0.5; sp.reverb_on = get("reverb_on") > 0.5;
+        sp.pitch_range = get("pitch_range") as u8;
+        let ob = |pre: &str| crate::engine::osc::OscBase {
+            on: get(&format!("{pre}_on")) > 0.5, oct: get(&format!("{pre}_oct")),
+            semi: get(&format!("{pre}_semi")), fine: get(&format!("{pre}_fine")),
+            bank: get(&format!("{pre}_bank")) as u8, pos: get(&format!("{pre}_pos")),
+            warp: get(&format!("{pre}_warp")), unison: get(&format!("{pre}_uni")) as u8,
+            gain: get(&format!("{pre}_gain")),
+        };
+        patch.osc_c = ob("c"); patch.osc_d = ob("d");
+        for (i, pre) in ["a", "b", "c", "d"].iter().enumerate() {
+            patch.oscx[i] = crate::engine::osc::OscExtra {
+                warp_mode: get(&format!("{pre}_wmode")) as u8,
+                unison_mode: get(&format!("{pre}_umode")) as u8,
+                stack: get(&format!("{pre}_stack")) as u8,
+                width: get(&format!("{pre}_width")), detune: get(&format!("{pre}_detune")),
+                blend: get(&format!("{pre}_blend")), phase: get(&format!("{pre}_phase")),
+                pan: get(&format!("{pre}_pan")), random_phase: get(&format!("{pre}_rphase")) > 0.5,
+                warp2_mode: get(&format!("{pre}_wmode2")) as u8, warp2: get(&format!("{pre}_warp2")),
+            };
+        }
+        for i in 0..8 {
+            patch.routes[i] = crate::patch::Route {
+                enabled: get(&format!("mod_en_{i}")) > 0.5,
+                source: get(&format!("mod_src_{i}")) as u8,
+                dest: get(&format!("mod_dst_{i}")) as u8,
+                depth: get(&format!("mod_depth_{i}")),
+            };
+        }
+        patch.arp = crate::patch::ArpState {
+            on: get("arp_on") > 0.5, dir: get("arp_dir") as u8, div: get("arp_div") as u8,
+            oct: get("arp_oct") as u8, gate: get("arp_gate"), mode: get("arp_mode") as u8,
+            route: get("arp_route") as u8, pattern: self.perf.arp_pattern(),
+        };
+        patch.joy_x = get("joy_x"); patch.joy_y = get("joy_y");
+        patch.joy_xsrc = get("joy_xsrc") as u8; patch.joy_ysrc = get("joy_ysrc") as u8;
         self.controls.patch_state.doc().apply_to_v1(&mut patch);
         let mut v2 = crate::patch::PatchV2::from_v1(&patch);
         let doc = self.controls.patch_state.doc();

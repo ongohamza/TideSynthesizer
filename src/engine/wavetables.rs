@@ -48,13 +48,23 @@ impl BankRegistry {
     }
 
     /// Off-RT: append banks and publish a new list (legacy prefix preserved).
+    /// Holds the lock across read-clone-extend-publish (no lost update under
+    /// concurrent multi-instance loads) and dedupes by name so cycling the same
+    /// tables does not grow the registry. Retention is bounded by the number of
+    /// UNIQUE tables loaded (≈217 factory); each carries mipmaps (~9 caps ×
+    /// frames × 8 KiB) — worst case ~1.5 GiB if the whole library is cycled.
+    /// TODO(P10): epoch-grace eviction / fewer mipmap caps for runtime tables.
     pub fn append(&self, extra: Vec<Bank>) {
-        let cur = self.load();
+        let mut g = self.retain.lock().unwrap();
+        let cur = g.last().cloned().unwrap_or_else(|| Arc::new(Vec::new()));
         let mut v = (*cur).clone();
-        v.extend(extra);
+        for b in extra {
+            if !v.iter().any(|x| x.name == b.name) {
+                v.push(b);
+            }
+        }
         let arc = Arc::new(v);
         let p = Arc::as_ptr(&arc) as *mut Vec<Bank>;
-        let mut g = self.retain.lock().unwrap();
         g.push(arc);
         self.ptr.store(p, Ordering::Release);
     }
@@ -74,7 +84,14 @@ impl Bank {
     /// seed warp grid (the per-bank warp grid is unused by DSP; mipmaps carry the
     /// bandlimiting) to avoid a costly per-table grid build.
     pub fn from_wt(name: Arc<str>, wt: &super::content::WtTable) -> Bank {
-        let frames: Arc<[[f32; N]]> = Arc::from(wt.frames.clone().into_boxed_slice());
+        // Sanitize non-finite samples (a corrupt user wav must not NaN the engine).
+        let mut frames = wt.frames.clone();
+        for f in frames.iter_mut() {
+            for s in f.iter_mut() {
+                if !s.is_finite() { *s = 0.0; }
+            }
+        }
+        let frames: Arc<[[f32; N]]> = Arc::from(frames.into_boxed_slice());
         let mipmaps = super::mipmap::Mipmaps::build(&frames);
         Bank { name, frames, warp: super::assets::warp_grid(), mipmaps }
     }

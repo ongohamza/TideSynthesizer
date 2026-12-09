@@ -169,16 +169,26 @@ pub fn nav(p: &Palette, ui: &UiState) -> Element<'static, Message> {
 }
 
 /// Category pills for the preset browser (Serum folder categories; "" = All).
+/// Wraps into rows of 8 so all categories stay reachable in the overlay.
 fn browser_categories(p: &Palette, vertical: bool, browser: &crate::patch::Browser) -> Element<'static, Message> {
     let mut cats: Vec<(String, String)> = vec![(String::new(), "All".to_string())];
     for c in browser.categories() {
         cats.push((c.clone(), c));
     }
-    let rows: Vec<Element<'static, Message>> = cats
+    let mut pills: Vec<Element<'static, Message>> = cats
         .iter()
         .map(|(c, label)| pill(p, label, *c == browser.category, Message::Preset(super::PresetAction::Category(c.clone()))))
         .collect();
-    if vertical { column(rows).spacing(4).into() } else { row(rows).spacing(4).into() }
+    if vertical {
+        return column(pills).spacing(4).into();
+    }
+    let mut rows: Vec<Element<'static, Message>> = Vec::new();
+    while !pills.is_empty() {
+        let n = 8.min(pills.len());
+        let chunk: Vec<Element<'static, Message>> = pills.drain(..n).collect();
+        rows.push(row(chunk).spacing(4).into());
+    }
+    column(rows).spacing(4).into()
 }
 
 fn browser_preset_list(p: &Palette, vertical: bool, browser: &crate::patch::Browser) -> Element<'static, Message> {
