@@ -547,3 +547,18 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
 - P9b tracked: uniform partitioned Conv (long IRs) + registry IR loading + host
   latency compensation; reverb type RT60 laws; LR Split/Split3 parallel routing;
   cpu_gate conv case; per-kind rack payload (memory).
+
+## P10 — Sub/noise + voicing
+- subnoise.rs: SubShape (sine/rounded-rect/triangle/square/saw), NoiseGen (white LCG/
+  pink Kellet/brown integrator, bounded, per-voice seeded), tuning law (430-450).
+- OscBase osc_type/shape; engine renders sub/noise in C/D; c_type/c_shape/d_type/
+  d_shape host params wired through load + sample_controls + capture (production path).
+- Converter maps Oscillator3->noise D (kParamNoiseType), Oscillator4->sub C (k-prefixed
+  shapes), dB gain law, honors enable.
+- Final review: 1 Critical (sub/noise inert in production -> host-param wiring),
+  7 Important (noise key, sub k-prefix, gain law, brown bound, per-voice seed, tuning
+  dead code, force-on) — all fixed or deferred P10b. 381/381 unit.
+- Gates: dsp_gate 7/0/0; cpu_gate PASS; Linux 36/0/8; Wine 35/0/9; playback EXIT=0;
+  GUI green; protected 3/3; installer 12/12.
+- P10b tracked: master tuning wiring + param; mono/legato/porta voicing; poly<=32;
+  oversampling 2x/4x + CLAP latency comp; bandlimited sub; Geiger/kPulse; GUI voicing page.
