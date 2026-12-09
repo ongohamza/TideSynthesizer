@@ -434,3 +434,8 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
 - **Verification**: 320/320 unit + 2 ignored; gate 7/0/0; cpu_gate PASS; playback EXIT=0;
   validators 36/0/8 + 35/0/9; GUI 40/40, 8/8, input 0-FAIL, 4/4, 4/4, 2/2, 2/2;
   protected_ipc 3/3; native lib/standalone + windows-gnu rebuilt. Next: P4 converter/browser.
+- **P3 final-review fix pass** (0 Critical, 5 Important): warp2 refactored to phase/sample
+  composition (Fold+Bend now keeps Fold; ordering test); cpu_gate loads its real worst case
+  (1-note 16-unison case + peak assertion + REQUIRE param matches); unison budget-scaling
+  test; high-pitch HF-bandlimiting assertion. Dead warp.rs grids deferred to P4 (ruling).
+  322/322 unit; all gates re-verified green.
