@@ -39,14 +39,36 @@ fn warp_mode(menu: &str) -> u8 {
 
 /// Map a Serum filter type string to the nearest Tide FilterMode (0..4).
 fn filter_mode(ty: &str) -> u8 {
-    if ty.starts_with("MgL") || ty.starts_with("Ladder") || ty.starts_with("Dirty") || ty.starts_with('L') {
-        if ty.contains("24") { 2 } else { 1 } // LP24 / LP12
-    } else if ty.starts_with('H') {
-        3 // HP12
-    } else if ty.starts_with('B') || ty.starts_with("Band") {
-        4 // BP12
-    } else {
-        1 // default LP12
+    use crate::filter::FilterMode as F;
+    match ty {
+        "MgL6" => F::MgL6 as u8,
+        "MgL12" => F::MgL12 as u8,
+        "MgL18" => F::MgL18 as u8,
+        "MgL24" => F::MgL24 as u8,
+        "LadderMg" => F::LadderMg as u8,
+        "LadderAcid" => F::LadderAcid as u8,
+        "LadderEMS" => F::LadderEMS as u8,
+        "DirtyMg" => F::DirtyMg as u8,
+        "L12" => F::L12 as u8,
+        "L18" => F::L18 as u8,
+        "L24" => F::L24 as u8,
+        "H12" => F::H12 as u8,
+        "H18" => F::H18 as u8,
+        "H24" => F::H24 as u8,
+        "B12" => F::B12 as u8,
+        "B24" => F::B24 as u8,
+        "HP12" => F::MultiHP12 as u8,
+        "LH12" => F::MultiLH12 as u8,
+        "LP12" => F::LP12 as u8,
+        "LP24" => F::LP24 as u8,
+        "BP12" => F::BP12 as u8,
+        _ => {
+            if ty.starts_with("MgL") || ty.starts_with("Ladder") || ty.starts_with("Dirty") { F::MgL24 as u8 }
+            else if ty.starts_with('L') { F::L12 as u8 }
+            else if ty.starts_with('H') { F::H12 as u8 }
+            else if ty.starts_with('B') || ty.starts_with("Band") { F::B12 as u8 }
+            else { F::MgL12 as u8 }
+        }
     }
 }
 
@@ -202,13 +224,17 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
         // kParamDrive stored 0..100 (percent); Tide drive domain 0..24 dB.
         params.filter_drive = (vf.f32("kParamDrive", 0.0) / 100.0).clamp(0.0, 1.0) * 24.0;
         params.filter_mix = 1.0;
-        // Tide has 5 filter modes; note any Serum type not exactly representable.
-        if !matches!(ftype, "MgL12" | "MgL24" | "L12" | "L24" | "H12" | "H24" | "B12" | "B24") {
-            cov.push(format!("filter type {ftype} approximated (P6)"));
+        // Exotic Serum types (Diffuser/RM/Wsp/Reverb1/Comb/Phaser/Exp) are not
+        // representable by the ladder/SVF/Multi families; note the approximation.
+        if matches!(ftype, "Diffuser" | "RM" | "Wsp" | "Reverb1" | "CombP" | "Phase24P" | "Exp") {
+            cov.push(format!("filter type {ftype} approximated (P6 exotic)"));
         }
+        if vf.f32("kParamFat", 0.0) > 0.0 { cov.push("filter fat (P6b)".into()); }
+        if vf.plain.contains_key("kParamLevel") { cov.push("filter level (P6b)".into()); }
+        if vf.f32("kParamPan", 0.0).abs() > 0.01 { cov.push("filter pan (P6b)".into()); }
     }
     if let Some(vf1) = sp.modules.get("VoiceFilter1") {
-        if !vf1.plain.is_empty() { cov.push("filter 2 (P6)".into()); }
+        if !vf1.plain.is_empty() { cov.push("filter 2 + routing (P6b)".into()); }
     }
 
     // Amp envelope (Env0). Envs 1-3 → coverage.
@@ -438,10 +464,25 @@ mod tests {
         let p = serum_to_patchv2(&sp, "Bass");
         assert!(p.params.tone > 80.0 && p.params.tone < 18000.0);
         assert!((p.params.filter_resonance - 0.2).abs() < 1e-6);
-        assert_eq!(p.params.filter_mode, 2); // MgL24 -> LP24
+        assert_eq!(p.params.filter_mode, crate::filter::FilterMode::MgL24 as u8); // MgL24 ladder
         assert!((p.params.attack - 2.0).abs() < 0.1);
         assert!((p.params.release - 1500.0).abs() < 1.0);
         assert!((p.params.macro_motion - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn convert_maps_filter_type_families() {
+        use crate::filter::FilterMode as F;
+        for (ty, want) in [
+            ("MgL6", F::MgL6), ("MgL18", F::MgL18), ("LadderAcid", F::LadderAcid),
+            ("LadderEMS", F::LadderEMS), ("L18", F::L18), ("H24", F::H24),
+            ("B24", F::B24), ("LH12", F::MultiLH12), ("HP12", F::MultiHP12), ("DirtyMg", F::DirtyMg),
+        ] {
+            let vf = module(vec![("kParamType", PVal::Text(ty.into()))], vec![]);
+            let sp = preset_with(vec![("VoiceFilter0", vf)]);
+            let p = serum_to_patchv2(&sp, "X");
+            assert_eq!(p.params.filter_mode, want as u8, "type {ty}");
+        }
     }
 
     #[test]

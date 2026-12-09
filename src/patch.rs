@@ -157,7 +157,7 @@ impl SoundParams {
         clamp!(macro7, 0., 1., d.macro7);
         clamp!(macro8, 0., 1., d.macro8);
         clamp!(tempo_fallback, 30., 300., d.tempo_fallback);
-        if self.filter_mode > 4 { self.filter_mode = 0; fixed = true; }
+        if self.filter_mode > crate::filter::FilterMode::MultiLH12 as u8 { self.filter_mode = 0; fixed = true; }
         if self.lfo_shape > 5 { self.lfo_shape = 0; fixed = true; }
         if self.lfo_div > 6 { self.lfo_div = 3; fixed = true; }
         if self.a_uni < 1 || self.a_uni > 16 { self.a_uni = 1; fixed = true; }
