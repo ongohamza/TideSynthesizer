@@ -24,6 +24,7 @@ pub mod telemetry;
 pub mod warp;
 pub mod render_patch;
 pub mod content;
+pub mod mipmap;
 use telemetry::{HeldBits, set_bit};
 use crate::filter::FilterMode;
 use crate::modulation::LfoShape;
@@ -260,6 +261,7 @@ impl Engine {
     pub fn new(tables: Arc<[[f32; N]]>, warp: Arc<warp::WarpTables>, rate: f32) -> Self {
         let banks = Arc::new(vec![wavetables::Bank {
             name: "Seed",
+            mipmaps: mipmap::Mipmaps::build(&tables),
             frames: tables.clone(),
             warp: warp.clone(),
         }]);
@@ -596,16 +598,17 @@ impl Engine {
     }
 
     /// One bandlimited-guarded wavetable sample (original neutral AA guard).
-    fn osc_sample(tables: &[[f32; N]], phase: f32, inc: f32, left: usize, right: usize, fraction: f32) -> f32 {
+    fn osc_sample(mips: &mipmap::Mipmaps, phase: f32, inc: f32, rate: f32, left: usize, right: usize, fraction: f32) -> f32 {
+        // Bandlimited playback: pick the richest harmonic cap safe for this
+        // subvoice pitch, then morph within that level. Replaces the old inc*5
+        // sine-fallback guard (no aliasing, no collapse to frame 0).
+        let Some(cap) = mips.cap_for(inc * rate, rate) else { return 0.0 };
+        let tables = mips.frames_at(cap);
         let x = phase * N as f32;
         let j = x as usize % N;
         let k = (j + 1) % N;
         let sample = |t: &[f32; N]| t[j] + (t[k] - t[j]) * x.fract();
-        if inc * 5. < 0.5 {
-            dsp::blend(sample(&tables[left]), sample(&tables[right]), fraction)
-        } else {
-            sample(&tables[0])
-        }
+        dsp::blend(sample(&tables[left]), sample(&tables[right]), fraction)
     }
 
     /// Render exactly one sample. The global LFO ticks once here (sample clock),
@@ -797,9 +800,9 @@ impl Engine {
                     let f = oscillator::frequency(v.key, base.oct as i32, (base.semi + stack) as i32, base.fine, det, bend);
                     let inc = f / self.rate;
                     let ph = (v.phase[o][i] + extra.phase).fract();
-                    let base_s = Self::osc_sample(&bank.frames, ph, inc, l, r, fr);
+                    let base_s = Self::osc_sample(&bank.mipmaps, ph, inc, self.rate, l, r, fr);
                     let (q, transformed) = osc::warp_sample(extra.warp_mode, ph, warp_eff, base_s, prev_sample);
-                    let wave = if (q - ph).abs() > 1e-6 { Self::osc_sample(&bank.frames, q, inc, l, r, fr) } else { transformed };
+                    let wave = if (q - ph).abs() > 1e-6 { Self::osc_sample(&bank.mipmaps, q, inc, self.rate, l, r, fr) } else { transformed };
                     let g = amp * gain_eff * jf * ul * v.level * v.velocity / n as f32;
                     sum_l += wave * gl * g;
                     sum_r += wave * gr * g;
@@ -1220,6 +1223,40 @@ mod render_patch_tests {
         slot.store(mk(110.0)); // now the retired initial is sole-ref + past grace
         assert!(slot.retained_len() <= 3, "retention bounded after clone dropped");
         assert_eq!(slot.load().tempo_fallback, 110.0);
+    }
+}
+
+#[cfg(test)]
+mod mipmap_render_tests {
+    use super::*;
+    use rustfft::{FftPlanner, num_complex::Complex};
+
+    #[test]
+    fn high_pitch_saw_bandlimited_not_sine() {
+        let reg = wavetables::registry();
+        let saw_idx = reg.iter().position(|b| b.name == "Saw").unwrap() as u8;
+        let mut e = Engine::with_banks(reg, 48000.0);
+        let mut sc = SampleControls::neutral();
+        sc.level = 1.0;
+        sc.a_bank = saw_idx;
+        sc.a_on = true;
+        // MIDI 112 ≈ 6645 Hz: the old inc*5 guard collapsed to frame 0; the
+        // bandlimited mipmap keeps the fundamental + 2nd harmonic (saw character).
+        e.start_note(112, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        let n = 8192;
+        let out: Vec<f32> = (0..n).map(|_| e.process_sample(&sc)[0]).collect();
+        let rms = (out.iter().map(|x| x * x).sum::<f32>() / n as f32).sqrt();
+        assert!(rms > 0.01, "high note must sound, rms {rms}");
+        let mut planner = FftPlanner::new();
+        let fft = planner.plan_fft_forward(n);
+        let mut buf: Vec<Complex<f32>> = out.iter().map(|&s| Complex::new(s, 0.0)).collect();
+        fft.process(&mut buf);
+        let mag = |k: usize| buf[k].norm();
+        // find fundamental peak in the plausible range
+        let fund = (500..2000).max_by_key(|&k| mag(k) as u32).unwrap();
+        let second = mag(fund * 2);
+        let first = mag(fund);
+        assert!(second > first * 0.05, "saw must retain 2nd harmonic (not sine): 2nd={second} 1st={first}");
     }
 }
 

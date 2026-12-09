@@ -13,6 +13,7 @@ pub struct Bank {
     pub name: &'static str,
     pub frames: Arc<[[f32; N]]>,
     pub warp: Arc<WarpTables>,
+    pub mipmaps: Arc<super::mipmap::Mipmaps>,
 }
 
 /// Procedural single-cycle shapes.
@@ -68,7 +69,8 @@ macro_rules! imported {
     ($name:expr, $path:expr) => {{
         let frames: Arc<[[f32; N]]> = Arc::from(frames_from_raw(include_bytes!($path)).into_boxed_slice());
         let w = warp::build(&frames);
-        Bank { name: $name, frames, warp: w }
+        let mipmaps = super::mipmap::Mipmaps::build(&frames);
+        Bank { name: $name, frames, warp: w, mipmaps }
     }};
 }
 
@@ -80,7 +82,9 @@ pub fn registry() -> Arc<Vec<Bank>> {
         .get_or_init(|| {
             let mut v: Vec<Bank> = Vec::new();
             // index 0 = original seed morph bank (neutral compatibility)
-            v.push(Bank { name: "Tide Original", frames: super::assets::tables(), warp: super::assets::warp_grid() });
+            let seed_frames = super::assets::tables();
+            let seed_mips = super::mipmap::Mipmaps::build(&seed_frames);
+            v.push(Bank { name: "Tide Original", frames: seed_frames, warp: super::assets::warp_grid(), mipmaps: seed_mips });
             for (kind, name) in [
                 (0u8, "Sine"),
                 (1, "Saw"),
@@ -91,7 +95,8 @@ pub fn registry() -> Arc<Vec<Bank>> {
             ] {
                 let frames: Arc<[[f32; N]]> = Arc::from(vec![procedural(kind)].into_boxed_slice());
                 let w = warp::build(&frames);
-                v.push(Bank { name, frames, warp: w });
+                let mipmaps = super::mipmap::Mipmaps::build(&frames);
+                v.push(Bank { name, frames, warp: w, mipmaps });
             }
             v.push(imported!("Basic Waves", "../../assets/wavetables/pig_basic_waves.raw"));
             v.push(imported!("Rounded Saw", "../../assets/wavetables/pig_rounded_saw.raw"));
