@@ -5,12 +5,16 @@
 use std::sync::Arc;
 use crate::engine::content::SampleData;
 
-/// Hann window in [0,1] over a grain of `len` samples at `age`.
+/// Hann window in [0,1] over a grain of `len` samples at `age`. Closes to 0 at
+/// the final sample (age = len-1); len==1 is a single unity sample.
 pub fn hann(age: usize, len: usize) -> f32 {
     if len == 0 {
         return 0.0;
     }
-    let x = age as f32 / len as f32;
+    if len == 1 {
+        return 1.0;
+    }
+    let x = age as f32 / (len - 1) as f32;
     0.5 * (1.0 - (std::f32::consts::TAU * x).cos())
 }
 
@@ -41,7 +45,7 @@ pub struct GrainEngine {
     length: usize,
     scan: f64,
     scan_inc: f64,
-    sched: f32,
+    sched: f64,
     rng: u32,
     sr: f32,
     frames: usize,
@@ -49,16 +53,20 @@ pub struct GrainEngine {
 impl GrainEngine {
     pub fn new(data: Arc<SampleData>, density: f32, length: usize, scan_inc: f64, sr: f32, seed: u32) -> Self {
         let frames = data.samples.len() / data.channels.max(1) as usize;
+        let sr = sr.max(1.0);
+        // I1: reject non-finite density and cap to the sample rate (bounds spawns).
+        let density = if density.is_finite() { density.clamp(0.0, sr) } else { 0.0 };
+        let scan_inc = if scan_inc.is_finite() { scan_inc } else { 0.0 };
         Self {
             data,
             grains: [Grain::default(); POOL],
-            density: density.max(0.0),
+            density,
             length: length.max(1),
             scan: 0.0,
             scan_inc,
             sched: 0.0,
             rng: seed.wrapping_mul(2654435761).max(1),
-            sr: sr.max(1.0),
+            sr,
             frames,
         }
     }
@@ -80,7 +88,7 @@ impl GrainEngine {
     }
     /// One output sample. Alloc-free.
     pub fn process(&mut self) -> f32 {
-        self.sched += self.density / self.sr;
+        self.sched += (self.density / self.sr) as f64;
         while self.sched >= 1.0 {
             self.sched -= 1.0;
             self.spawn();
@@ -101,8 +109,9 @@ impl GrainEngine {
             }
         }
         self.scan += self.scan_inc;
-        // Normalize by expected overlap to keep level bounded.
-        let overlap = (self.density * self.length as f32 / self.sr).max(1.0);
+        // I3: normalize by effective overlap (capped at the pool size) so level
+        // stays monotonic with density and bounded.
+        let overlap = (self.density * self.length as f32 / self.sr).min(POOL as f32).max(1.0);
         out / overlap.sqrt()
     }
     pub fn scan(&self) -> f64 {
@@ -139,8 +148,9 @@ mod tests {
     #[test]
     fn hann_window_shape() {
         assert!(hann(0, 100).abs() < 1e-6);
-        assert!((hann(50, 100) - 1.0).abs() < 1e-5);
-        assert!(hann(100, 100).abs() < 1e-5);
+        assert!((hann(50, 101) - 1.0).abs() < 1e-5); // peak at age=(len-1)/2
+        assert!(hann(100, 101).abs() < 1e-5); // closes at final sample
+        assert_eq!(hann(0, 1), 1.0); // single-sample grain unity
         for a in 0..=100 {
             let w = hann(a, 100);
             assert!((0.0..=1.0001).contains(&w), "hann bounded: {w}");
