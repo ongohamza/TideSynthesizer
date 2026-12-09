@@ -420,7 +420,7 @@ impl ModuleTree {
         self.routes_extra.truncate(56);
         self.fx_rack.truncate(8);
         for u in self.fx_rack.iter_mut() {
-            u.kind = u.kind.min(9);
+            u.kind = u.kind.min(11);
             if !u.mix.is_finite() { u.mix = 1.0; }
             u.mix = u.mix.clamp(0.0, 1.0);
             for v in u.p.iter_mut() {
@@ -438,7 +438,9 @@ impl ModuleTree {
                 6 => { c(&mut u.p[0], 0.01, 20.0); c(&mut u.p[1], 0.0, 1.0); c(&mut u.p[2], 2.0, 8.0); }
                 7 => { c(&mut u.p[0], 0.01, 20.0); c(&mut u.p[1], 0.0, 1.0); }
                 8 => { c(&mut u.p[0], -2000.0, 2000.0); }
-                _ => { c(&mut u.p[0], 1.0, 2000.0); c(&mut u.p[1], 0.0, 0.95); c(&mut u.p[3], 1.0, 64.0); }
+                9 => { c(&mut u.p[0], 1.0, 2000.0); c(&mut u.p[1], 0.0, 0.95); c(&mut u.p[3], 1.0, 64.0); }
+                11 => { c(&mut u.p[0], 0.0, 4.0); c(&mut u.p[1], 0.0, 4.0); }
+                _ => {}
             }
         }
         for r in self.routes_extra.iter_mut() {

@@ -366,6 +366,106 @@ impl FxDelay {
     }
 }
 
+/// P9: Conv — overlap-add FFT convolution (rustfft). IR loaded off-RT; FFT plans
+/// and buffers preallocated. Block latency L samples. Delta IR = delayed identity.
+pub struct Conv {
+    fft: std::sync::Arc<dyn rustfft::Fft<f32>>,
+    ifft: std::sync::Arc<dyn rustfft::Fft<f32>>,
+    n: usize,
+    l: usize,
+    h_freq: Vec<rustfft::num_complex::Complex<f32>>,
+    buf: Vec<rustfft::num_complex::Complex<f32>>,
+    scratch: Vec<rustfft::num_complex::Complex<f32>>,
+    in_block: Vec<f32>,
+    out_block: Vec<f32>,
+    tail: Vec<f32>,
+    in_pos: usize,
+    out_pos: usize,
+}
+impl Conv {
+    pub fn new(ir: &[f32]) -> Self {
+        let n = 2048usize;
+        let l = n / 2;
+        let mut planner = rustfft::FftPlanner::<f32>::new();
+        let fft = planner.plan_fft_forward(n);
+        let ifft = planner.plan_fft_inverse(n);
+        let scratch_len = fft.get_inplace_scratch_len().max(ifft.get_inplace_scratch_len());
+        let mut h_freq = vec![rustfft::num_complex::Complex::new(0.0, 0.0); n];
+        for (i, &s) in ir.iter().take(l).enumerate() {
+            h_freq[i].re = s;
+        }
+        fft.process(&mut h_freq);
+        Self {
+            fft,
+            ifft,
+            n,
+            l,
+            h_freq,
+            buf: vec![rustfft::num_complex::Complex::new(0.0, 0.0); n],
+            scratch: vec![rustfft::num_complex::Complex::new(0.0, 0.0); scratch_len],
+            in_block: vec![0.0; l],
+            out_block: vec![0.0; l],
+            tail: vec![0.0; l],
+            in_pos: 0,
+            out_pos: 0,
+        }
+    }
+    fn process_block(&mut self) {
+        use rustfft::num_complex::Complex;
+        for i in 0..self.l {
+            self.buf[i] = Complex::new(self.in_block[i], 0.0);
+        }
+        for i in self.l..self.n {
+            self.buf[i] = Complex::new(0.0, 0.0);
+        }
+        self.fft.process_with_scratch(&mut self.buf, &mut self.scratch);
+        for i in 0..self.n {
+            self.buf[i] *= self.h_freq[i];
+        }
+        self.ifft.process_with_scratch(&mut self.buf, &mut self.scratch);
+        let norm = 1.0 / self.n as f32;
+        for i in 0..self.l {
+            self.out_block[i] = self.buf[i].re * norm + self.tail[i];
+            self.tail[i] = self.buf[self.l + i].re * norm;
+        }
+    }
+    /// Per-sample convolution output (latency L samples). Alloc-free.
+    pub fn process(&mut self, x: f32) -> f32 {
+        let y = self.out_block[self.out_pos];
+        self.out_pos += 1;
+        self.in_block[self.in_pos] = x;
+        self.in_pos += 1;
+        if self.in_pos == self.l {
+            self.process_block();
+            self.in_pos = 0;
+            self.out_pos = 0;
+        }
+        y
+    }
+    pub fn latency(&self) -> usize {
+        self.l
+    }
+    pub fn reset(&mut self) {
+        self.in_block.fill(0.0);
+        self.out_block.fill(0.0);
+        self.tail.fill(0.0);
+        self.in_pos = 0;
+        self.out_pos = 0;
+    }
+}
+
+/// P9: SplitMS — M/S encode with independent mid/side gain, decode.
+#[derive(Clone, Copy, Default)]
+pub struct SplitMS;
+impl SplitMS {
+    pub fn process(&mut self, in_l: f32, in_r: f32, mid_gain: f32, side_gain: f32) -> (f32, f32) {
+        let m = (in_l + in_r) * 0.5 * mid_gain;
+        let s = (in_l - in_r) * 0.5 * side_gain;
+        (m + s, m - s)
+    }
+    pub fn reset(&mut self) {}
+}
+
 /// One rack unit: an effect + enable/mix with a ~20 ms enable ramp.
 pub struct FxUnit {
     pub kind: FxKind,
@@ -384,6 +484,9 @@ pub struct FxUnit {
     hyperd: HyperD,
     bode: Bode,
     delay: FxDelay,
+    conv_l: Conv,
+    conv_r: Conv,
+    splitms: SplitMS,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -398,6 +501,8 @@ pub enum FxKind {
     HyperD,
     Bode,
     Delay,
+    Conv,
+    SplitMS,
 }
 
 impl FxUnit {
@@ -418,6 +523,9 @@ impl FxUnit {
             hyperd: HyperD::new(),
             bode: Bode::default(),
             delay: FxDelay::new(),
+            conv_l: Conv::new(&[1.0]),
+            conv_r: Conv::new(&[1.0]),
+            splitms: SplitMS,
         }
     }
     pub fn process(&mut self, in_l: f32, in_r: f32, sr: f32, tempo: f32) -> (f32, f32) {
@@ -440,6 +548,8 @@ impl FxUnit {
             FxKind::HyperD => self.hyperd.process(in_l, in_r, self.p[0], self.p[1], sr),
             FxKind::Bode => self.bode.process(in_l, in_r, self.p[0], sr),
             FxKind::Delay => self.delay.process(in_l, in_r, self.p[0], self.p[1], self.p[2] > 0.5, self.p[3] as u32, tempo, self.p[4] > 0.5, sr),
+            FxKind::Conv => (self.conv_l.process(in_l), self.conv_r.process(in_r)),
+            FxKind::SplitMS => self.splitms.process(in_l, in_r, self.p[0], self.p[1]),
         };
         let w = self.mix.clamp(0.0, 1.0) * self.enable;
         (in_l * (1.0 - w) + wl * w, in_r * (1.0 - w) + wr * w)
@@ -456,6 +566,9 @@ impl FxUnit {
         self.hyperd.reset();
         self.bode.reset();
         self.delay.reset();
+        self.conv_l.reset();
+        self.conv_r.reset();
+        self.splitms.reset();
     }
 }
 
@@ -485,7 +598,7 @@ impl FxRack {
     pub fn from_configs(cfgs: &[FxUnitConfig]) -> Self {
         let mut rack = Self::default();
         for c in cfgs.iter().take(8) {
-            let kind = match c.kind { 1 => FxKind::Comp, 2 => FxKind::Distortion, 3 => FxKind::Utils, 4 => FxKind::Filter, 5 => FxKind::Flanger, 6 => FxKind::Phaser, 7 => FxKind::HyperD, 8 => FxKind::Bode, 9 => FxKind::Delay, _ => FxKind::Eq };
+            let kind = match c.kind { 1 => FxKind::Comp, 2 => FxKind::Distortion, 3 => FxKind::Utils, 4 => FxKind::Filter, 5 => FxKind::Flanger, 6 => FxKind::Phaser, 7 => FxKind::HyperD, 8 => FxKind::Bode, 9 => FxKind::Delay, 10 => FxKind::Conv, 11 => FxKind::SplitMS, _ => FxKind::Eq };
             let mut u = FxUnit::new(kind);
             u.on = c.on;
             u.mix = c.mix;
@@ -753,5 +866,52 @@ mod tests {
         let mut f = FxFilter::default();
         let (l, _) = f.process(0.5, 0.5, FilterMode::L12, 18000.0, 0.0, 48000.0);
         assert!(l.abs() > 0.1, "open cutoff must pass signal: {l}");
+    }
+
+    #[test]
+    fn conv_delta_identity() {
+        let mut c = Conv::new(&[1.0]);
+        let lat = c.latency();
+        let mut inputs = Vec::new();
+        let mut outputs = Vec::new();
+        for i in 0..(lat * 3) {
+            let x = (i as f32 * 0.01).sin();
+            inputs.push(x);
+            outputs.push(c.process(x));
+        }
+        for n in lat..(lat * 3) {
+            assert!((outputs[n] - inputs[n - lat]).abs() < 1e-4, "delta IR = delayed identity at {n}");
+        }
+    }
+
+    #[test]
+    fn conv_known_ir() {
+        let mut c = Conv::new(&[1.0, 0.5]);
+        let lat = c.latency();
+        let mut inputs = Vec::new();
+        let mut outputs = Vec::new();
+        for i in 0..(lat * 3) {
+            let x = (i as f32 * 0.013).sin();
+            inputs.push(x);
+            outputs.push(c.process(x));
+        }
+        for n in (lat + 1)..(lat * 3) {
+            let expect = inputs[n - lat] + 0.5 * inputs[n - lat - 1];
+            assert!((outputs[n] - expect).abs() < 1e-4, "known IR response at {n}");
+        }
+    }
+
+    #[test]
+    fn splitms_mid_side_gain() {
+        let mut s = SplitMS;
+        // side gain 0 collapses to mono (L==R==mid).
+        let (l, r) = s.process(1.0, -1.0, 1.0, 0.0);
+        assert!(l.abs() < 1e-6 && r.abs() < 1e-6, "pure side killed: {l} {r}");
+        // mid gain 0 keeps only side.
+        let (l2, r2) = s.process(1.0, 1.0, 0.0, 1.0);
+        assert!(l2.abs() < 1e-6 && r2.abs() < 1e-6, "pure mid killed: {l2} {r2}");
+        // unity gains reconstruct.
+        let (l3, r3) = s.process(0.3, -0.7, 1.0, 1.0);
+        assert!((l3 - 0.3).abs() < 1e-6 && (r3 + 0.7).abs() < 1e-6, "unity reconstruct: {l3} {r3}");
     }
 }

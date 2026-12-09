@@ -433,7 +433,18 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
                                     c.p = [kf("kParamTime", 375.0), kf("kParamFeedback", 0.4), kf("kParamSync", 0.0), kf("kParamDiv", 4.0), kf("kParamPingPong", 0.0), 0.0, 0.0, 0.0];
                                     rack_cfg.push(c); cov.push("FXDelay sync bounds (P8b probe)".into());
                                 }
-                                "FXReverb" | "FXConv" => { params.reverb_on = true; }
+                                "FXReverb" => { params.reverb_on = true; cov.push("FXReverb type RT60 law (P9b probe)".into()); }
+                                "FXConv" => {
+                                    let mut c = crate::fx::FxUnitConfig { kind: 10, ..Default::default() };
+                                    c.mix = kf("kParamMix", 0.5).clamp(0.0, 1.0);
+                                    rack_cfg.push(c); cov.push("FXConv IR loading (P9b)".into());
+                                }
+                                "FXSplitMS" => {
+                                    let mut c = crate::fx::FxUnitConfig { kind: 11, ..Default::default() };
+                                    c.p = [kf("kParamMidGain", 1.0), kf("kParamSideGain", 1.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+                                    rack_cfg.push(c);
+                                }
+                                "FXSplit" | "FXSplit3" => { cov.push(format!("{key} parallel band routing (P9b)")); }
                                 k if k.starts_with("FX") => { fx_other += 1; }
                                 _ => {}
                             }
