@@ -976,6 +976,8 @@ impl Panel {
         sp.reverb_size = get("reverb_size"); sp.reverb_damp = get("reverb_damp"); sp.reverb_mix = get("reverb_mix");
         sp.macro_motion = get("macro_motion"); sp.macro_tone = get("macro_tone");
         sp.macro_space = get("macro_space"); sp.macro_texture = get("macro_texture");
+        sp.macro5 = get("macro5"); sp.macro6 = get("macro6");
+        sp.macro7 = get("macro7"); sp.macro8 = get("macro8");
         // Discrete + structural params (the inverse of apply_patch_scalars) so a
         // saved preset reloads with its warp/unison/routes/arp/osc C-D intact.
         sp.a_on = get("a_on") > 0.5; sp.b_on = get("b_on") > 0.5;
@@ -1052,6 +1054,8 @@ impl Panel {
             ("reverb_size", sp.reverb_size), ("reverb_damp", sp.reverb_damp), ("reverb_mix", sp.reverb_mix),
             ("macro_motion", sp.macro_motion), ("macro_tone", sp.macro_tone),
             ("macro_space", sp.macro_space), ("macro_texture", sp.macro_texture),
+            ("macro5", sp.macro5), ("macro6", sp.macro6),
+            ("macro7", sp.macro7), ("macro8", sp.macro8),
         ];
         for (id, plain) in pairs {
             if let Some(ptr) = self.resolve_ptr(id) {
@@ -1195,6 +1199,8 @@ impl Panel {
             "reverb_size" => &c.reverb_size, "reverb_damp" => &c.reverb_damp, "reverb_mix" => &c.reverb_mix,
             "macro_motion" => &c.macro_motion, "macro_tone" => &c.macro_tone,
             "macro_space" => &c.macro_space, "macro_texture" => &c.macro_texture,
+            "macro5" => &c.macro5, "macro6" => &c.macro6,
+            "macro7" => &c.macro7, "macro8" => &c.macro8,
             _ => return None,
         };
         Some(f.default_normalized_value())

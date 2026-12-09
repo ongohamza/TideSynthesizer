@@ -319,27 +319,40 @@ fn fx_stack(p: &Palette, controls: &Controls) -> Element<'static, Message> {
 }
 
 fn macro_row(p: &Palette, controls: &Controls) -> Element<'static, Message> {
-    let d = p.macro_diameter;
+    // Eight assignable macros in one compact row (reduced diameter keeps the
+    // panel height bounded so the visualizer area is not squeezed).
+    let d = (p.macro_diameter * 0.66).min(32.0);
     row![
         macro_knob(p, controls, ControlId::MacroMotion, d),
         macro_knob(p, controls, ControlId::MacroTone, d),
         macro_knob(p, controls, ControlId::MacroSpace, d),
         macro_knob(p, controls, ControlId::MacroTexture, d),
+        macro_knob(p, controls, ControlId::Macro5, d),
+        macro_knob(p, controls, ControlId::Macro6, d),
+        macro_knob(p, controls, ControlId::Macro7, d),
+        macro_knob(p, controls, ControlId::Macro8, d),
     ]
-    .spacing(10)
+    .spacing(6)
     .into()
 }
 
 fn macro_column(p: &Palette, controls: &Controls) -> Element<'static, Message> {
-    let d = p.macro_diameter;
-    column![
+    let d = (p.macro_diameter * 0.66).min(32.0);
+    let left = column![
         macro_knob(p, controls, ControlId::MacroMotion, d),
         macro_knob(p, controls, ControlId::MacroTone, d),
         macro_knob(p, controls, ControlId::MacroSpace, d),
         macro_knob(p, controls, ControlId::MacroTexture, d),
     ]
-    .spacing(8)
-    .into()
+    .spacing(8);
+    let right = column![
+        macro_knob(p, controls, ControlId::Macro5, d),
+        macro_knob(p, controls, ControlId::Macro6, d),
+        macro_knob(p, controls, ControlId::Macro7, d),
+        macro_knob(p, controls, ControlId::Macro8, d),
+    ]
+    .spacing(8);
+    row![left, right].spacing(10).into()
 }
 
 fn macros_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
