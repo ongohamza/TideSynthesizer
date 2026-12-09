@@ -11,6 +11,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub mod convert;
+
 pub const PATCH_SCHEMA: u32 = 1;
 pub const MAX_PATCH_BYTES: usize = 256 * 1024;
 pub const SEED_BANK: &str = "tide-original";
@@ -379,6 +381,17 @@ pub struct PatchV2 {
     pub joy_ysrc: u8,
     pub content: ContentRefs,
     pub modules: ModuleTree,
+    /// Per-osc Serum wavetable path (resolved to a runtime bank index at load).
+    #[serde(default)]
+    pub osc_wt: [String; 4],
+    /// Per-preset coverage notes: features dropped/approximated by the converter.
+    #[serde(default)]
+    pub coverage: Vec<String>,
+    /// Serum folder category (browser grouping).
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub author: String,
 }
 
 impl Default for PatchV2 {
@@ -404,6 +417,10 @@ impl Default for PatchV2 {
             joy_ysrc: v1.joy_ysrc,
             content: ContentRefs::default(),
             modules: ModuleTree::default(),
+            osc_wt: Default::default(),
+            coverage: Vec::new(),
+            category: String::new(),
+            author: String::new(),
         }
     }
 }
@@ -431,6 +448,10 @@ impl PatchV2 {
             joy_ysrc: p.joy_ysrc,
             content: ContentRefs::default(),
             modules: ModuleTree::default(),
+            osc_wt: Default::default(),
+            coverage: Vec::new(),
+            category: String::new(),
+            author: String::new(),
         }
     }
 
