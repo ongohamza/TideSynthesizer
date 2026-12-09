@@ -139,7 +139,8 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
                     if has_content { Some(*e) } else { None }
                 });
             if let Some(e) = engine {
-                cov.push(format!("osc {} {e} engine (P11/P12/P13)", i + 1));
+                let phase = match *e { "SampleOsc" | "MultiSampleOsc" => "P11b playback", "GranularOsc" => "P12", _ => "P13" };
+                cov.push(format!("osc {} {e} engine ({phase})", i + 1));
             } else if !is_wt_type {
                 cov.push(format!("osc {} engine {} (P11/P12/P13)", i + 1, ty));
             } else if enable {
