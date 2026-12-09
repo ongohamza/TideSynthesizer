@@ -90,7 +90,7 @@ mod tests {
     fn sine_sample(frames: usize, cycles: f64) -> Arc<SampleData> {
         let mut v = Vec::with_capacity(frames);
         for i in 0..frames {
-            v.push((std::f32::consts::TAU * cycles * i as f64 / frames as f64).sin() as f32);
+            v.push((std::f64::consts::TAU * cycles * i as f64 / frames as f64).sin() as f32);
         }
         Arc::new(SampleData { sample_rate: 48000, channels: 1, samples: v })
     }
