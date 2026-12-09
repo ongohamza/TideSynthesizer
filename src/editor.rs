@@ -220,6 +220,24 @@ impl Panel {
         }
     }
 
+    /// Active preset folder (preference or default).
+    fn preset_dir(&self) -> std::path::PathBuf {
+        crate::preset_store::resolve_preset_dir(&self.ui.preset_folder)
+    }
+
+    /// Rescan the active preset folder into the browser (keeps current selection).
+    fn rescan_presets(&mut self) {
+        let dir = self.preset_dir();
+        let _ = crate::preset_store::seed_factory_presets(&dir);
+        let current = self.browser.current_id.clone();
+        let favorites = self.browser.favorites.clone();
+        self.browser = crate::patch::Browser::with_presets(crate::preset_store::scan_presets(&dir));
+        self.browser.favorites = favorites;
+        if let Some(id) = current {
+            self.browser.select(&id);
+        }
+    }
+
     /// Push a UI-origin note through the bounded lane. Returns false when the
     /// lane is full or the UI origin is suspended (a lost release); the caller
     /// keeps the pointer-owned key tracked so a later scene switch can release
@@ -282,6 +300,7 @@ impl Panel {
             animation_pause: self.ui.animation_pause,
             committed_source: self.ui.committed_source.clone(),
             committed_id: self.ui.committed.id.clone(),
+            preset_folder: self.ui.preset_folder.clone(),
         };
         let path = theme::store::prefs_path();
         let (mut tx, mut rx) = iced::futures::channel::mpsc::channel(1);
@@ -903,7 +922,12 @@ impl Panel {
             PresetAction::Save => {
                 let patch = self.capture_current_patch();
                 let name = self.browser.current().map(|p| p.name.clone()).unwrap_or_else(|| "User".into());
-                let _ = self.browser.save_as(patch, &name);
+                if let Ok(id) = self.browser.save_as(patch, &name) {
+                    // Persist the saved preset to the user folder (off-RT).
+                    if let Some(p) = self.browser.presets.iter().find(|p| p.id == id).cloned() {
+                        let _ = crate::preset_store::save_preset_v2(&self.preset_dir(), &p);
+                    }
+                }
             }
         }
     }
@@ -1365,6 +1389,9 @@ impl Panel {
         self.ui.quality = Quality::from_id(&prefs.quality);
         self.ui.reduced_motion = prefs.reduced_motion;
         self.ui.animation_pause = prefs.animation_pause;
+        self.ui.preset_folder = prefs.preset_folder.clone();
+        // Load the browser from the persisted preset folder (off-RT).
+        self.rescan_presets();
         match theme::compile(&prefs.committed_source) {
             Ok(committed) => {
                 let origin = ThemeOrigin::Unsaved;

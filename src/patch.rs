@@ -839,6 +839,19 @@ impl Browser {
         let current_id = presets.first().map(|p| p.id.clone());
         Self { presets, favorites: Vec::new(), query: String::new(), category: String::new(), current_id, dirty: false }
     }
+    /// Build a browser from an explicit preset list (e.g. a scanned folder).
+    /// Falls back to the embedded factory bank if the list is empty. The neutral
+    /// Init patch is always present (it is embedded, not a folder file).
+    pub fn with_presets(mut presets: Vec<PatchV2>) -> Self {
+        if presets.is_empty() {
+            presets = factory_patches_v2();
+        }
+        if !presets.iter().any(|p| p.id == "init") {
+            presets.insert(0, serum_init());
+        }
+        let current_id = presets.first().map(|p| p.id.clone());
+        Self { presets, favorites: Vec::new(), query: String::new(), category: String::new(), current_id, dirty: false }
+    }
     /// Distinct categories present (for the browser pills), sorted.
     pub fn categories(&self) -> Vec<String> {
         let mut c: Vec<String> = self.presets.iter().map(|p| p.category.clone()).filter(|c| !c.is_empty()).collect();
@@ -937,6 +950,18 @@ mod v2_tests {
         let q = PatchV2::from_json(&j).unwrap();
         assert_eq!(p, q);
         assert_eq!(j, q.to_json());
+    }
+
+    #[test]
+    fn with_presets_includes_init_and_list() {
+        let one = factory_patches_v2().into_iter().find(|p| p.id != "init").unwrap();
+        let b = Browser::with_presets(vec![one.clone()]);
+        assert_eq!(b.presets.len(), 2, "Init + the provided preset");
+        assert!(b.presets.iter().any(|p| p.id == "init"));
+        assert!(b.presets.iter().any(|p| p.id == one.id));
+        // empty falls back to the full factory bank.
+        let empty = Browser::with_presets(Vec::new());
+        assert!(empty.presets.len() >= 600);
     }
 
     #[test]

@@ -424,6 +424,8 @@ pub struct UiState {
     pub env_scale: u8,
     /// Pigments-style preset dropdown open (overlay below header).
     pub preset_open: bool,
+    /// Active preset folder preference (empty = default).
+    pub preset_folder: String,
     /// User UI zoom multiplier (auto-fit multiplies this).
     pub zoom: f32,
     /// Last consumed visual snapshot, retained so a view rebuild landing between
@@ -459,6 +461,7 @@ impl Default for UiState {
             wave_d_mode: 0,
             env_scale: 0,
             preset_open: false,
+            preset_folder: String::new(),
             zoom: 1.0,
             last_visual: std::cell::RefCell::new(None),
         }

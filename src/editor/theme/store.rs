@@ -19,6 +19,9 @@ pub struct AppearancePrefs {
     pub animation_pause: bool,
     pub committed_source: String,
     pub committed_id: String,
+    /// User preset folder (empty = default ~/Documents/Tide/Presets).
+    #[serde(default)]
+    pub preset_folder: String,
 }
 
 impl Default for AppearancePrefs {
@@ -31,6 +34,7 @@ impl Default for AppearancePrefs {
             animation_pause: false,
             committed_source: include_str!("builtin/midnight-matrix.css").to_string(),
             committed_id: "midnight-matrix".to_string(),
+            preset_folder: String::new(),
         }
     }
 }
