@@ -66,23 +66,6 @@ impl GrainEngine {
         self.rng = self.rng.wrapping_mul(1664525).wrapping_add(1013904223);
         ((self.rng >> 8) & 0xFFFF) as f32 / 65535.0
     }
-    fn read(&self, pos: f64) -> f32 {
-        let ch = self.data.channels.max(1) as usize;
-        if self.frames == 0 {
-            return 0.0;
-        }
-        let p = pos.clamp(0.0, (self.frames - 1) as f64);
-        let i0 = p.floor() as usize;
-        let i1 = (i0 + 1).min(self.frames - 1);
-        let fr = (p - i0 as f64) as f32;
-        let mut a = 0.0;
-        let mut b = 0.0;
-        for c in 0..ch {
-            a += self.data.samples[i0 * ch + c];
-            b += self.data.samples[i1 * ch + c];
-        }
-        (a / ch as f32) * (1.0 - fr) + (b / ch as f32) * fr
-    }
     fn spawn(&mut self) {
         if let Some(g) = self.grains.iter_mut().find(|g| !g.active) {
             let jitter = (self.rand01() - 0.5) * self.length as f32 * 0.5;
@@ -90,7 +73,7 @@ impl GrainEngine {
             g.pos = (self.scan + jitter as f64).clamp(0.0, (self.frames.saturating_sub(1)) as f64);
             g.len = self.length;
             g.age = 0;
-            g.pitch = 1.0 + (self.rand01() - 0.5) * 0.1;
+            g.pitch = 1.0 + ((self.rand01() - 0.5) * 0.1) as f64;
         }
     }
     /// One output sample. Alloc-free.
@@ -100,12 +83,15 @@ impl GrainEngine {
             self.sched -= 1.0;
             self.spawn();
         }
+        let data = &self.data;
+        let frames = self.frames;
+        let ch = data.channels.max(1) as usize;
         let mut out = 0.0;
         for g in self.grains.iter_mut() {
             if !g.active {
                 continue;
             }
-            out += self.read(g.pos) * hann(g.age, g.len);
+            out += read_at(data, frames, ch, g.pos) * hann(g.age, g.len);
             g.pos += g.pitch;
             g.age += 1;
             if g.age >= g.len {
@@ -120,6 +106,23 @@ impl GrainEngine {
     pub fn scan(&self) -> f64 {
         self.scan
     }
+}
+
+fn read_at(data: &SampleData, frames: usize, ch: usize, pos: f64) -> f32 {
+    if frames == 0 {
+        return 0.0;
+    }
+    let p = pos.clamp(0.0, (frames - 1) as f64);
+    let i0 = p.floor() as usize;
+    let i1 = (i0 + 1).min(frames - 1);
+    let fr = (p - i0 as f64) as f32;
+    let mut a = 0.0;
+    let mut b = 0.0;
+    for c in 0..ch {
+        a += data.samples[i0 * ch + c];
+        b += data.samples[i1 * ch + c];
+    }
+    (a / ch as f32) * (1.0 - fr) + (b / ch as f32) * fr
 }
 
 #[cfg(test)]
