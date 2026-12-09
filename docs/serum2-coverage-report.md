@@ -1,15 +1,17 @@
-# Serum 2 Factory Conversion — Coverage Report (P4)
+# Serum 2 Factory Conversion — Coverage Report (P5)
 
-Converted presets: 626 (best-effort; full parity P5–P13).
+Converted presets: 626 (best-effort; full parity P6–P13).
 Presets with coverage notes: 626. Presets referencing a Serum wavetable: 543.
-WT positions spread across the scale: 435 mid-scale presets. Mapped modulation routes: 1417.
+WT positions spread across the scale: 435 mid-scale presets.
+Mapped modulation routes: 2282 (2239 host-param rows + 43 module-tree rows 8-63).
 
 ## Deferred feature note occurrences (phase owner):
 
-- P5: 5664 notes
+- P5b: 5634 notes
+- P5: 2092 notes
 - P10: 1275 notes
 - P6: 674 notes
-- P5 full matrix: 625 notes
+- P5 source-id decode: 625 notes
 - P7-P9 racks: 610 notes
 - P5 assignable: 601 notes
 - P11/P12/P13: 479 notes
@@ -18,7 +20,9 @@ WT positions spread across the scale: 435 mid-scale presets. Mapped modulation r
 - osc 1 wavetable missing/unresolved: 31 notes
 - osc 3 wavetable missing/unresolved: 15 notes
 
-Every preset loads and plays best-effort; dropped/approximated features are recorded
-per preset in `coverage` and arrive in their owning phase. Wavetable paths resolve at
-runtime from the user's Serum 2 install; missing tables fall back to the seed bank.
+P5 maps verified Serum mod-source ids (LFO n=5+n, Macro n=24+n; 100% corpus
+co-occurrence). 64-slot matrix, 8 assignable macros, LFO2-10 and ENV1-4 sources,
+note/velocity/aftertouch/random performance sources. Env curve law, LFO tension/mode,
+per-voice matrix and synced-LFO rate law are tracked P5b/P6. Every preset loads and
+plays best-effort; dropped/approximated features are recorded per preset in `coverage`.
 No Xfer audio content is embedded (parameter data only; see PROVENANCE.md).

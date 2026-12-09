@@ -471,3 +471,20 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   preset-menu harness recalibrated (4/4). Volume kept dB (808 reference: vol 0 = unity).
   Bank regenerated. 329/329 unit + corpus invariants; gate 7/0/0; cpu_gate PASS;
   validators 36/0/8 + 35/0/9; GUI all green; protected 3/3; installer 12/12.
+
+## P5 — Modulation core (64-slot matrix, 8 assignable macros, 4 envs, 10 LFOs)
+- Expanded ModSource to 27 typed variants (Env1-4, Lfo1-10, Macro1-8, Note, Velocity,
+  Aftertouch, Random); 64-slot matrix (rows 0-7 host-param-backed, rows 8-63 in the
+  RT-safe RenderPatch module tree). 8 assignable macro host params (macro5-8 appended;
+  original 146 IDs preserved). LFO2-10 + ENV1-4 + performance sources evaluated per sample.
+- Converter maps verified Serum source ids (LFO n=5+n, Macro n=24+n; probe_source_ids
+  100% corpus co-occurrence): mapped routes 1417 -> 2282. LFO2-10 rate/sync + macro5-8
+  values mapped; shape/tension/mode + synced-rate law tracked P5b with coverage notes.
+- Final review: 0 Critical, 4 Important — all fixed (live aftertouch from MIDI pressure;
+  idle-zero mod envelopes (no startup blip); complete reset of P5 transient state;
+  module-tree NaN sanitize in PatchDoc/PatchV2). 338/338 unit + 5 ignored.
+- Gates: dsp_gate 7/0/0; cpu_gate PASS; Linux validator 36/0/8; Wine validator 35/0/9
+  (no-standalone CLAP DLL); playback EXIT=0; GUI all green (visual 40/40, gestures 8/8,
+  preset-menu 4/4, style 4/4, hover 2/2, flicker 2/2); protected 3/3; installer 12/12.
+- NOTE: Windows CLAP DLL must be built `--lib` (no standalone) for validation/distribution;
+  the standalone-feature DLL's audio backend asserts under Wine's suspended HDMI sink.
