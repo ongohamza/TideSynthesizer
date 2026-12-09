@@ -20,6 +20,7 @@ pub mod osc;
 pub mod subnoise;
 pub mod sampler;
 pub mod granular;
+pub mod spectral;
 pub mod wavetables;
 pub mod modmatrix;
 pub mod params;
