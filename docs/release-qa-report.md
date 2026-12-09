@@ -518,3 +518,18 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   GUI all green; protected 3/3; installer 12/12.
 - P7b tracked: GUI rack editor; FXFilter params + full FX param surfaces; legacy
   chorus/delay/reverb migration (P8/P9); distortion drive-0 gain continuity.
+
+## P8 — FX II (modulation FX + delay sync)
+- Added Flanger (modulated delay + feedback), Phaser (allpass cascade, negative-g
+  sweep for mid notches), HyperD (detuned stereo delays), Bode (quadrature ring-mod
+  freq shifter, independent L/R), FxDelay (tempo sync ladder + ping-pong) as rack units.
+- Converter maps FXFlanger/Phaser/HyperD/Bode/Delay into rack configs with mix knob;
+  FXDelay migrated from legacy to rack. Rack delay tail reported to host.
+- Final review: 1 Critical (Bode dual-mono -> independent L/R chains), 4 Important
+  (Bode image suppression -> ring-mod coverage; phaser top-octave confinement ->
+  negative-g sweep; converter mix=1.0 regression -> mix mapping; rack delay tail ->
+  effect_tail_samples). 370/370 unit.
+- Gates: dsp_gate 7/0/0; cpu_gate PASS; Linux 36/0/8; Wine 35/0/9; playback EXIT=0;
+  GUI all green; protected 3/3; installer 12/12.
+- P8b tracked: true Hilbert-pair Bode (image suppression), spectral law tests,
+  per-kind rack payload (memory), full FX param surfaces + GUI, dotted/triplet sync.
