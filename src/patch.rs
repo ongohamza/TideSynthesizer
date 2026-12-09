@@ -403,6 +403,8 @@ pub struct ModuleTree {
     pub routes_extra: Vec<Route>,
     pub envs: [EnvParams; 4],
     pub lfos: [LfoParams; 10],
+    /// P7: ordered FX rack configuration (rebuilt off-RT into engine state).
+    pub fx_rack: Vec<crate::fx::FxUnitConfig>,
 }
 
 impl ModuleTree {
@@ -416,6 +418,15 @@ impl ModuleTree {
     /// cannot poison the audio path with NaN (mirrors SoundParams::sanitize).
     pub fn sanitize(&mut self) {
         self.routes_extra.truncate(56);
+        self.fx_rack.truncate(8);
+        for u in self.fx_rack.iter_mut() {
+            u.kind = u.kind.min(4);
+            if !u.mix.is_finite() { u.mix = 1.0; }
+            u.mix = u.mix.clamp(0.0, 1.0);
+            for v in u.p.iter_mut() {
+                if !v.is_finite() { *v = 0.0; }
+            }
+        }
         for r in self.routes_extra.iter_mut() {
             if r.source >= crate::engine::modmatrix::MOD_SOURCE_COUNT { r.source = 0; r.enabled = false; }
             if r.dest > 19 { r.dest = 0; r.enabled = false; }

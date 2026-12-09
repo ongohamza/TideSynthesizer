@@ -364,15 +364,38 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
     }
     if dropped_slots > 0 { cov.push(format!("{dropped_slots} mod routes unmapped (P5 source-id decode)")); }
 
-    // FX: chorus/delay/reverb best-effort from the racks; rest → coverage.
+    // FX: map the five P7 effects into rack configs; chorus/delay/reverb stay
+    // legacy until P8/P9; other FX units → coverage.
     let mut fx_other = 0;
+    let mut rack_cfg: Vec<crate::fx::FxUnitConfig> = Vec::new();
     for r in 0..3 {
         if let Some(rack) = sp.modules.get(&format!("FXRack{r}")) {
             if let Some(PVal::List(fxs)) = rack.extra.get("FX") {
                 for fx in fxs {
                     if let PVal::Map(fm) = fx {
                         for key in fm.keys() {
+                            let inner = match fm.get(key) { Some(PVal::Map(m)) => Some(m), _ => None };
+                            let kf = |name: &str, d: f32| -> f32 {
+                                inner.and_then(|m| m.get(name)).map(|v| match v { PVal::Float(f) => *f as f32, PVal::Int(i) => *i as f32, _ => d }).unwrap_or(d)
+                            };
                             match key.as_str() {
+                                "FXEQ" => { rack_cfg.push(crate::fx::FxUnitConfig { kind: 0, ..Default::default() }); cov.push("FXEQ bands approximated (P7b)".into()); }
+                                "FXComp" => {
+                                    let mut c = crate::fx::FxUnitConfig { kind: 1, ..Default::default() };
+                                    c.p = [kf("kParamThreshold", -20.0), kf("kParamRatio", 4.0).max(1.0), kf("kParamAttack", 1.0), kf("kParamRelease", 50.0), kf("kParamGain", 0.0), 0.0, 0.0, 0.0];
+                                    rack_cfg.push(c); cov.push("FXComp model approximated (P7b)".into());
+                                }
+                                "FXDistortion" => {
+                                    let mut c = crate::fx::FxUnitConfig { kind: 2, ..Default::default() };
+                                    c.p = [(kf("kParamDrive", 0.0) / 100.0).clamp(0.0, 1.0), kf("kParamType", 0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+                                    rack_cfg.push(c); cov.push("FXDistortion type law (P7b)".into());
+                                }
+                                "FXUtils" => {
+                                    let mut c = crate::fx::FxUnitConfig { kind: 3, ..Default::default() };
+                                    c.p = [kf("kParamGain", 1.0), kf("kParamPan", 0.0), kf("kParamWidth", 1.0), 0.0, 0.0, 0.0, 0.0, 0.0];
+                                    rack_cfg.push(c);
+                                }
+                                "FXFilter" => { rack_cfg.push(crate::fx::FxUnitConfig { kind: 4, ..Default::default() }); cov.push("FXFilter params (P7b)".into()); }
                                 "FXChorus" => { params.chorus_on = true; }
                                 "FXDelay" => { params.delay_on = true; }
                                 "FXReverb" | "FXConv" => { params.reverb_on = true; }
@@ -385,7 +408,8 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
             }
         }
     }
-    if fx_other > 0 { cov.push(format!("{fx_other} FX units (P7-P9 racks)")); }
+    if fx_other > 0 { cov.push(format!("{fx_other} FX units (P8-P9 racks)")); }
+    p.modules.fx_rack = rack_cfg;
 
     // Arp.
     if let Some(arp) = sp.modules.get("Arp0") {
@@ -502,6 +526,23 @@ mod tests {
             let p = serum_to_patchv2(&sp, "X");
             assert!(p.coverage.iter().any(|c| c.contains("approximated")), "type {ty} must be noted");
         }
+    }
+
+    #[test]
+    fn convert_maps_fx_rack_units() {
+        let dist = PVal::Map([("kParamDrive".to_string(), PVal::Float(50.0))].into_iter().collect());
+        let utils = PVal::Map([("kParamGain".to_string(), PVal::Float(2.0))].into_iter().collect());
+        let fx = PVal::List(vec![
+            PVal::Map([("FXDistortion".to_string(), dist)].into_iter().collect()),
+            PVal::Map([("FXUtils".to_string(), utils)].into_iter().collect()),
+        ]);
+        let rack = module(vec![], vec![("FX", fx)]);
+        let sp = preset_with(vec![("FXRack0", rack)]);
+        let p = serum_to_patchv2(&sp, "X");
+        assert_eq!(p.modules.fx_rack.len(), 2);
+        assert_eq!(p.modules.fx_rack[0].kind, 2); // distortion
+        assert!((p.modules.fx_rack[0].p[0] - 0.5).abs() < 1e-6); // drive 50/100
+        assert_eq!(p.modules.fx_rack[1].kind, 3); // utils
     }
 
     #[test]

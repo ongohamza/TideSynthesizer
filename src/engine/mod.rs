@@ -269,6 +269,9 @@ pub struct Engine {
     arp_pattern: [u32; 16],
     /// Immutable patch snapshot, swapped off-RT (GUI/state), read lock-free here.
     patch: Arc<render_patch::PatchSlot>,
+    /// P7: FX rack state. Rebuilt off-RT in set_render_patch; audio try_locks
+    /// (skips the rack on the rare sample the GUI holds the lock — no block/alloc).
+    fx_rack: std::sync::Mutex<crate::fx::FxRack>,
 }
 
 /// P5: modulation envelopes start idle (Done) so an untriggered env source
@@ -325,6 +328,7 @@ impl Engine {
             banks,
             arp_pattern: [0; 16],
             patch: Arc::new(render_patch::PatchSlot::new(Arc::new(render_patch::RenderPatch::default()))),
+            fx_rack: std::sync::Mutex::new(crate::fx::FxRack::default()),
         };
         // Touch the slot once off-RT (retention is initialized in new()).
         let _ = e.patch.load();
@@ -338,6 +342,10 @@ impl Engine {
     /// Swap the immutable patch snapshot (off-RT only: GUI preset load / state
     /// restore). Lock-free store; audio readers use the epoch-grace `load()` clone.
     pub fn set_render_patch(&self, rp: Arc<render_patch::RenderPatch>) {
+        // P7: rebuild the FX rack state off-RT from the patch config.
+        if let Ok(mut rack) = self.fx_rack.lock() {
+            *rack = crate::fx::FxRack::from_configs(&rp.fx_rack);
+        }
         self.patch.store(rp);
     }
 
@@ -966,7 +974,13 @@ impl Engine {
         let (cl, cr) = self.chorus.process(self.filtered_l, self.filtered_r, chorus_rate_eff, chorus_depth_eff, chorus_mix_eff, sc.chorus_on, self.rate);
         let (dl, dr) = self.delay.process(cl, cr, delay_time_eff, delay_feedback_eff, delay_mix_eff, sc.delay_on, self.rate);
         let (rl, rr) = self.reverb.process(dl, dr, reverb_size_eff, reverb_damp_eff, reverb_mix_eff, sc.reverb_on, self.rate);
-        [rl * sc.level * 0.125, rr * sc.level * 0.125]
+        // P7: FX rack (try_lock — skip on the rare sample the GUI rebuilds it).
+        let (fl, fr) = if let Ok(mut rack) = self.fx_rack.try_lock() {
+            if rack.is_empty() { (rl, rr) } else { rack.process(rl, rr, self.rate) }
+        } else {
+            (rl, rr)
+        };
+        [fl * sc.level * 0.125, fr * sc.level * 0.125]
     }
 }
 #[cfg(test)]
@@ -1726,6 +1740,21 @@ mod prompt13_tests {
         e.process_sample(&sc);
         assert_eq!(e.filter_l.mode, FilterMode::LegacyLP6, "mode must sync on switch to legacy");
         assert_eq!(e.filter_r.mode, FilterMode::LegacyLP6);
+    }
+
+    #[test]
+    fn fx_rack_applies_from_patch() {
+        // P7: a rack unit in the patch config must affect the rendered sound.
+        let mut e0 = engine(); let mut e1 = engine();
+        let mut rp = render_patch::RenderPatch::default();
+        rp.fx_rack = std::sync::Arc::from([crate::fx::FxUnitConfig {
+            kind: 3, on: true, mix: 1.0, p: [2.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        }]);
+        e1.set_render_patch(std::sync::Arc::new(rp));
+        let sc = SampleControls::default();
+        let a = hf_energy(&mut e0, &sc, 4000);
+        let b = hf_energy(&mut e1, &sc, 4000);
+        assert!(b > a * 1.2, "rack gain must apply: a={a} b={b}");
     }
 
     #[test]

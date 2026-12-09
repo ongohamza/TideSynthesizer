@@ -118,6 +118,8 @@ pub struct RenderPatch {
     pub envs: [EnvParams; 4],
     /// P5: ten LFOs (LFO1 is the host-param LFO).
     pub lfos: [LfoParams; 10],
+    /// P7: ordered FX rack configuration (engine rebuilds rack state off-RT).
+    pub fx_rack: Arc<[crate::fx::FxUnitConfig]>,
 }
 
 /// Copy up to 56 extra matrix routes from a patch-state Vec into a fixed array.
@@ -139,6 +141,7 @@ impl Default for RenderPatch {
             routes_extra: [Route::default(); 56],
             envs: [EnvParams::default(); 4],
             lfos: [LfoParams::default(); 10],
+            fx_rack: Arc::from([]),
         }
     }
 }
@@ -154,6 +157,7 @@ impl RenderPatch {
             routes_extra: extra_routes(&p.modules.routes_extra),
             envs: p.modules.envs,
             lfos: p.modules.lfos,
+            fx_rack: Arc::from(p.modules.fx_rack.as_slice()),
         })
     }
 
@@ -167,6 +171,7 @@ impl RenderPatch {
             routes_extra: extra_routes(&d.modules.routes_extra),
             envs: d.modules.envs,
             lfos: d.modules.lfos,
+            fx_rack: Arc::from(d.modules.fx_rack.as_slice()),
         })
     }
 }

@@ -228,7 +228,36 @@ impl FxUnit {
 pub struct FxRack {
     pub units: Vec<FxUnit>,
 }
+
+/// Serializable rack-unit configuration (patch-state; rebuilt off-RT).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct FxUnitConfig {
+    pub kind: u8, // FxKind index: 0 Eq,1 Comp,2 Distortion,3 Utils,4 Filter
+    pub on: bool,
+    pub mix: f32,
+    pub p: [f32; 8],
+}
+impl Default for FxUnitConfig {
+    fn default() -> Self {
+        Self { kind: 0, on: true, mix: 1.0, p: [0.0; 8] }
+    }
+}
+
 impl FxRack {
+    /// Rebuild the rack from patch-state configs (off-RT; allocates here only).
+    pub fn from_configs(cfgs: &[FxUnitConfig]) -> Self {
+        let mut rack = Self::default();
+        for c in cfgs.iter().take(8) {
+            let kind = match c.kind { 1 => FxKind::Comp, 2 => FxKind::Distortion, 3 => FxKind::Utils, 4 => FxKind::Filter, _ => FxKind::Eq };
+            let mut u = FxUnit::new(kind);
+            u.on = c.on;
+            u.mix = c.mix;
+            u.p = c.p;
+            rack.units.push(u);
+        }
+        rack
+    }
     pub fn process(&mut self, in_l: f32, in_r: f32, sr: f32) -> (f32, f32) {
         let mut l = in_l;
         let mut r = in_r;
