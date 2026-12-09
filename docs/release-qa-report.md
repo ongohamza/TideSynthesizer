@@ -502,3 +502,19 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   playback EXIT=0; GUI all green; protected 3/3; installer 12/12.
 - P6b tracked: 2nd voice filter + per-osc routing + 2 FX busses + fat/level/pan +
   full GUI routing page; exotic filter types (Diffuser/RM/Wsp/Comb/Phaser/Exp).
+
+## P7 — FX I (rack framework + 5 effects)
+- New src/fx.rs: FxRack (ordered units, ~20 ms enable ramps, dry/wet, decaying tails)
+  + EQ (3-band peaking), Compressor (feed-forward envelope, threshold/ratio/makeup),
+  Distortion (Tanh/Asym/Diode/SineShaper, identity at drive 0), Utils (gain/M-S width/
+  constant-power pan), FXFilter (P6 families, independent L/R). Law-tested.
+- Engine rack shared with PatchState; production set_doc rebuilds it off-RT; audio
+  try_locks (no block/alloc). Converter maps FXEQ/Comp/Distortion/Utils into rack
+  configs from plainParams; FXFilter coverage-only until P7b. 596 presets carry racks.
+- Final review: 2 Critical (rack unreachable in production -> shared-rack set_doc
+  rebuild; silencing FXFilter default -> coverage-only), 3 Important (FxFilter stereo
+  -> dual filters; plainParams nesting; per-kind sanitize clamps). 363/363 unit.
+- Gates: dsp_gate 7/0/0; cpu_gate PASS; Linux 36/0/8; Wine 35/0/9; playback EXIT=0;
+  GUI all green; protected 3/3; installer 12/12.
+- P7b tracked: GUI rack editor; FXFilter params + full FX param surfaces; legacy
+  chorus/delay/reverb migration (P8/P9); distortion drive-0 gain continuity.
