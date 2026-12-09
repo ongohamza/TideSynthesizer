@@ -366,8 +366,12 @@ impl FxDelay {
     }
 }
 
-/// P9: Conv — overlap-add FFT convolution (rustfft). IR loaded off-RT; FFT plans
-/// and buffers preallocated. Block latency L samples. Delta IR = delayed identity.
+/// P9: Conv — single-partition overlap-add FFT convolution (rustfft). IR loaded
+/// off-RT; FFT plans and buffers preallocated. Block latency L=1024 samples.
+/// Delta IR = delayed identity. NOTE: IR is truncated to L=1024 taps (~21 ms @48k);
+/// uniform partitioned convolution for long reverb IRs + registry loading + host
+/// latency compensation are tracked P9b. The converter therefore maps FXConv to
+/// coverage-only until then (no uncompensated latency injected into presets).
 pub struct Conv {
     fft: std::sync::Arc<dyn rustfft::Fft<f32>>,
     ifft: std::sync::Arc<dyn rustfft::Fft<f32>>,

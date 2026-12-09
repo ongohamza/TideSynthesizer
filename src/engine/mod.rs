@@ -1288,6 +1288,21 @@ mod render_patch_tests {
     }
 
     #[test]
+    fn conv_rack_rt_no_heap() {
+        // I3: a Conv rack must process across FFT block boundaries alloc-free.
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
+        let mut rp = render_patch::RenderPatch::default();
+        rp.fx_rack = std::sync::Arc::from([crate::fx::FxUnitConfig { kind: 10, on: true, mix: 1.0, p: [0.0; 8] }]);
+        e.set_render_patch(std::sync::Arc::new(rp));
+        e.start_note(69, 0, None, 1.0, 12., 1., Origin::Host, 0);
+        let sc = base_sc();
+        crate::rt_guard::arm();
+        for _ in 0..8192 { let _ = e.process_sample(&sc)[0]; } // 8 Conv block boundaries
+        let n = crate::rt_guard::disarm_and_count();
+        assert_eq!(n, 0, "Conv rack performed {n} heap ops on RT");
+    }
+
+    #[test]
     fn preset_churn_during_render_no_heap() {
         use std::sync::atomic::{AtomicBool, Ordering};
         let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);

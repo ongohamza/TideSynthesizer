@@ -434,11 +434,7 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
                                     rack_cfg.push(c); cov.push("FXDelay sync bounds (P8b probe)".into());
                                 }
                                 "FXReverb" => { params.reverb_on = true; cov.push("FXReverb type RT60 law (P9b probe)".into()); }
-                                "FXConv" => {
-                                    let mut c = crate::fx::FxUnitConfig { kind: 10, ..Default::default() };
-                                    c.mix = kf("kParamMix", 0.5).clamp(0.0, 1.0);
-                                    rack_cfg.push(c); cov.push("FXConv IR loading (P9b)".into());
-                                }
+                                "FXConv" => { cov.push("FXConv IR loading + latency compensation (P9b)".into()); }
                                 "FXSplitMS" => {
                                     let mut c = crate::fx::FxUnitConfig { kind: 11, ..Default::default() };
                                     c.p = [kf("kParamMidGain", 1.0), kf("kParamSideGain", 1.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
