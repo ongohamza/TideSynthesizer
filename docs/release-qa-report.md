@@ -575,3 +575,16 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
 - P11b tracked: engine sample playback wiring (osc_type 3, load sample data into
   voices via content registry), sample-osc warp/unison/pan, amp_veltrack, GUI sampler
   panel, embedded_sfz resolution. Converter notes sample engines "P11b playback".
+
+## P12 — Granular (core module)
+- granular.rs: deterministic GrainEngine (fixed 32-grain pool, density scheduling,
+  Hann window, scan advance, seeded per-grain pitch/pos jitter, overlap normalization).
+  RT alloc-free. Law tests: Hann shape, determinism (same/different seed), scan
+  advance/bounded, zero-density silence.
+- Final review: 0 Critical, 3 Important (density finite cap, Hann endpoint off-by-one
+  + len1, pool-cap normalization) + 3 Minor (f64 sched, scan_inc guard) — fixed.
+  393/393 unit.
+- Gates: dsp_gate 7/0/0; cpu_gate PASS; Linux 36/0/8; Wine 35/0/9; playback EXIT=0;
+  GUI green; protected 3/3; installer 12/12.
+- P12b tracked: granular oscillator integration (osc_type 4), warp/unison, X-Y pad,
+  scan loop, GUI granular panel.
