@@ -620,3 +620,20 @@ best-effort with per-preset coverage. Each phase passed an independent code revi
 with Critical/Important findings fixed. Remaining best-effort gaps (full engine
 integration of the sampler/granular/spectral modules, GUI editors, voicing/
 oversampling, exotic types) are tracked as P*b follow-ups in the ledger.
+
+## Preset folder + installer choice (feature)
+- New src/preset_store.rs: default folder ~/Documents/Tide/Presets (TIDE_PRESET_DIR
+  override), idempotent factory seeding (626 JSON files), bounded folder scan,
+  atomic Save As. Browser loads from the folder at boot (Init preserved); Save As
+  writes to disk.
+- Settings PRESETS panel: preset-folder text field + Browse (rfd pick_folder) +
+  Apply; persisted in appearance.json (preset_folder); Windows config-dir branch
+  (%APPDATA%). Changing the folder rescans the browser.
+- Windows installer: NSIS preset-folder choice page (default Documents\Tide\Presets),
+  installs the 626 factory preset files, records the choice in %APPDATA%\tide\
+  preset_folder.txt (app honors it) + registry. Uninstall preserves user presets.
+- Tests: preset_store seed/scan/save/idempotent/skip-invalid (6), with_presets,
+  prefs serde-default; installer harness 14/14 (presets installed + override).
+- Gates: dsp_gate 7/0/0; cpu_gate PASS; Linux 36/0/8; Wine 35/0/9; playback EXIT=0;
+  GUI all green (preset menu loads folder presets); protected 3/3; installer 14/14.
+- Both Linux + Windows binaries refreshed; installer rebuilt with latest Tide.
