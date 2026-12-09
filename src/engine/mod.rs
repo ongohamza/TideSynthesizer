@@ -985,7 +985,7 @@ impl Engine {
         let (rl, rr) = self.reverb.process(dl, dr, reverb_size_eff, reverb_damp_eff, reverb_mix_eff, sc.reverb_on, self.rate);
         // P7: FX rack (try_lock — skip on the rare sample the GUI rebuilds it).
         let (fl, fr) = if let Ok(mut rack) = self.fx_rack.try_lock() {
-            if rack.is_empty() { (rl, rr) } else { rack.process(rl, rr, self.rate) }
+            if rack.is_empty() { (rl, rr) } else { rack.process(rl, rr, self.rate, tempo) }
         } else {
             (rl, rr)
         };

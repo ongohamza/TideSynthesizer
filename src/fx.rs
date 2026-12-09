@@ -320,6 +320,50 @@ impl Bode {
     }
 }
 
+/// P8: stereo delay with tempo sync + ping-pong. Sync uses the note ladder;
+/// ping-pong cross-feeds channels. Feedback bounded < 1; tails decay when off.
+pub struct FxDelay {
+    line_l: Vec<f32>,
+    line_r: Vec<f32>,
+    idx: usize,
+    smooth: f32,
+}
+impl FxDelay {
+    pub fn new() -> Self {
+        let len = (2.0 * 192000.0) as usize + 4; // 2 s at max rate
+        Self { line_l: vec![0.0; len], line_r: vec![0.0; len], idx: 0, smooth: 0.0 }
+    }
+    /// When sync, time = (60/tempo)*4/div seconds (note ladder). ping-pong
+    /// cross-feeds the opposite channel's feedback.
+    #[allow(clippy::too_many_arguments)]
+    pub fn process(&mut self, in_l: f32, in_r: f32, time_ms: f32, feedback: f32, sync: bool, div: u32, tempo: f32, ping: bool, sr: f32) -> (f32, f32) {
+        let ms = if sync { (60.0 / tempo.max(1.0)) * 4.0 / div.max(1) as f32 * 1000.0 } else { time_ms };
+        let target = (ms / 1000.0 * sr).clamp(1.0, (self.line_l.len() - 2) as f32);
+        if self.smooth < 1.0 {
+            self.smooth = target; // snap on first call so the first echo lands on time
+        }
+        self.smooth += (target - self.smooth) * (1.0 - (-1.0 / (sr * 0.050)).exp());
+        let fb = feedback.clamp(0.0, 0.95);
+        let rl = mod_read(&self.line_l, self.idx, self.smooth);
+        let rr = mod_read(&self.line_r, self.idx, self.smooth);
+        let n = self.line_l.len();
+        if ping {
+            self.line_l[self.idx] = in_l + fb * rr;
+            self.line_r[self.idx] = in_r + fb * rl;
+        } else {
+            self.line_l[self.idx] = in_l + fb * rl;
+            self.line_r[self.idx] = in_r + fb * rr;
+        }
+        self.idx = (self.idx + 1) % n;
+        (rl, rr)
+    }
+    pub fn reset(&mut self) {
+        self.line_l.fill(0.0);
+        self.line_r.fill(0.0);
+        self.idx = 0;
+    }
+}
+
 /// One rack unit: an effect + enable/mix with a ~20 ms enable ramp.
 pub struct FxUnit {
     pub kind: FxKind,
@@ -337,6 +381,7 @@ pub struct FxUnit {
     phaser: Phaser,
     hyperd: HyperD,
     bode: Bode,
+    delay: FxDelay,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -350,6 +395,7 @@ pub enum FxKind {
     Phaser,
     HyperD,
     Bode,
+    Delay,
 }
 
 impl FxUnit {
@@ -369,9 +415,10 @@ impl FxUnit {
             phaser: Phaser::default(),
             hyperd: HyperD::new(),
             bode: Bode::default(),
+            delay: FxDelay::new(),
         }
     }
-    pub fn process(&mut self, in_l: f32, in_r: f32, sr: f32) -> (f32, f32) {
+    pub fn process(&mut self, in_l: f32, in_r: f32, sr: f32, tempo: f32) -> (f32, f32) {
         let ramp = 1.0 - (-1.0 / (sr * 0.020)).exp();
         self.enable += ((if self.on { 1.0 } else { 0.0 }) - self.enable) * ramp;
         let (wl, wr) = match self.kind {
@@ -390,6 +437,7 @@ impl FxUnit {
             FxKind::Phaser => self.phaser.process(in_l, in_r, self.p[0], self.p[1], self.p[2] as usize, sr),
             FxKind::HyperD => self.hyperd.process(in_l, in_r, self.p[0], self.p[1], sr),
             FxKind::Bode => self.bode.process(in_l, in_r, self.p[0], sr),
+            FxKind::Delay => self.delay.process(in_l, in_r, self.p[0], self.p[1], self.p[2] > 0.5, self.p[3] as u32, tempo, self.p[4] > 0.5, sr),
         };
         let w = self.mix.clamp(0.0, 1.0) * self.enable;
         (in_l * (1.0 - w) + wl * w, in_r * (1.0 - w) + wr * w)
@@ -405,6 +453,7 @@ impl FxUnit {
         self.phaser.reset();
         self.hyperd.reset();
         self.bode.reset();
+        self.delay.reset();
     }
 }
 
@@ -434,7 +483,7 @@ impl FxRack {
     pub fn from_configs(cfgs: &[FxUnitConfig]) -> Self {
         let mut rack = Self::default();
         for c in cfgs.iter().take(8) {
-            let kind = match c.kind { 1 => FxKind::Comp, 2 => FxKind::Distortion, 3 => FxKind::Utils, 4 => FxKind::Filter, 5 => FxKind::Flanger, 6 => FxKind::Phaser, 7 => FxKind::HyperD, 8 => FxKind::Bode, _ => FxKind::Eq };
+            let kind = match c.kind { 1 => FxKind::Comp, 2 => FxKind::Distortion, 3 => FxKind::Utils, 4 => FxKind::Filter, 5 => FxKind::Flanger, 6 => FxKind::Phaser, 7 => FxKind::HyperD, 8 => FxKind::Bode, 9 => FxKind::Delay, _ => FxKind::Eq };
             let mut u = FxUnit::new(kind);
             u.on = c.on;
             u.mix = c.mix;
@@ -443,11 +492,11 @@ impl FxRack {
         }
         rack
     }
-    pub fn process(&mut self, in_l: f32, in_r: f32, sr: f32) -> (f32, f32) {
+    pub fn process(&mut self, in_l: f32, in_r: f32, sr: f32, tempo: f32) -> (f32, f32) {
         let mut l = in_l;
         let mut r = in_r;
         for u in self.units.iter_mut() {
-            let (nl, nr) = u.process(l, r, sr);
+            let (nl, nr) = u.process(l, r, sr, tempo);
             l = nl;
             r = nr;
         }
@@ -559,22 +608,22 @@ mod tests {
         let mut gain = FxUnit::new(FxKind::Utils);
         gain.p[0] = 2.0; gain.p[1] = 0.0; gain.p[2] = 1.0; gain.mix = 1.0; gain.on = true;
         // let enable ramp settle
-        for _ in 0..4000 { gain.process(0.0, 0.0, 48000.0); }
+        for _ in 0..4000 { gain.process(0.0, 0.0, 48000.0, 120.0); }
         rack.units.push(gain);
-        let (l, _) = rack.process(0.5, 0.5, 48000.0);
+        let (l, _) = rack.process(0.5, 0.5, 48000.0, 120.0);
         // gain 2 x 0.5 x center-pan 0.7071 = 0.707 (> dry 0.5).
         assert!(l > 0.6, "unity-mix gain 2 must apply: {l}");
         // disabled unit -> dry unity (after ramp down)
         rack.units[0].on = false;
-        for _ in 0..4000 { rack.process(0.0, 0.0, 48000.0); }
-        let (l2, _) = rack.process(0.5, 0.5, 48000.0);
+        for _ in 0..4000 { rack.process(0.0, 0.0, 48000.0, 120.0); }
+        let (l2, _) = rack.process(0.5, 0.5, 48000.0, 120.0);
         assert!((l2 - 0.5).abs() < 0.02, "disabled unit must bypass to dry: {l2}");
     }
 
     #[test]
     fn rack_empty_is_unity() {
         let mut rack = FxRack::default();
-        let (l, r) = rack.process(0.3, -0.7, 48000.0);
+        let (l, r) = rack.process(0.3, -0.7, 48000.0, 120.0);
         assert_eq!((l, r), (0.3, -0.7));
         assert!(rack.is_empty());
     }
@@ -630,6 +679,31 @@ mod tests {
         }
         assert!(diff > 0.1, "bode must shift the signal");
         assert!(max < 2.0, "bode bounded: {max}");
+    }
+
+    #[test]
+    fn fxdelay_sync_quarter_note() {
+        // 120 bpm, div 4 -> quarter note = 500 ms = 24000 samples @48k.
+        let mut d = FxDelay::new();
+        let mut echo = 0.0f32;
+        for i in 0..30000 {
+            let inp = if i == 0 { 1.0 } else { 0.0 };
+            let (l, _) = d.process(inp, inp, 375.0, 0.5, true, 4, 120.0, false, 48000.0);
+            if i >= 23000 && i <= 25500 { echo = echo.max(l); }
+        }
+        assert!(echo > 0.4, "sync quarter-note echo near 24000: {echo}");
+    }
+
+    #[test]
+    fn fxdelay_pingpong_crossfeeds() {
+        let mut d = FxDelay::new();
+        let mut r_echo = 0.0f32;
+        for i in 0..12000 {
+            let inp_l = if i == 0 { 1.0 } else { 0.0 };
+            let (_, r) = d.process(inp_l, 0.0, 100.0, 0.6, false, 4, 120.0, true, 48000.0);
+            if i >= 9000 && i <= 10000 { r_echo = r_echo.max(r.abs()); }
+        }
+        assert!(r_echo > 0.1, "ping-pong must cross-feed L->R: {r_echo}");
     }
 
     #[test]
