@@ -172,7 +172,7 @@ impl SoundParams {
 #[serde(default)]
 pub struct Route {
     pub enabled: bool,
-    pub source: u8, // ModSource index 0..5
+    pub source: u8, // ModSource index 0..26 (MOD_SOURCE_COUNT)
     pub dest: u8,   // ModDest index 0..19
     pub depth: f32, // -1..1
 }
@@ -411,6 +411,43 @@ impl ModuleTree {
             && self.envs == [EnvParams::default(); 4]
             && self.lfos == [LfoParams::default(); 10]
     }
+
+    /// Clamp module params to finite physical domains so a hostile/corrupt doc
+    /// cannot poison the audio path with NaN (mirrors SoundParams::sanitize).
+    pub fn sanitize(&mut self) {
+        self.routes_extra.truncate(56);
+        for r in self.routes_extra.iter_mut() {
+            if r.source >= crate::engine::modmatrix::MOD_SOURCE_COUNT { r.source = 0; r.enabled = false; }
+            if r.dest > 19 { r.dest = 0; r.enabled = false; }
+            if !r.depth.is_finite() { r.depth = 0.0; r.enabled = false; }
+            r.depth = r.depth.clamp(-1.0, 1.0);
+        }
+        for e in self.envs.iter_mut() {
+            let d = EnvParams::default();
+            if !e.attack.is_finite() { e.attack = d.attack; }
+            if !e.decay.is_finite() { e.decay = d.decay; }
+            if !e.sustain.is_finite() { e.sustain = d.sustain; }
+            if !e.release.is_finite() { e.release = d.release; }
+            if !e.curve.is_finite() { e.curve = d.curve; }
+            e.attack = e.attack.clamp(0.0, 30.0);
+            e.decay = e.decay.clamp(0.0, 30.0);
+            e.sustain = e.sustain.clamp(0.0, 1.0);
+            e.release = e.release.clamp(0.0, 30.0);
+            e.curve = e.curve.clamp(-1.0, 1.0);
+        }
+        for l in self.lfos.iter_mut() {
+            let d = LfoParams::default();
+            if !l.rate.is_finite() { l.rate = d.rate; }
+            if !l.tension.is_finite() { l.tension = d.tension; }
+            if !l.phase.is_finite() { l.phase = d.phase; }
+            l.rate = l.rate.clamp(0.01, 20.0);
+            l.tension = l.tension.clamp(0.0, 1.0);
+            l.phase = l.phase.clamp(0.0, 360.0);
+            l.div = l.div.min(6);
+            l.shape = l.shape.min(5);
+            l.mode = l.mode.min(2);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -547,6 +584,7 @@ impl PatchV2 {
         self.id = core.id;
         self.name = core.name;
         self.bank_id = core.bank_id;
+        self.modules.sanitize();
         Ok(self)
     }
 
@@ -634,6 +672,7 @@ impl PatchDoc {
         if !ok {
             self.lfo_curve.clear();
         }
+        self.modules.sanitize();
     }
 
     /// Merge the persisted non-param state into a v1 patch (GUI Save path).
@@ -1019,6 +1058,27 @@ mod tests {
         assert!((p.tone - 6000.).abs() < 1e-3);
         assert!((p.level - 1.0).abs() < 1e-6);
         assert_eq!(p.pitch_range, 2);
+    }
+
+    #[test]
+    fn module_tree_sanitize_clamps_hostile_state() {
+        // I4: a corrupt module tree must not poison the audio path with NaN.
+        let mut m = ModuleTree::default();
+        m.envs[1].sustain = f32::NAN;
+        m.envs[2].attack = f32::INFINITY;
+        m.lfos[1].rate = f32::NAN;
+        m.lfos[2].phase = f32::INFINITY;
+        m.lfos[3].div = 200;
+        m.routes_extra.push(Route { enabled: true, source: 200, dest: 6, depth: 0.5 });
+        m.routes_extra.push(Route { enabled: true, source: 0, dest: 6, depth: f32::NAN });
+        m.sanitize();
+        assert!(m.envs[1].sustain.is_finite());
+        assert!(m.envs[2].attack.is_finite());
+        assert!(m.lfos[1].rate.is_finite());
+        assert!(m.lfos[2].phase.is_finite());
+        assert!(m.lfos[3].div <= 6);
+        assert!(!m.routes_extra[0].enabled, "out-of-range source disabled");
+        assert!(!m.routes_extra[1].enabled, "NaN depth disabled");
     }
 
     #[test]

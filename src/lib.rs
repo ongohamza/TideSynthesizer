@@ -1109,6 +1109,12 @@ impl Tide {
                     _ => {}
                 }
             }
+            NoteEvent::PolyPressure { pressure, .. } => {
+                self.engine.set_aftertouch(pressure);
+            }
+            NoteEvent::MidiChannelPressure { pressure, .. } => {
+                self.engine.set_aftertouch(pressure);
+            }
             _ => {}
         }
     }

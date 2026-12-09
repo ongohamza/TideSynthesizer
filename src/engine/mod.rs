@@ -271,6 +271,16 @@ pub struct Engine {
     patch: Arc<render_patch::PatchSlot>,
 }
 
+/// P5: modulation envelopes start idle (Done) so an untriggered env source
+/// outputs 0 instead of a full-scale startup transient (1.0/0 attack step).
+fn idle_mod_envs() -> [envelope::Envelope; 4] {
+    let mut e = [envelope::Envelope::default(); 4];
+    for env in e.iter_mut() {
+        env.stage = envelope::Stage::Done;
+    }
+    e
+}
+
 impl Engine {
     pub fn new(tables: Arc<[[f32; N]]>, warp: Arc<warp::WarpTables>, rate: f32) -> Self {
         let banks = Arc::new(wavetables::BankRegistry::new(Arc::new(vec![wavetables::Bank {
@@ -307,7 +317,7 @@ impl Engine {
             arp: arp::Arp::new(),
             motion_lfo: modulation::Lfo::default(),
             extra_lfos: Default::default(),
-            mod_envs: Default::default(),
+            mod_envs: idle_mod_envs(),
             mod_note: 0.0,
             mod_velocity: 0.0,
             mod_aftertouch: 0.0,
@@ -420,6 +430,13 @@ impl Engine {
         self.ui_bend = 0.0;
         self.arp.reset();
         self.motion_lfo = modulation::Lfo::default();
+        // P5: reset transient mod sources (idle envelopes, LFO2-10, perf values).
+        self.extra_lfos = Default::default();
+        self.mod_envs = idle_mod_envs();
+        self.mod_note = 0.0;
+        self.mod_velocity = 0.0;
+        self.mod_aftertouch = 0.0;
+        self.mod_random = 0.0;
     }
 
     pub fn active_count(&self) -> usize {
@@ -578,6 +595,10 @@ impl Engine {
     pub fn set_mod_wheel(&mut self, v: f32) {
         self.mod_wheel = v.clamp(0.0, 1.0);
     }
+    /// P5: global aftertouch mod source (most recent poly/channel pressure wins).
+    pub fn set_aftertouch(&mut self, v: f32) {
+        self.mod_aftertouch = v.clamp(0.0, 1.0);
+    }
     /// Sustain pedal (CC64). On release, deferred host notes begin their release.
     pub fn set_sustain(&mut self, channel: u8, down: bool, release_ms: f32) {
         let ch = channel as usize & 15;
@@ -669,9 +690,9 @@ impl Engine {
     pub fn process_sample(&mut self, sc: &SampleControls) -> [f32; 2] {
         // Advance the patch epoch (grace period for off-RT retention reclaim).
         self.patch.tick();
-        // Resolve tempo: host transport (sc.tempo > 0) or the immutable patch
-        // fallback. Narrow-scope slot load: extract the Copy value; the Arc clone
-        // drops immediately (never the last ref -> no RT dealloc).
+        // Resolve tempo + module tree from the immutable patch snapshot. The Arc
+        // clone lives for this sample and drops at return (never the last ref:
+        // retention holds one + 2-epoch grace -> no RT dealloc).
         let rp = self.patch.load();
         let tempo_fb = rp.tempo_fallback;
         let tempo = if sc.tempo > 0.0 { sc.tempo } else { tempo_fb };
@@ -1673,6 +1694,29 @@ mod prompt13_tests {
         let a = hf_energy(&mut e0, &sc, 3000); // default env2 sustain 1 -> steady +2 oct
         let b = hf_energy(&mut e1, &sc, 3000); // env2 decays to 0 -> cutoff falls
         assert!((a - b).abs() > 1e-4, "env2 shape must alter cutoff trajectory");
+    }
+
+    #[test]
+    fn mod_envs_idle_zero_until_triggered() {
+        // I2: untriggered mod envelopes must output 0 (no full-scale startup blip).
+        let mut envs = idle_mod_envs();
+        for e in envs.iter_mut() {
+            assert_eq!(e.stage, crate::envelope::Stage::Done);
+            assert_eq!(e.tick(480, 500, 1.0), 0.0);
+        }
+    }
+
+    #[test]
+    fn aftertouch_source_modulates_cutoff() {
+        // I1: aftertouch must be a live mod source.
+        let mut e0 = engine(); let mut e1 = engine();
+        let mut sc = SampleControls::default();
+        sc.filter_mode = FilterMode::LP12; sc.cutoff = 1000.;
+        sc.routes[0] = ModRouteSample { enabled: true, source: ModSource::Aftertouch, dest: ModDest::Cutoff, depth: 1.0 };
+        let a = hf_energy(&mut e0, &sc, 3000); // AT 0
+        e1.set_aftertouch(1.0);
+        let b = hf_energy(&mut e1, &sc, 3000); // AT 1 -> +2 oct
+        assert!((a - b).abs() > 1e-4, "aftertouch must modulate cutoff");
     }
 
     #[test]

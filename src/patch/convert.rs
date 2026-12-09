@@ -247,6 +247,8 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
                 ..Default::default()
             };
             if sync { cov.push(format!("LFO{} synced rate law (P5 probe)", i + 1)); }
+            if rate > 20.0 { cov.push(format!("LFO{} rate {rate:.1}Hz clamped to 20Hz (P5)", i + 1)); }
+            cov.push(format!("LFO{} shape/tension/mode approximated (P5b)", i + 1));
         }
     }
 
