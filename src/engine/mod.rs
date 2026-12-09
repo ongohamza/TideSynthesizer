@@ -250,7 +250,7 @@ pub struct Engine {
     /// Internal fallback modulator for the Motion macro when the LFO is off.
     motion_lfo: modulation::Lfo,
     /// Wavetable banks (per-osc selection); audio holds Arc refs.
-    banks: Arc<Vec<wavetables::Bank>>,
+    banks: Arc<wavetables::BankRegistry>,
     /// 16-step ARP pattern (packed on|note|vel), copied from GUI atomics per callback.
     arp_pattern: [u32; 16],
     /// Immutable patch snapshot, swapped off-RT (GUI/state), read lock-free here.
@@ -259,12 +259,12 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(tables: Arc<[[f32; N]]>, warp: Arc<warp::WarpTables>, rate: f32) -> Self {
-        let banks = Arc::new(vec![wavetables::Bank {
+        let banks = Arc::new(wavetables::BankRegistry::new(Arc::new(vec![wavetables::Bank {
             name: "Seed",
             mipmaps: mipmap::Mipmaps::build(&tables),
             frames: tables.clone(),
             warp: warp.clone(),
-        }]);
+        }])));
         let e = Self {
             tables,
             warp,
@@ -337,7 +337,7 @@ impl Engine {
     pub fn with_banks(banks: Arc<Vec<wavetables::Bank>>, rate: f32) -> Self {
         let (t, w) = (banks[0].frames.clone(), banks[0].warp.clone());
         let mut e = Self::new(t, w, rate);
-        e.banks = banks;
+        e.banks = Arc::new(wavetables::BankRegistry::new(banks));
         e
     }
 
@@ -346,6 +346,16 @@ impl Engine {
     pub fn set_bank(&mut self, tables: Arc<[[f32; N]]>, warp: Arc<warp::WarpTables>) {
         self.tables = tables;
         self.warp = warp;
+    }
+
+    /// Off-RT: append runtime banks (e.g. Serum wavetables) to the registry.
+    pub fn append_banks(&self, extra: Vec<wavetables::Bank>) {
+        self.banks.append(extra);
+    }
+
+    /// Off-RT: resolve a bank name to its index.
+    pub fn bank_index(&self, name: &str) -> Option<usize> {
+        self.banks.index_of(name)
     }
 
     /// Device restart: re-derive rate-dependent state and clear transients.
@@ -734,7 +744,7 @@ impl Engine {
         let legacy_filter = matches!(sc.filter_mode, FilterMode::LegacyLP6);
         let alpha = 1. - (-std::f32::consts::TAU * cutoff / self.rate).exp();
 
-        let banks = self.banks.clone();
+        let banks = self.banks.load();
         // ~5 ms bounded copy-amp ramp for unison count transitions while held.
         let ramp = 1.0 - (-1.0 / (self.rate * 0.005)).exp();
         // Four Serum-style oscillators with per-osc effective pos/warp/gain.

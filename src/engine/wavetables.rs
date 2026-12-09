@@ -8,12 +8,65 @@
 use super::warp::{self, WarpTables};
 use super::N;
 use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::Mutex;
 
+#[derive(Clone)]
 pub struct Bank {
     pub name: &'static str,
     pub frames: Arc<[[f32; N]]>,
     pub warp: Arc<WarpTables>,
     pub mipmaps: Arc<super::mipmap::Mipmaps>,
+}
+
+/// RT-safe appendable bank registry. The current bank list is published via an
+/// atomic pointer; readers `load()` clone the Arc (never the last ref — every
+/// published list is retained). `append()` (off-RT) clones the current list,
+/// extends it, and publishes; old lists stay alive for in-flight RT readers.
+/// Legacy u8 indices are a stable prefix; Serum banks append after them.
+pub struct BankRegistry {
+    ptr: AtomicPtr<Vec<Bank>>,
+    retain: Mutex<Vec<Arc<Vec<Bank>>>>,
+}
+
+impl BankRegistry {
+    pub fn new(banks: Arc<Vec<Bank>>) -> Self {
+        let ptr = Arc::as_ptr(&banks) as *mut Vec<Bank>;
+        Self { ptr: AtomicPtr::new(ptr), retain: Mutex::new(vec![banks]) }
+    }
+
+    /// RT read: clone the current bank-list Arc (atomic increment; the retained
+    /// list keeps a reference so the drop never deallocates on the RT thread).
+    pub fn load(&self) -> Arc<Vec<Bank>> {
+        let p = self.ptr.load(Ordering::Acquire);
+        // SAFETY: `p` is a published list retained in `retain` for the lifetime
+        // of `self` (retain-all; never freed while self lives). Mirrors Arc::clone.
+        unsafe {
+            Arc::increment_strong_count(p);
+            Arc::from_raw(p)
+        }
+    }
+
+    /// Off-RT: append banks and publish a new list (legacy prefix preserved).
+    pub fn append(&self, extra: Vec<Bank>) {
+        let cur = self.load();
+        let mut v = (*cur).clone();
+        v.extend(extra);
+        let arc = Arc::new(v);
+        let p = Arc::as_ptr(&arc) as *mut Vec<Bank>;
+        let mut g = self.retain.lock().unwrap();
+        g.push(arc);
+        self.ptr.store(p, Ordering::Release);
+    }
+
+    /// Off-RT name lookup (index into the current list).
+    pub fn index_of(&self, name: &str) -> Option<usize> {
+        self.load().iter().position(|b| b.name == name)
+    }
+
+    pub fn len(&self) -> usize {
+        self.load().len()
+    }
 }
 
 /// Procedural single-cycle shapes.
@@ -291,5 +344,57 @@ mod bank_render_tests {
             diff += (e0.process_sample(&s)[0] - e1.process_sample(&s1)[0]).abs();
         }
         assert!(diff > 10.0, "sine vs saw bank must differ: {}", diff);
+    }
+}
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+
+    fn test_bank(name: &'static str) -> Bank {
+        let frames: Arc<[[f32; N]]> = Arc::from(vec![procedural(1)].into_boxed_slice());
+        let warp = warp::build(&frames);
+        let mipmaps = crate::engine::mipmap::Mipmaps::build(&frames);
+        Bank { name, frames, warp, mipmaps }
+    }
+
+    #[test]
+    fn runtime_bank_append_and_lookup() {
+        let reg = BankRegistry::new(registry());
+        let n0 = reg.len();
+        assert!(reg.index_of("Sine").is_some());
+        reg.append(vec![test_bank("Serum Test")]);
+        assert_eq!(reg.len(), n0 + 1);
+        assert_eq!(reg.index_of("Serum Test"), Some(n0));
+    }
+
+    #[test]
+    fn legacy_indices_stable_after_append() {
+        let reg = BankRegistry::new(registry());
+        let sine = reg.index_of("Sine").unwrap();
+        reg.append(vec![test_bank("Extra")]);
+        assert_eq!(reg.index_of("Sine"), Some(sine));
+    }
+
+    #[test]
+    fn bank_load_rt_no_heap_under_append() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let reg = Arc::new(BankRegistry::new(registry()));
+        let r2 = reg.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let s2 = stop.clone();
+        let writer = std::thread::spawn(move || {
+            for _ in 0..60 {
+                if s2.load(Ordering::Relaxed) { break; }
+                r2.append(vec![test_bank("Runtime")]);
+                std::thread::yield_now();
+            }
+        });
+        crate::rt_guard::arm();
+        for _ in 0..20000 { let _ = reg.load(); }
+        let n = crate::rt_guard::disarm_and_count();
+        stop.store(true, Ordering::Relaxed);
+        writer.join().unwrap();
+        assert_eq!(n, 0, "bank load performed {n} heap ops on RT");
     }
 }
