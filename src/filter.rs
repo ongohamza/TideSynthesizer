@@ -24,6 +24,50 @@ pub enum FilterMode {
     /// One band-pass biquad, constant 0 dB peak.
     #[id = "bp12"]
     BP12,
+    // P6: Serum filter type families (appended; original ids preserved).
+    /// MG Low 6/12/18/24 dB (Moog ladder taps).
+    #[id = "mg-l6"]
+    MgL6,
+    #[id = "mg-l12"]
+    MgL12,
+    #[id = "mg-l18"]
+    MgL18,
+    #[id = "mg-l24"]
+    MgL24,
+    /// MG Ladder (smooth 24 dB), Acid / EMS ladder variants.
+    #[id = "ladder-mg"]
+    LadderMg,
+    #[id = "ladder-acid"]
+    LadderAcid,
+    #[id = "ladder-ems"]
+    LadderEMS,
+    /// MG Dirty (saturated ladder).
+    #[id = "dirty-mg"]
+    DirtyMg,
+    /// SVF Low 12/18/24 dB.
+    #[id = "l12"]
+    L12,
+    #[id = "l18"]
+    L18,
+    #[id = "l24"]
+    L24,
+    /// SVF High 12/18/24 dB.
+    #[id = "h12"]
+    H12,
+    #[id = "h18"]
+    H18,
+    #[id = "h24"]
+    H24,
+    /// SVF Band 12/24 dB.
+    #[id = "b12"]
+    B12,
+    #[id = "b24"]
+    B24,
+    /// Multi HP (dual SVF High+Peak), Multi LH (dual SVF Low+High).
+    #[id = "multi-hp12"]
+    MultiHP12,
+    #[id = "multi-lh12"]
+    MultiLH12,
 }
 
 /// Biquad coefficients (normalized by a0).
@@ -67,6 +111,12 @@ impl Biquad {
                 let b = (1.0 - cos_w0) / 2.0;
                 (b, 1.0 - cos_w0, b, 1.0 + alpha, -2.0 * cos_w0, 1.0 - alpha)
             }
+            // P6 ladder/SVF/Multi modes are dispatched in Filter::process; only
+            // the base biquad modes above reach here. Fallback = LP12.
+            _ => {
+                let b = (1.0 - cos_w0) / 2.0;
+                (b, 1.0 - cos_w0, b, 1.0 + alpha, -2.0 * cos_w0, 1.0 - alpha)
+            }
         };
         Biquad {
             b0: b0 / a0,
@@ -99,6 +149,45 @@ impl BiquadState {
     }
 }
 
+/// P6: Moog-style 4-pole ladder. Four cascaded one-pole stages with global
+/// resonance feedback from the last stage, tanh-limited for stability at full
+/// resonance. Taps: s1=6 dB, s2=12, s3=18, s4=24 dB/oct.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LadderState {
+    s1: f32,
+    s2: f32,
+    s3: f32,
+    s4: f32,
+}
+
+impl LadderState {
+    /// Process one sample; `poles` selects the tap (1..4). `drive` adds input
+    /// saturation (Dirty/Acid variants). Returns the tapped stage.
+    pub fn process(&mut self, input: f32, cutoff: f32, res: f32, sr: f32, poles: u8, drive: f32) -> f32 {
+        let alpha = (1.0 - (-std::f32::consts::TAU * cutoff / sr).exp()).clamp(0.0, 1.0);
+        let k = 4.0 * res.clamp(0.0, 1.0);
+        let fb = (k * self.s4).tanh();
+        let mut x = input - fb;
+        if drive > 0.0 {
+            let g = 1.0 + drive * 4.0;
+            x = (g * x).tanh() / g.tanh();
+        }
+        self.s1 += alpha * (x - self.s1);
+        self.s2 += alpha * (self.s1 - self.s2);
+        self.s3 += alpha * (self.s2 - self.s3);
+        self.s4 += alpha * (self.s3 - self.s4);
+        match poles {
+            1 => self.s1,
+            2 => self.s2,
+            3 => self.s3,
+            _ => self.s4,
+        }
+    }
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// Global filter state (independent L/R histories).
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
@@ -110,6 +199,12 @@ pub struct Filter {
     pub right2: BiquadState,
     /// Legacy one-pole history (used by Legacy LP6).
     pub legacy: f32,
+    /// P6: Moog ladder state (MG family).
+    pub ladder: LadderState,
+    /// P6: extra one-pole for 18 dB SVF cascade (12 dB biquad + 6 dB one-pole).
+    pub extra_lp: f32,
+    /// P6: second SVF section for Multi dual modes.
+    pub multi: BiquadState,
 }
 
 impl Filter {
@@ -131,6 +226,52 @@ impl Filter {
                 }
                 l
             }
+            // P6: MG ladder family (tap pole count; variants tune drive/res).
+            FilterMode::MgL6 => self.ladder.process(input, cutoff, resonance, sample_rate, 1, 0.0),
+            FilterMode::MgL12 => self.ladder.process(input, cutoff, resonance, sample_rate, 2, 0.0),
+            FilterMode::MgL18 => self.ladder.process(input, cutoff, resonance, sample_rate, 3, 0.0),
+            FilterMode::MgL24 | FilterMode::LadderMg => self.ladder.process(input, cutoff, resonance, sample_rate, 4, 0.0),
+            FilterMode::LadderAcid => self.ladder.process(input, cutoff, resonance, sample_rate, 4, 0.4),
+            FilterMode::LadderEMS => self.ladder.process(input, cutoff, resonance * 0.7, sample_rate, 4, 0.1),
+            FilterMode::DirtyMg => self.ladder.process(input, cutoff, resonance, sample_rate, 4, 1.0),
+            // P6: SVF family — biquad cascade (12=1 biquad, 18=+one-pole, 24=2 biquads).
+            FilterMode::L12 | FilterMode::L18 | FilterMode::L24
+            | FilterMode::H12 | FilterMode::H18 | FilterMode::H24
+            | FilterMode::B12 | FilterMode::B24 => {
+                let (base, order) = match self.mode {
+                    FilterMode::L12 => (FilterMode::LP12, 1),
+                    FilterMode::L18 => (FilterMode::LP12, 2),
+                    FilterMode::L24 => (FilterMode::LP12, 3),
+                    FilterMode::H12 => (FilterMode::HP12, 1),
+                    FilterMode::H18 => (FilterMode::HP12, 2),
+                    FilterMode::H24 => (FilterMode::HP12, 3),
+                    FilterMode::B12 => (FilterMode::BP12, 1),
+                    _ => (FilterMode::BP12, 3),
+                };
+                let coeff = Biquad::new(base, cutoff, resonance, sample_rate);
+                let mut y = self.left.process(&coeff, input);
+                if order == 2 {
+                    let a = (1.0 - (-std::f32::consts::TAU * cutoff / sample_rate).exp()).clamp(0.0, 1.0);
+                    self.extra_lp += a * (y - self.extra_lp);
+                    y = self.extra_lp;
+                } else if order == 3 {
+                    y = self.left2.process(&coeff, y);
+                }
+                y
+            }
+            // P6: Multi dual-SVF (approximations; converter notes P-3 probe).
+            FilterMode::MultiHP12 => {
+                let hp = Biquad::new(FilterMode::HP12, cutoff, resonance, sample_rate);
+                let y = self.left.process(&hp, input);
+                let pk = Biquad::new(FilterMode::BP12, cutoff, resonance, sample_rate);
+                self.multi.process(&pk, y)
+            }
+            FilterMode::MultiLH12 => {
+                let lp = Biquad::new(FilterMode::LP12, cutoff, resonance, sample_rate);
+                let y = self.left.process(&lp, input);
+                let hp = Biquad::new(FilterMode::HP12, cutoff, resonance, sample_rate);
+                self.multi.process(&hp, y)
+            }
         }
     }
 
@@ -141,6 +282,9 @@ impl Filter {
         self.left2 = BiquadState::default();
         self.right2 = BiquadState::default();
         self.legacy = 0.0;
+        self.ladder.reset();
+        self.extra_lp = 0.0;
+        self.multi = BiquadState::default();
     }
 }
 
@@ -265,5 +409,74 @@ mod prompt09_tests {
     fn mix_zero_is_dry() {
         assert_eq!(mix(0.7, 0.2, 0.0), 0.7);
         assert_eq!(mix(0.7, 0.2, 1.0), 0.2);
+    }
+}
+
+#[cfg(test)]
+mod p6_tests {
+    use super::*;
+
+    fn stopband_gain(mode: FilterMode, cutoff: f32, res: f32, tone_hz: f32) -> f32 {
+        let mut f = Filter { mode, ..Default::default() };
+        let mut g = 0.0f32;
+        for i in 0..6000 {
+            let x = (2.0 * std::f32::consts::PI * tone_hz * i as f32 / 48000.0).sin();
+            let y = f.process(x, cutoff, res, 48000.0);
+            if i > 3000 { g += y * y; }
+        }
+        g
+    }
+
+    #[test]
+    fn ladder_slope_increases_with_poles() {
+        let g6 = stopband_gain(FilterMode::MgL6, 1000.0, 0.0, 8000.0);
+        let g18 = stopband_gain(FilterMode::MgL18, 1000.0, 0.0, 8000.0);
+        let g24 = stopband_gain(FilterMode::MgL24, 1000.0, 0.0, 8000.0);
+        assert!(g24 < g18 && g18 < g6, "ladder slope must steepen: 6={g6} 18={g18} 24={g24}");
+    }
+
+    #[test]
+    fn ladder_resonance_peak_emerges() {
+        // Gain near cutoff rises with resonance (feedback peak).
+        let low = stopband_gain(FilterMode::MgL24, 1000.0, 0.0, 1000.0);
+        let high = stopband_gain(FilterMode::MgL24, 1000.0, 0.9, 1000.0);
+        assert!(high > low * 1.2, "resonance must add a peak: low={low} high={high}");
+    }
+
+    #[test]
+    fn ladder_stable_at_full_resonance() {
+        let mut f = Filter { mode: FilterMode::MgL24, ..Default::default() };
+        let mut max = 0.0f32;
+        for i in 0..20000 {
+            let x = (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 48000.0).sin();
+            let y = f.process(x, 1000.0, 1.0, 48000.0);
+            assert!(y.is_finite(), "ladder blew up at sample {i}");
+            max = max.max(y.abs());
+        }
+        assert!(max < 8.0, "ladder must stay bounded at full res: {max}");
+    }
+
+    #[test]
+    fn svf_low_slope_increases_with_order() {
+        let g12 = stopband_gain(FilterMode::L12, 1000.0, 0.0, 8000.0);
+        let g18 = stopband_gain(FilterMode::L18, 1000.0, 0.0, 8000.0);
+        let g24 = stopband_gain(FilterMode::L24, 1000.0, 0.0, 8000.0);
+        assert!(g24 < g18 && g18 < g12, "SVF low slope: 12={g12} 18={g18} 24={g24}");
+    }
+
+    #[test]
+    fn svf_high_passes_high_attenuates_low() {
+        let low = stopband_gain(FilterMode::H24, 1000.0, 0.0, 200.0);
+        let high = stopband_gain(FilterMode::H24, 1000.0, 0.0, 8000.0);
+        assert!(high > low * 4.0, "HP must pass high and reject low: low={low} high={high}");
+    }
+
+    #[test]
+    fn ladder_variants_stable_lowpass() {
+        for m in [FilterMode::LadderMg, FilterMode::LadderAcid, FilterMode::LadderEMS, FilterMode::DirtyMg] {
+            let pass = stopband_gain(m, 4000.0, 0.3, 500.0);
+            let stop = stopband_gain(m, 4000.0, 0.3, 12000.0);
+            assert!(pass > stop, "{m:?} must be lowpass: pass={pass} stop={stop}");
+        }
     }
 }
