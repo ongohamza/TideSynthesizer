@@ -812,8 +812,11 @@ impl Engine {
                     let rp = if extra.random_phase { osc::random_phase_offset((v.key as usize) * 64 + o * 16 + i) } else { 0.0 };
                     let ph = (v.phase[o][i] + extra.phase + rp).fract();
                     let base_s = Self::osc_sample(&bank.mipmaps, ph, inc, self.rate, l, r, fr);
-                    let (q, transformed) = osc::warp_sample(extra.warp_mode, ph, warp_eff, base_s, prev_sample);
-                    let wave = if (q - ph).abs() > 1e-6 { Self::osc_sample(&bank.mipmaps, q, inc, self.rate, l, r, fr) } else { transformed };
+                    let (q1, t1) = osc::warp_sample(extra.warp_mode, ph, warp_eff, base_s, prev_sample);
+                    let s1 = if (q1 - ph).abs() > 1e-6 { Self::osc_sample(&bank.mipmaps, q1, inc, self.rate, l, r, fr) } else { t1 };
+                    // Second warp slot applied after the first (Off => identity).
+                    let (q2, t2) = osc::warp_sample(extra.warp2_mode, q1, extra.warp2, s1, prev_sample);
+                    let wave = if (q2 - q1).abs() > 1e-6 { Self::osc_sample(&bank.mipmaps, q2, inc, self.rate, l, r, fr) } else { t2 };
                     let g = amp * gain_eff * jf * ul * v.level * v.velocity / n as f32;
                     sum_l += wave * gl * g;
                     sum_r += wave * gr * g;
@@ -2255,5 +2258,32 @@ mod unison_parity_tests {
         e.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
         let energy: f32 = (0..4000).map(|_| e.process_sample(&sc)[0]).map(|x| x * x).sum();
         assert!(energy > 0.0, "16-voice unison must sound");
+    }
+}
+
+#[cfg(test)]
+mod warp2_tests {
+    use super::*;
+
+    #[test]
+    fn warp2_applied_after_warp1() {
+        let reg = wavetables::registry();
+        let render = |w2: u8, amt: f32| -> Vec<f32> {
+            let mut e = Engine::with_banks(reg.clone(), 48000.0);
+            let mut sc = SampleControls::neutral();
+            sc.level = 1.0;
+            sc.a_on = true;
+            sc.oscx[0].warp2_mode = w2;
+            sc.oscx[0].warp2 = amt;
+            e.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+            (0..2000).map(|_| e.process_sample(&sc)[0]).collect()
+        };
+        let off = render(0, 0.0);
+        let bend = render(1, 0.6);
+        let diff: f32 = off.iter().zip(&bend).map(|(x, y)| (x - y).abs()).sum();
+        assert!(diff > 1.0, "warp2 must affect sound (diff {diff})");
+        // Off warp2 is identity regardless of amount.
+        let off2 = render(0, 0.9);
+        assert_eq!(off, off2, "warp2 Off must be identity");
     }
 }

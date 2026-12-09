@@ -1018,7 +1018,7 @@ impl Panel {
         };
         let ox = |x: &crate::engine::osc::OscExtra, pre: &str| -> Vec<(String, f32)> {
             vec![
-                (format!("{pre}_wmode"), x.warp_mode as f32), (format!("{pre}_umode"), x.unison_mode as f32),
+                (format!("{pre}_wmode"), x.warp_mode as f32), (format!("{pre}_wmode2"), x.warp2_mode as f32), (format!("{pre}_warp2"), x.warp2), (format!("{pre}_umode"), x.unison_mode as f32),
                 (format!("{pre}_stack"), x.stack as f32), (format!("{pre}_width"), x.width),
                 (format!("{pre}_detune"), x.detune), (format!("{pre}_blend"), x.blend),
                 (format!("{pre}_phase"), x.phase), (format!("{pre}_pan"), x.pan), (format!("{pre}_rphase"), x.random_phase as u8 as f32),

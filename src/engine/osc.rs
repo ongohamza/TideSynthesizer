@@ -39,10 +39,15 @@ pub struct OscExtra {
     /// Randomize the start phase per subvoice (Serum RANDOM PHASE).
     #[serde(default)]
     pub random_phase: bool,
+    /// Second warp slot (Serum WARP 2), applied after the first.
+    #[serde(default)]
+    pub warp2_mode: u8,
+    #[serde(default)]
+    pub warp2: f32,
 }
 impl Default for OscExtra {
     fn default() -> Self {
-        Self { warp_mode: 0, unison_mode: 0, stack: 0, width: 0.8, detune: 7.0, blend: 0.75, phase: 0.0, pan: 0.0, random_phase: false }
+        Self { warp_mode: 0, unison_mode: 0, stack: 0, width: 0.8, detune: 7.0, blend: 0.75, phase: 0.0, pan: 0.0, random_phase: false, warp2_mode: 0, warp2: 0.0 }
     }
 }
 
