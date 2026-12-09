@@ -18,10 +18,16 @@ pub struct OscBase {
     pub warp: f32,
     pub unison: u8,
     pub gain: f32,
+    /// P10: oscillator type (0 = wavetable, 1 = sub, 2 = noise).
+    #[serde(default)]
+    pub osc_type: u8,
+    /// P10: sub shape / noise color index.
+    #[serde(default)]
+    pub shape: u8,
 }
 impl Default for OscBase {
     fn default() -> Self {
-        Self { on: false, oct: 0.0, semi: 0.0, fine: 0.0, bank: 0, pos: 0.5, warp: 0.0, unison: 1, gain: 1.0 }
+        Self { on: false, oct: 0.0, semi: 0.0, fine: 0.0, bank: 0, pos: 0.5, warp: 0.0, unison: 1, gain: 1.0, osc_type: 0, shape: 0 }
     }
 }
 

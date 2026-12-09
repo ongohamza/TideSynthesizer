@@ -947,8 +947,8 @@ impl Tide {
                 mode: p.arp_mode.value() as u8, route: p.arp_route.value() as u8,
                 pattern: self.perf.arp_pattern(),
             },
-            osc_c: engine::osc::OscBase { on: p.c_on.value(), oct: p.c_oct.value() as f32, semi: p.c_semi.value() as f32, fine: p.c_fine.value(), bank: p.c_bank.value() as u8, pos: p.c_pos.value(), warp: p.c_warp.value(), unison: p.c_uni.value() as u8, gain: p.c_gain.value() },
-            osc_d: engine::osc::OscBase { on: p.d_on.value(), oct: p.d_oct.value() as f32, semi: p.d_semi.value() as f32, fine: p.d_fine.value(), bank: p.d_bank.value() as u8, pos: p.d_pos.value(), warp: p.d_warp.value(), unison: p.d_uni.value() as u8, gain: p.d_gain.value() },
+            osc_c: engine::osc::OscBase { on: p.c_on.value(), oct: p.c_oct.value() as f32, semi: p.c_semi.value() as f32, fine: p.c_fine.value(), bank: p.c_bank.value() as u8, pos: p.c_pos.value(), warp: p.c_warp.value(), unison: p.c_uni.value() as u8, gain: p.c_gain.value(), ..Default::default() },
+            osc_d: engine::osc::OscBase { on: p.d_on.value(), oct: p.d_oct.value() as f32, semi: p.d_semi.value() as f32, fine: p.d_fine.value(), bank: p.d_bank.value() as u8, pos: p.d_pos.value(), warp: p.d_warp.value(), unison: p.d_uni.value() as u8, gain: p.d_gain.value(), ..Default::default() },
             oscx: [
                 engine::osc::OscExtra { warp_mode: p.a_wmode.value() as u8, unison_mode: p.a_umode.value() as u8, stack: p.a_stack.value() as u8, width: p.a_width.value(), detune: p.a_detune.value(), blend: p.a_blend.value(), phase: p.a_phase.value(), pan: p.a_pan.value(), random_phase: p.a_rphase.value(), warp2_mode: p.a_wmode2.value() as u8, warp2: p.a_warp2.value() },
                 engine::osc::OscExtra { warp_mode: p.b_wmode.value() as u8, unison_mode: p.b_umode.value() as u8, stack: p.b_stack.value() as u8, width: p.b_width.value(), detune: p.b_detune.value(), blend: p.b_blend.value(), phase: p.b_phase.value(), pan: p.b_pan.value(), random_phase: p.b_rphase.value(), warp2_mode: p.b_wmode2.value() as u8, warp2: p.b_warp2.value() },
@@ -1047,8 +1047,8 @@ impl Tide {
             b_bank: p.b_bank.value() as u8,
             arp_mode: p.arp_mode.value() as u8,
             arp_route: p.arp_route.value() as u8,
-            c: engine::osc::OscBase { on: p.c_on.value(), oct: p.c_oct.value() as f32, semi: p.c_semi.value() as f32, fine: p.c_fine.value(), bank: p.c_bank.value() as u8, pos: p.c_pos.value(), warp: p.c_warp.value(), unison: p.c_uni.value() as u8, gain: p.c_gain.value() },
-            d: engine::osc::OscBase { on: p.d_on.value(), oct: p.d_oct.value() as f32, semi: p.d_semi.value() as f32, fine: p.d_fine.value(), bank: p.d_bank.value() as u8, pos: p.d_pos.value(), warp: p.d_warp.value(), unison: p.d_uni.value() as u8, gain: p.d_gain.value() },
+            c: engine::osc::OscBase { on: p.c_on.value(), oct: p.c_oct.value() as f32, semi: p.c_semi.value() as f32, fine: p.c_fine.value(), bank: p.c_bank.value() as u8, pos: p.c_pos.value(), warp: p.c_warp.value(), unison: p.c_uni.value() as u8, gain: p.c_gain.value(), ..Default::default() },
+            d: engine::osc::OscBase { on: p.d_on.value(), oct: p.d_oct.value() as f32, semi: p.d_semi.value() as f32, fine: p.d_fine.value(), bank: p.d_bank.value() as u8, pos: p.d_pos.value(), warp: p.d_warp.value(), unison: p.d_uni.value() as u8, gain: p.d_gain.value(), ..Default::default() },
             oscx: [
                 engine::osc::OscExtra { warp_mode: p.a_wmode.value() as u8, unison_mode: p.a_umode.value() as u8, stack: p.a_stack.value() as u8, width: p.a_width.value(), detune: p.a_detune.value(), blend: p.a_blend.value(), phase: p.a_phase.value(), pan: p.a_pan.value(), random_phase: p.a_rphase.value(), warp2_mode: p.a_wmode2.value() as u8, warp2: p.a_warp2.value() },
                 engine::osc::OscExtra { warp_mode: p.b_wmode.value() as u8, unison_mode: p.b_umode.value() as u8, stack: p.b_stack.value() as u8, width: p.b_width.value(), detune: p.b_detune.value(), blend: p.b_blend.value(), phase: p.b_phase.value(), pan: p.b_pan.value(), random_phase: p.b_rphase.value(), warp2_mode: p.b_wmode2.value() as u8, warp2: p.b_warp2.value() },

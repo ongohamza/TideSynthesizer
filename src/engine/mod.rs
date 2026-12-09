@@ -214,6 +214,8 @@ pub struct Voice {
     pub sustained: bool,
     /// ARP routing for generated voices: 0=both, 1=A only, 2=B only.
     pub arp_route: u8,
+    /// P10: per-osc noise generators (used when osc_type == 2).
+    pub noise: [subnoise::NoiseGen; 4],
 }
 
 /// The shared sample-accurate engine. All live mutable DSP state lives here,
@@ -888,8 +890,8 @@ impl Engine {
         let ramp = 1.0 - (-1.0 / (self.rate * 0.005)).exp();
         // Four Serum-style oscillators with per-osc effective pos/warp/gain.
         let mut cfg: [(osc::OscBase, osc::OscExtra, f32, f32, f32); 4] = [
-            (osc::OscBase { on: sc.a_on, oct: sc.a_oct, semi: sc.a_semi, fine: sc.a_fine, bank: sc.a_bank, pos: shape_eff, warp: a_warp_eff, unison: sc.a_uni as u8, gain: a_gain_eff }, sc.oscx[0], shape_eff, a_warp_eff, a_gain_eff),
-            (osc::OscBase { on: sc.b_on, oct: sc.b_oct, semi: sc.b_semi, fine: sc.b_fine, bank: sc.b_bank, pos: b_pos_eff, warp: b_warp_eff, unison: sc.b_uni as u8, gain: b_gain_eff }, sc.oscx[1], b_pos_eff, b_warp_eff, b_gain_eff),
+            (osc::OscBase { on: sc.a_on, oct: sc.a_oct, semi: sc.a_semi, fine: sc.a_fine, bank: sc.a_bank, pos: shape_eff, warp: a_warp_eff, unison: sc.a_uni as u8, gain: a_gain_eff, ..Default::default() }, sc.oscx[0], shape_eff, a_warp_eff, a_gain_eff),
+            (osc::OscBase { on: sc.b_on, oct: sc.b_oct, semi: sc.b_semi, fine: sc.b_fine, bank: sc.b_bank, pos: b_pos_eff, warp: b_warp_eff, unison: sc.b_uni as u8, gain: b_gain_eff, ..Default::default() }, sc.oscx[1], b_pos_eff, b_warp_eff, b_gain_eff),
             (sc.c, sc.oscx[2], sc.c.pos, sc.c.warp, sc.c.gain),
             (sc.d, sc.oscx[3], sc.d.pos, sc.d.warp, sc.d.gain),
         ];
@@ -955,7 +957,14 @@ impl Engine {
                     // transforms apply in order (warp1 then warp2). Off = identity.
                     let p1 = osc::warp_phase(extra.warp_mode, ph, warp_eff);
                     let p2 = osc::warp_phase(extra.warp2_mode, p1, extra.warp2);
-                    let raw = Self::osc_sample(&bank.mipmaps, p2, inc, self.rate, l, r, fr);
+                    let raw = match base.osc_type {
+                        1 => subnoise::SubShape::from_index(base.shape).sample(p2),
+                        2 => {
+                            v.noise[o].color = subnoise::NoiseColor::from_index(base.shape);
+                            v.noise[o].next()
+                        }
+                        _ => Self::osc_sample(&bank.mipmaps, p2, inc, self.rate, l, r, fr),
+                    };
                     let s1 = osc::warp_transform(extra.warp_mode, raw, warp_eff, prev_sample);
                     let wave = osc::warp_transform(extra.warp2_mode, s1, extra.warp2, prev_sample);
                     let g = amp * gain_eff * jf * ul * v.level * v.velocity / n as f32;
@@ -1781,6 +1790,19 @@ mod prompt13_tests {
         let a = hf_energy(&mut e0, &sc, 4000);
         let b = hf_energy(&mut e1, &sc, 4000);
         assert!(b > a * 1.2, "rack gain must apply: a={a} b={b}");
+    }
+
+    #[test]
+    fn sub_and_noise_osc_render() {
+        // P10: osc C as sub, osc D as noise must produce sound.
+        let mut e = engine();
+        let mut sc = SampleControls::default();
+        sc.c = osc::OscBase { on: true, osc_type: 1, shape: 0, gain: 1.0, ..Default::default() };
+        sc.d = osc::OscBase { on: true, osc_type: 2, shape: 0, gain: 1.0, ..Default::default() };
+        note(&mut e);
+        let mut energy = 0.0;
+        for _ in 0..3000 { let l = e.process_sample(&sc)[0]; energy += l * l; }
+        assert!(energy > 0.001, "sub/noise osc must render: {energy}");
     }
 
     #[test]

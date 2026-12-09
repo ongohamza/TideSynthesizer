@@ -42,16 +42,26 @@ pub enum NoiseColor {
     Pink,
     Brown,
 }
+impl NoiseColor {
+    pub fn from_index(i: u8) -> Self {
+        match i { 1 => Self::Pink, 2 => Self::Brown, _ => Self::White }
+    }
+}
 
 /// Per-voice noise generator (deterministic LCG; no global RNG contention).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct NoiseGen {
     state: u32,
-    color: NoiseColor,
+    pub color: NoiseColor,
     // Pink filter state (3 one-pole sections approximating −3 dB/oct).
     pink: [f32; 3],
     // Brown leaky integrator.
     brown: f32,
+}
+impl Default for NoiseGen {
+    fn default() -> Self {
+        Self { state: 1, color: NoiseColor::White, pink: [0.0; 3], brown: 0.0 }
+    }
 }
 impl NoiseGen {
     pub fn new(seed: u32, color: NoiseColor) -> Self {

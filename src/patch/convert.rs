@@ -109,6 +109,7 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
     let mut oscx = [OscExtra::default(); 4];
     let mut osc_wt = [String::new(), String::new(), String::new(), String::new()];
     let mut osc_c = OscBase::default();
+    let mut osc_d = OscBase::default();
     let mut wt_paths: Vec<String> = Vec::new();
 
     // Oscillators A/B/C (Serum 0/1/2). D stays off.
@@ -199,18 +200,25 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
                 params.b_position = pos;
             }
             _ => {
-                osc_c = OscBase { on: enable, oct, semi, fine, bank: 0, pos, warp: warp.clamp(0.0, 1.0), unison: uni, gain };
+                osc_c = OscBase { on: enable, oct, semi, fine, bank: 0, pos, warp: warp.clamp(0.0, 1.0), unison: uni, gain, osc_type: 0, shape: 0 };
             }
         }
     }
-    // Sub / noise oscillators (Serum 3/4) — note only when actually used.
+    // Sub / noise oscillators (Serum Oscillator3 = noise, Oscillator4 = sub).
+    // Noise -> osc D; sub -> osc C (overrides WT C when present, noted).
     if let Some(o3) = sp.modules.get("Oscillator3") {
         if o3.f32("kParamEnable", 0.0) > 0.5 || !o3.plain.is_empty() {
-            cov.push("noise oscillator (P10)".into());
+            let color = match o3.text("kParamType").unwrap_or("White") { "Pink" => 1, "Brown" => 2, _ => 0 };
+            osc_d = OscBase { on: true, oct: o3.f32("kParamOctave", 0.0), semi: 0.0, fine: 0.0, bank: 0, pos: 0.5, warp: 0.0, unison: 1, gain: (o3.f32("kParamVolume", 0.0) / 100.0).clamp(0.0, 1.0), osc_type: 2, shape: color };
+            cov.push("noise oscillator mapped (color/one-shot P10b)".into());
         }
     }
     if let Some(o4) = sp.modules.get("Oscillator4") {
-        if !o4.plain.is_empty() { cov.push("sub oscillator (P10)".into()); }
+        if o4.f32("kParamEnable", 0.0) > 0.5 || !o4.plain.is_empty() {
+            let shape = match o4.text("kParamShape").unwrap_or("kRoundRect") { "kRoundRect" => 1, "Triangle" => 2, "Square" => 3, "Saw" => 4, _ => 0 };
+            if osc_c.on { cov.push("sub overrides WT C (P10b 5th osc)".into()); }
+            osc_c = OscBase { on: true, oct: o4.f32("kParamOctave", -1.0), semi: 0.0, fine: 0.0, bank: 0, pos: 0.5, warp: 0.0, unison: 1, gain: (o4.f32("kParamVolume", 0.0) / 100.0).clamp(0.0, 1.0), osc_type: 1, shape };
+        }
     }
 
     // Filter 1 (VoiceFilter0). Filter 2 → coverage.
@@ -471,7 +479,7 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
     p.params = params;
     p.oscx = oscx;
     p.osc_c = osc_c;
-    p.osc_d = OscBase::default();
+    p.osc_d = osc_d;
     p.routes = routes;
     p.modules.routes_extra = extra;
     p.osc_wt = osc_wt;
@@ -597,7 +605,8 @@ mod tests {
         let p = serum_to_patchv2(&sp, "Pad");
         let joined = p.coverage.join("|");
         assert!(joined.contains("noise oscillator"));
-        assert!(joined.contains("sub oscillator"));
+        assert_eq!(p.osc_d.osc_type, 2, "noise mapped to osc D");
+        assert_eq!(p.osc_c.osc_type, 1, "sub mapped to osc C");
         assert!(joined.contains("env 2"));
         assert!(joined.contains("mono/legato"));
     }

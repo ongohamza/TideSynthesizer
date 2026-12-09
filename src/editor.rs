@@ -993,6 +993,7 @@ impl Panel {
             bank: get(&format!("{pre}_bank")) as u8, pos: get(&format!("{pre}_pos")),
             warp: get(&format!("{pre}_warp")), unison: get(&format!("{pre}_uni")) as u8,
             gain: get(&format!("{pre}_gain")),
+            ..Default::default()
         };
         patch.osc_c = ob("c"); patch.osc_d = ob("d");
         for (i, pre) in ["a", "b", "c", "d"].iter().enumerate() {
