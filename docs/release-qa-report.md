@@ -463,3 +463,11 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   validators 36/0/8 + 35/0/9; GUI 40/40, 8/8, preset-menu 4/4, 4/4, 2/2, 2/2, input 0-FAIL;
   protected_ipc 3/3; installer 12/12; RC binaries + SHA256SUMS + SOURCE_REVISION refreshed.
   Original 30 host param IDs preserved. Next: P5 modulation.
+- **P4 final-review fix pass** (3 Critical, 10 Important): bank host params 0..16→0..255
+  (runtime Serum banks reachable); WT-pos corrected to the 1..256 stored law (435 mid-scale
+  presets, was 0); mod routes read from `extra` + destModuleID (1417 mapped routes, was 0);
+  filter drive 0..100→dB; detune sqrt law; coverage gated on usage + clamp notes; Save As
+  captures structural params; NaN sanitize; append lock+dedupe; category pills wrap;
+  preset-menu harness recalibrated (4/4). Volume kept dB (808 reference: vol 0 = unity).
+  Bank regenerated. 329/329 unit + corpus invariants; gate 7/0/0; cpu_gate PASS;
+  validators 36/0/8 + 35/0/9; GUI all green; protected 3/3; installer 12/12.
