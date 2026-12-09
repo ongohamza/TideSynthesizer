@@ -1423,6 +1423,12 @@ impl Panel {
         self.ui.reduced_motion = prefs.reduced_motion;
         self.ui.animation_pause = prefs.animation_pause;
         self.ui.preset_folder = prefs.preset_folder.clone();
+        // Installer-written folder override (Windows) when no explicit pref.
+        if self.ui.preset_folder.trim().is_empty() {
+            if let Some(dir) = crate::preset_store::read_folder_override(&theme::store::config_dir()) {
+                self.ui.preset_folder = dir;
+            }
+        }
         // Load the browser from the persisted preset folder (off-RT).
         self.rescan_presets();
         match theme::compile(&prefs.committed_source) {

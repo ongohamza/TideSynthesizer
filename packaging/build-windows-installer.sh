@@ -67,6 +67,14 @@ cp "$R/packaging/LICENSE.txt"                   "$PAY/LICENSE.txt"
 cp "$R/packaging/NOTICE.txt"                    "$PAY/NOTICE.txt"
 cp "$R/packaging/licenses/"*                    "$PAY/licenses/"
 
+# Factory preset JSON files for the installer's preset-folder page.
+mkdir -p "$PAY/presets"
+echo "    exporting factory presets into payload/presets..."
+TIDE_PRESET_OUT="$PAY/presets" cargo test --release --locked --lib export_factory_preset_files -- --ignored >/dev/null 2>&1
+PRESET_COUNT="$(find "$PAY/presets" -name '*.json' | wc -l)"
+echo "    staged $PRESET_COUNT preset files"
+[[ "$PRESET_COUNT" -ge 600 ]] || { echo "ERROR: preset payload incomplete ($PRESET_COUNT)"; exit 1; }
+
 echo "==> [4/5] Compile installer with makensis under Wine"
 mkdir -p "$RC/windows/installer"
 ( cd "$R/packaging" && timeout 600 wine "$MAKENSIS" -V2 Tide.nsi )

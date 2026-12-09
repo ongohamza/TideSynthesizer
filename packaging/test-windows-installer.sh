@@ -28,6 +28,8 @@ chk "NOTICE installed"                   "[[ -f '$PF/Tide/NOTICE.txt' ]]"
 chk "font/CLAP licenses installed"       "[[ -f '$PF/Tide/licenses/Barlow-OFL.txt' ]]"
 chk "uninstaller present"                "[[ -f '$PF/Tide/uninstall.exe' ]]"
 chk "Start-menu shortcut"                "find '$WINEPREFIX/drive_c/users' -path '*Start Menu*Tide*' -name 'Tide.lnk' 2>/dev/null | grep -q ."
+chk "factory presets installed"          "ls '$WINEPREFIX'/drive_c/users/*/Documents/Tide/Presets/*.json >/dev/null 2>&1"
+chk "preset folder override written"     "find '$WINEPREFIX/drive_c/users' -name 'preset_folder.txt' -path '*tide*' 2>/dev/null | grep -q ."
 chk "ARP DisplayName registered"         "timeout 60 wine reg query 'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Tide' /v DisplayName 2>/dev/null | grep -q 'Tide ${VERSION}'"
 
 echo "== silent uninstall =="

@@ -29,6 +29,15 @@ pub fn resolve_preset_dir(pref: &str) -> PathBuf {
     }
 }
 
+/// Read an installer-written folder override (`<config_dir>/preset_folder.txt`).
+/// Returns None if absent/empty. The Windows installer records the chosen preset
+/// folder here so the app honors it without clobbering appearance preferences.
+pub fn read_folder_override(config_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(config_dir.join("preset_folder.txt")).ok()?;
+    let t = text.trim();
+    if t.is_empty() { None } else { Some(t.to_string()) }
+}
+
 /// Write the embedded factory presets into `dir` as `{id}.json`, skipping any
 /// file that already exists (idempotent — never clobbers user edits). Returns
 /// the number of files newly written.
@@ -184,5 +193,19 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].id, p.id);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Installer payload generator: write the factory presets as JSON files into
+    /// `$TIDE_PRESET_OUT`. Run with `TIDE_PRESET_OUT=... cargo test ... -- --ignored`.
+    #[test]
+    #[ignore]
+    fn export_factory_preset_files() {
+        let out = std::env::var("TIDE_PRESET_OUT").expect("TIDE_PRESET_OUT");
+        let dir = PathBuf::from(out);
+        let n = seed_factory_presets(&dir).unwrap();
+        // seed is idempotent; ensure the full bank is present regardless.
+        let total = scan_presets(&dir).len();
+        assert!(total >= 600, "factory bank must export: {total}");
+        eprintln!("exported {n} new preset files ({total} total) to {}", dir.display());
     }
 }
