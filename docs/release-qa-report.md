@@ -533,3 +533,17 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   GUI all green; protected 3/3; installer 12/12.
 - P8b tracked: true Hilbert-pair Bode (image suppression), spectral law tests,
   per-kind rack payload (memory), full FX param surfaces + GUI, dotted/triplet sync.
+
+## P9 — FX III (Conv + SplitMS)
+- Conv: single-partition overlap-add FFT convolution (rustfft), preallocated plans/
+  buffers, RT alloc-free (verified by in-repo alloc-guard test across 8 block
+  boundaries). Delta-IR identity + known-IR law tests. SplitMS M/S encode/decode.
+- Converter maps FXSplitMS -> rack; FXConv/FXSplit/FXSplit3 coverage-only; FXReverb
+  type RT60 law deferred (P9b probe).
+- Final review: 0 Critical, 3 Important — FXConv placeholder latency regression ->
+  coverage-only (I2); Conv 1024-tap cap documented (I1); Conv RT alloc-guard test (I3).
+  374/374 unit. Gates: dsp_gate 7/0/0; cpu_gate PASS; Linux 36/0/8; Wine 35/0/9;
+  playback EXIT=0; GUI green; protected 3/3; installer 12/12.
+- P9b tracked: uniform partitioned Conv (long IRs) + registry IR loading + host
+  latency compensation; reverb type RT60 laws; LR Split/Split3 parallel routing;
+  cpu_gate conv case; per-kind rack payload (memory).
