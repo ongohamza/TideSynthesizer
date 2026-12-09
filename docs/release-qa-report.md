@@ -562,3 +562,16 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   GUI green; protected 3/3; installer 12/12.
 - P10b tracked: master tuning wiring + param; mono/legato/porta voicing; poly<=32;
   oversampling 2x/4x + CLAP latency comp; bandlimited sub; Geiger/kPulse; GUI voicing page.
+
+## P11 — Sampler/multisample (core module)
+- sampler.rs: SamplePlayer (one-shot/loop, fractional interpolation, start/end/gain,
+  click-free wrap), SFZ select_region (key/vel zones), pitch_inc law. RT alloc-free.
+- Law tests: one-shot stops, loop click-free, zone key/vel selection, pitch law,
+  hostile-inc guard, empty-sample, fractional loop.
+- Final review: 0 Critical/Important; 4 Minor (hostile-inc guard, empty finished,
+  loop-boundary doc, test gaps) — fixed. 388/388 unit.
+- Gates: dsp_gate 7/0/0; cpu_gate PASS; Linux 36/0/8; Wine 35/0/9; playback EXIT=0;
+  GUI green; protected 3/3; installer 12/12.
+- P11b tracked: engine sample playback wiring (osc_type 3, load sample data into
+  voices via content registry), sample-osc warp/unison/pan, amp_veltrack, GUI sampler
+  panel, embedded_sfz resolution. Converter notes sample engines "P11b playback".
