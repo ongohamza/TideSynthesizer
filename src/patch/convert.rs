@@ -207,17 +207,21 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
     // Sub / noise oscillators (Serum Oscillator3 = noise, Oscillator4 = sub).
     // Noise -> osc D; sub -> osc C (overrides WT C when present, noted).
     if let Some(o3) = sp.modules.get("Oscillator3") {
-        if o3.f32("kParamEnable", 0.0) > 0.5 || !o3.plain.is_empty() {
-            let color = match o3.text("kParamType").unwrap_or("White") { "Pink" => 1, "Brown" => 2, _ => 0 };
-            osc_d = OscBase { on: true, oct: o3.f32("kParamOctave", 0.0), semi: 0.0, fine: 0.0, bank: 0, pos: 0.5, warp: 0.0, unison: 1, gain: (o3.f32("kParamVolume", 0.0) / 100.0).clamp(0.0, 1.0), osc_type: 2, shape: color };
-            cov.push("noise oscillator mapped (color/one-shot P10b)".into());
+        let enable = o3.f32("kParamEnable", 0.0) > 0.5;
+        if enable || !o3.plain.is_empty() {
+            let color = match o3.text("kParamNoiseType").unwrap_or("White") { "Pink" => 1, "Brown" => 2, _ => 0 };
+            let gain = 10.0f32.powf(o3.f32("kParamVolume", 0.0) / 20.0).clamp(0.0, 2.0);
+            osc_d = OscBase { on: enable, oct: o3.f32("kParamOctave", 0.0), semi: 0.0, fine: 0.0, bank: 0, pos: 0.5, warp: 0.0, unison: 1, gain, osc_type: 2, shape: color };
+            cov.push("noise oscillator mapped (one-shot/pitch-track P10b)".into());
         }
     }
     if let Some(o4) = sp.modules.get("Oscillator4") {
-        if o4.f32("kParamEnable", 0.0) > 0.5 || !o4.plain.is_empty() {
-            let shape = match o4.text("kParamShape").unwrap_or("kRoundRect") { "kRoundRect" => 1, "Triangle" => 2, "Square" => 3, "Saw" => 4, _ => 0 };
+        let enable = o4.f32("kParamEnable", 0.0) > 0.5;
+        if enable || !o4.plain.is_empty() {
+            let shape = match o4.text("kParamShape").unwrap_or("kSine") { "kRoundRect" => 1, "kTriangle" => 2, "kSquare" => 3, "kSaw" => 4, _ => 0 };
+            let gain = 10.0f32.powf(o4.f32("kParamVolume", 0.0) / 20.0).clamp(0.0, 2.0);
             if osc_c.on { cov.push("sub overrides WT C (P10b 5th osc)".into()); }
-            osc_c = OscBase { on: true, oct: o4.f32("kParamOctave", -1.0), semi: 0.0, fine: 0.0, bank: 0, pos: 0.5, warp: 0.0, unison: 1, gain: (o4.f32("kParamVolume", 0.0) / 100.0).clamp(0.0, 1.0), osc_type: 1, shape };
+            osc_c = OscBase { on: enable, oct: o4.f32("kParamOctave", -1.0), semi: 0.0, fine: 0.0, bank: 0, pos: 0.5, warp: 0.0, unison: 1, gain, osc_type: 1, shape };
         }
     }
 
@@ -471,8 +475,8 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
     // Global master volume + voicing coverage.
     if let Some(g) = sp.modules.get("Global0") {
         params.level = g.f32("kParamMasterVolume", 0.6).clamp(0.0, 1.0);
-        if g.f32("kParamMonoToggle", 0.0) > 0.5 { cov.push("mono/legato voicing (P10)".into()); }
-        if g.f32("kParamPolyCount", 8.0) != 8.0 { cov.push("polyphony count (P10)".into()); }
+        if g.f32("kParamMonoToggle", 0.0) > 0.5 { cov.push("mono/legato voicing (P10b)".into()); }
+        if g.f32("kParamPolyCount", 8.0) != 8.0 { cov.push("polyphony count (P10b)".into()); }
     }
 
     params.sanitize();
@@ -609,6 +613,26 @@ mod tests {
         assert_eq!(p.osc_c.osc_type, 1, "sub mapped to osc C");
         assert!(joined.contains("env 2"));
         assert!(joined.contains("mono/legato"));
+    }
+
+    #[test]
+    fn convert_noise_sub_keys_and_gain() {
+        // I1/I2/I3: correct corpus keys + dB gain law + honor enable.
+        let o3 = module(vec![("kParamEnable", PVal::Float(1.0)), ("kParamNoiseType", PVal::Text("Pink".into())), ("kParamVolume", PVal::Float(0.0))], vec![]);
+        let o4 = module(vec![("kParamEnable", PVal::Float(1.0)), ("kParamShape", PVal::Text("kTriangle".into())), ("kParamVolume", PVal::Float(0.0))], vec![]);
+        let sp = preset_with(vec![("Oscillator3", o3), ("Oscillator4", o4)]);
+        let p = serum_to_patchv2(&sp, "X");
+        assert_eq!(p.osc_d.osc_type, 2);
+        assert_eq!(p.osc_d.shape, 1, "Pink via kParamNoiseType");
+        assert!((p.osc_d.gain - 1.0).abs() < 1e-5, "vol 0 = unity gain");
+        assert_eq!(p.osc_c.osc_type, 1);
+        assert_eq!(p.osc_c.shape, 2, "kTriangle");
+        assert!((p.osc_c.gain - 1.0).abs() < 1e-5);
+        // disabled noise stays off even with stored params.
+        let o3off = module(vec![("kParamEnable", PVal::Float(0.0)), ("kParamNoiseType", PVal::Text("Brown".into()))], vec![]);
+        let sp2 = preset_with(vec![("Oscillator3", o3off)]);
+        let p2 = serum_to_patchv2(&sp2, "X");
+        assert!(!p2.osc_d.on, "disabled noise must stay off");
     }
 
     #[test]

@@ -493,6 +493,11 @@ impl Engine {
         };
         let attack_samples = (self.rate * attack_ms / 1000.0).max(1.0) as u32;
         voice.envelope.trigger(attack_samples, sustain);
+        // P10: seed per-voice noise so chords decorrelate (key + slot + voice).
+        for o in 0..4 {
+            let seed = (key as u32).wrapping_mul(2654435761) ^ ((o as u32).wrapping_mul(40503)) ^ ((i as u32).wrapping_mul(2246822519));
+            voice.noise[o] = subnoise::NoiseGen::new(seed.max(1), subnoise::NoiseColor::White);
+        }
         self.voices[i] = voice;
         // P5: performance mod sources track the latest note (keytrack/velocity/
         // per-note random). Aftertouch is updated from MIDI pressure events.

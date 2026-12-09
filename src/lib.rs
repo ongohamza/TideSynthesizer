@@ -217,6 +217,10 @@ struct Controls {
     c_uni: IntParam,
     #[id = "c_gain"]
     c_gain: FloatParam,
+    #[id = "c_type"]
+    c_type: IntParam,
+    #[id = "c_shape"]
+    c_shape: IntParam,
     #[id = "d_on"]
     d_on: BoolParam,
     #[id = "d_oct"]
@@ -235,6 +239,10 @@ struct Controls {
     d_uni: IntParam,
     #[id = "d_gain"]
     d_gain: FloatParam,
+    #[id = "d_type"]
+    d_type: IntParam,
+    #[id = "d_shape"]
+    d_shape: IntParam,
     #[id = "a_wmode"]
     a_wmode: IntParam,
     #[id = "a_wmode2"]
@@ -547,6 +555,8 @@ impl Default for Controls {
             c_warp: param("Osc C warp", 0.0, 0.0, 1.0, ""),
             c_uni: IntParam::new("Osc C uni", 1, IntRange::Linear { min: 1, max: 16 }),
             c_gain: param("Osc C gain", 1.0, 0.0, 1.0, ""),
+            c_type: IntParam::new("Osc C type", 0, IntRange::Linear { min: 0, max: 2 }),
+            c_shape: IntParam::new("Osc C shape", 0, IntRange::Linear { min: 0, max: 4 }),
             d_on: BoolParam::new("Osc D on", false),
             d_oct: IntParam::new("Osc D oct", 0, IntRange::Linear { min: -2, max: 2 }),
             d_semi: IntParam::new("Osc D semi", 0, IntRange::Linear { min: -12, max: 12 }),
@@ -556,6 +566,8 @@ impl Default for Controls {
             d_warp: param("Osc D warp", 0.0, 0.0, 1.0, ""),
             d_uni: IntParam::new("Osc D uni", 1, IntRange::Linear { min: 1, max: 16 }),
             d_gain: param("Osc D gain", 1.0, 0.0, 1.0, ""),
+            d_type: IntParam::new("Osc D type", 0, IntRange::Linear { min: 0, max: 2 }),
+            d_shape: IntParam::new("Osc D shape", 0, IntRange::Linear { min: 0, max: 4 }),
             a_wmode: IntParam::new("Osc A wmode", 1, IntRange::Linear { min: 0, max: 12 }),
             a_wmode2: IntParam::new("Osc A wmode2", 0, IntRange::Linear { min: 0, max: 12 }),
             a_warp2: param("Osc A warp2", 0.0, 0.0, 1.0, ""),
@@ -947,8 +959,8 @@ impl Tide {
                 mode: p.arp_mode.value() as u8, route: p.arp_route.value() as u8,
                 pattern: self.perf.arp_pattern(),
             },
-            osc_c: engine::osc::OscBase { on: p.c_on.value(), oct: p.c_oct.value() as f32, semi: p.c_semi.value() as f32, fine: p.c_fine.value(), bank: p.c_bank.value() as u8, pos: p.c_pos.value(), warp: p.c_warp.value(), unison: p.c_uni.value() as u8, gain: p.c_gain.value(), ..Default::default() },
-            osc_d: engine::osc::OscBase { on: p.d_on.value(), oct: p.d_oct.value() as f32, semi: p.d_semi.value() as f32, fine: p.d_fine.value(), bank: p.d_bank.value() as u8, pos: p.d_pos.value(), warp: p.d_warp.value(), unison: p.d_uni.value() as u8, gain: p.d_gain.value(), ..Default::default() },
+            osc_c: engine::osc::OscBase { on: p.c_on.value(), oct: p.c_oct.value() as f32, semi: p.c_semi.value() as f32, fine: p.c_fine.value(), bank: p.c_bank.value() as u8, pos: p.c_pos.value(), warp: p.c_warp.value(), unison: p.c_uni.value() as u8, gain: p.c_gain.value(), osc_type: p.c_type.value() as u8, shape: p.c_shape.value() as u8 },
+            osc_d: engine::osc::OscBase { on: p.d_on.value(), oct: p.d_oct.value() as f32, semi: p.d_semi.value() as f32, fine: p.d_fine.value(), bank: p.d_bank.value() as u8, pos: p.d_pos.value(), warp: p.d_warp.value(), unison: p.d_uni.value() as u8, gain: p.d_gain.value(), osc_type: p.d_type.value() as u8, shape: p.d_shape.value() as u8 },
             oscx: [
                 engine::osc::OscExtra { warp_mode: p.a_wmode.value() as u8, unison_mode: p.a_umode.value() as u8, stack: p.a_stack.value() as u8, width: p.a_width.value(), detune: p.a_detune.value(), blend: p.a_blend.value(), phase: p.a_phase.value(), pan: p.a_pan.value(), random_phase: p.a_rphase.value(), warp2_mode: p.a_wmode2.value() as u8, warp2: p.a_warp2.value() },
                 engine::osc::OscExtra { warp_mode: p.b_wmode.value() as u8, unison_mode: p.b_umode.value() as u8, stack: p.b_stack.value() as u8, width: p.b_width.value(), detune: p.b_detune.value(), blend: p.b_blend.value(), phase: p.b_phase.value(), pan: p.b_pan.value(), random_phase: p.b_rphase.value(), warp2_mode: p.b_wmode2.value() as u8, warp2: p.b_warp2.value() },
@@ -1047,8 +1059,8 @@ impl Tide {
             b_bank: p.b_bank.value() as u8,
             arp_mode: p.arp_mode.value() as u8,
             arp_route: p.arp_route.value() as u8,
-            c: engine::osc::OscBase { on: p.c_on.value(), oct: p.c_oct.value() as f32, semi: p.c_semi.value() as f32, fine: p.c_fine.value(), bank: p.c_bank.value() as u8, pos: p.c_pos.value(), warp: p.c_warp.value(), unison: p.c_uni.value() as u8, gain: p.c_gain.value(), ..Default::default() },
-            d: engine::osc::OscBase { on: p.d_on.value(), oct: p.d_oct.value() as f32, semi: p.d_semi.value() as f32, fine: p.d_fine.value(), bank: p.d_bank.value() as u8, pos: p.d_pos.value(), warp: p.d_warp.value(), unison: p.d_uni.value() as u8, gain: p.d_gain.value(), ..Default::default() },
+            c: engine::osc::OscBase { on: p.c_on.value(), oct: p.c_oct.value() as f32, semi: p.c_semi.value() as f32, fine: p.c_fine.value(), bank: p.c_bank.value() as u8, pos: p.c_pos.value(), warp: p.c_warp.value(), unison: p.c_uni.value() as u8, gain: p.c_gain.value(), osc_type: p.c_type.value() as u8, shape: p.c_shape.value() as u8 },
+            d: engine::osc::OscBase { on: p.d_on.value(), oct: p.d_oct.value() as f32, semi: p.d_semi.value() as f32, fine: p.d_fine.value(), bank: p.d_bank.value() as u8, pos: p.d_pos.value(), warp: p.d_warp.value(), unison: p.d_uni.value() as u8, gain: p.d_gain.value(), osc_type: p.d_type.value() as u8, shape: p.d_shape.value() as u8 },
             oscx: [
                 engine::osc::OscExtra { warp_mode: p.a_wmode.value() as u8, unison_mode: p.a_umode.value() as u8, stack: p.a_stack.value() as u8, width: p.a_width.value(), detune: p.a_detune.value(), blend: p.a_blend.value(), phase: p.a_phase.value(), pan: p.a_pan.value(), random_phase: p.a_rphase.value(), warp2_mode: p.a_wmode2.value() as u8, warp2: p.a_warp2.value() },
                 engine::osc::OscExtra { warp_mode: p.b_wmode.value() as u8, unison_mode: p.b_umode.value() as u8, stack: p.b_stack.value() as u8, width: p.b_width.value(), detune: p.b_detune.value(), blend: p.b_blend.value(), phase: p.b_phase.value(), pan: p.b_pan.value(), random_phase: p.b_rphase.value(), warp2_mode: p.b_wmode2.value() as u8, warp2: p.b_warp2.value() },

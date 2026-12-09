@@ -86,7 +86,7 @@ impl NoiseGen {
             }
             NoiseColor::Brown => {
                 self.brown = (self.brown + w * 0.02).clamp(-1.0, 1.0);
-                self.brown * 3.5
+                self.brown
             }
         }
     }
@@ -97,12 +97,15 @@ impl NoiseGen {
 }
 
 /// Master tuning law: A4 reference 430–450 Hz (default 440). Returns the
-/// frequency ratio relative to 440 Hz tuning.
+/// frequency ratio relative to 440 Hz tuning. (Wiring into the engine frequency
+/// path + a master-tuning param is tracked P10b.)
+#[allow(dead_code)]
 pub fn tuning_ratio(tuning_hz: f32) -> f32 {
     (tuning_hz.clamp(430.0, 450.0)) / 440.0
 }
 
-/// Note frequency with master tuning: A4=69 -> tuning_hz.
+/// Note frequency with master tuning: A4=69 -> tuning_hz. (P10b wiring.)
+#[allow(dead_code)]
 pub fn note_freq(key: u8, tuning_hz: f32) -> f32 {
     tuning_hz.clamp(430.0, 450.0) * 2.0_f32.powf((key as f32 - 69.0) / 12.0)
 }
@@ -155,10 +158,12 @@ mod tests {
 
     #[test]
     fn noise_white_is_bounded() {
-        let mut g = NoiseGen::new(1, NoiseColor::White);
-        for _ in 0..10000 {
-            let x = g.next();
-            assert!(x.is_finite() && x.abs() <= 1.001, "white bounded: {x}");
+        for color in [NoiseColor::White, NoiseColor::Pink, NoiseColor::Brown] {
+            let mut g = NoiseGen::new(1, color);
+            for _ in 0..20000 {
+                let x = g.next();
+                assert!(x.is_finite() && x.abs() <= 1.001, "{color:?} bounded: {x}");
+            }
         }
     }
 

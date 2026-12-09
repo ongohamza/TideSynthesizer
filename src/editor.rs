@@ -993,7 +993,8 @@ impl Panel {
             bank: get(&format!("{pre}_bank")) as u8, pos: get(&format!("{pre}_pos")),
             warp: get(&format!("{pre}_warp")), unison: get(&format!("{pre}_uni")) as u8,
             gain: get(&format!("{pre}_gain")),
-            ..Default::default()
+            osc_type: get(&format!("{pre}_type")) as u8,
+            shape: get(&format!("{pre}_shape")) as u8,
         };
         patch.osc_c = ob("c"); patch.osc_d = ob("d");
         for (i, pre) in ["a", "b", "c", "d"].iter().enumerate() {
@@ -1098,6 +1099,7 @@ impl Panel {
                 (format!("{pre}_bank"), b.bank as f32), (format!("{pre}_pos"), b.pos),
                 (format!("{pre}_warp"), b.warp), (format!("{pre}_uni"), b.unison as f32),
                 (format!("{pre}_gain"), b.gain),
+                (format!("{pre}_type"), b.osc_type as f32), (format!("{pre}_shape"), b.shape as f32),
             ]
         };
         let ox = |x: &crate::engine::osc::OscExtra, pre: &str| -> Vec<(String, f32)> {
