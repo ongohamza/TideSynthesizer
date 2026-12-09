@@ -48,7 +48,9 @@ impl SpectralProcessor {
         self.ifft.process_with_scratch(&mut self.buf, &mut self.scratch);
         let norm = 1.0 / N as f32;
         for i in 0..N {
-            out[i] = self.buf[i].re * norm;
+            if let Some(o) = out.get_mut(i) {
+                *o = self.buf[i].re * norm;
+            }
         }
     }
 }
@@ -120,6 +122,38 @@ mod tests {
         p.process_frame(&input, &mut out, 0, N / 2);
         for x in &out {
             assert!(x.is_finite() && x.abs() < 2.0, "bounded: {x}");
+        }
+    }
+
+    #[test]
+    fn filtered_bounded() {
+        // M1: filtering can raise peak (Gibbs); verify finite + bounded on a
+        // square wave through a narrow band.
+        let mut p = SpectralProcessor::new();
+        let input: Vec<f32> = (0..N).map(|i| if (i / 64) % 2 == 0 { 1.0 } else { -1.0 }).collect();
+        let mut out = vec![0.0; N];
+        p.process_frame(&input, &mut out, 0, 24);
+        for x in &out {
+            assert!(x.is_finite() && x.abs() < 2.0, "filtered bounded: {x}");
+        }
+    }
+
+    #[test]
+    fn edge_cases() {
+        let mut p = SpectralProcessor::new();
+        let input = sine(1000.0, 48000.0);
+        let mut out = vec![0.0; N];
+        // single bin, DC-only, clamping (hi> N/2, lo>hi) must not panic.
+        p.process_frame(&input, &mut out, 100, 100);
+        p.process_frame(&input, &mut out, 0, 0);
+        p.process_frame(&input, &mut out, 9999, 9999);
+        p.process_frame(&input, &mut out, 200, 100);
+        // short input zero-padded; short output must not panic.
+        let short = vec![0.5; 8];
+        let mut short_out = vec![0.0; 8];
+        p.process_frame(&short, &mut short_out, 0, N / 2);
+        for x in &out {
+            assert!(x.is_finite());
         }
     }
 }
