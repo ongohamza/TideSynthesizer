@@ -488,3 +488,17 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   preset-menu 4/4, style 4/4, hover 2/2, flicker 2/2); protected 3/3; installer 12/12.
 - NOTE: Windows CLAP DLL must be built `--lib` (no standalone) for validation/distribution;
   the standalone-feature DLL's audio backend asserts under Wine's suspended HDMI sink.
+
+## P6 — Filters/routing (Serum type families)
+- FilterMode expanded 5 -> 23 (stable ids; LegacyLP6 default preserved): MG ladder
+  6/12/18/24 (stable 4-pole, tanh-limited feedback), LadderMg/Acid/EMS/DirtyMg,
+  SVF L/H/B 12/18/24 (biquad cascade; 18 = biquad + one-pole), Multi HP12/LH12.
+- Converter maps Serum kParamType strings to families; coverage notes for every
+  non-exact type (BandReject/ExpBPF/LNH/BPN/H6/exotics) + Multi semantics probe.
+- Final review: 1 Critical (H18 used a lowpass one-pole -> fixed to highpass),
+  2 Important (converter coverage regression -> restored; stale mode on switch to
+  LegacyLP6 -> unconditional mode sync). 348/348 unit + 5 ignored.
+- Gates: dsp_gate 7/0/0; cpu_gate PASS; Linux validator 36/0/8; Wine 35/0/9;
+  playback EXIT=0; GUI all green; protected 3/3; installer 12/12.
+- P6b tracked: 2nd voice filter + per-osc routing + 2 FX busses + fat/level/pan +
+  full GUI routing page; exotic filter types (Diffuser/RM/Wsp/Comb/Phaser/Exp).
