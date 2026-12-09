@@ -411,3 +411,26 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   WT resolution restricted to Tables; index skips symlinks; pcm24 sign-extension pinned.
   Tracked for P11: base-dir-aware SFZ sample resolution + scanner path-identity check.
   310/310 unit; corpus 0-missing; all gates re-verified green.
+
+---
+
+## UPDATE — Serum 2 parity program P3: wavetable parity
+
+- **Bandlimited mipmaps** (`src/engine/mipmap.rs`): per-band harmonic-limited frame
+  sets (caps 256…1, rustfft, off-RT). Runtime picks the safest cap per subvoice pitch
+  and morphs within it — **retires the `inc*5` sine-fallback guard** (no aliasing, no
+  collapse to frame 0). High-pitch saw retains its 2nd harmonic (test).
+- **Runtime bank registry** (`BankRegistry`): RT-safe appendable name-keyed banks
+  (AtomicPtr + retain-all, same pattern as PatchSlot); legacy u8 indices are a stable
+  prefix; Serum tables append after them (P4 wires). `Engine::append_banks`/`bank_index`.
+- **Unison parity**: random start phase per subvoice (deterministic hash, no RT alloc);
+  A/B host unison cap 8→16 (sanitize 16). Param inventory re-baselined (a/b_rphase).
+- **Second warp slot**: `OscExtra.warp2_mode/warp2` applied after warp 1 (Off=identity);
+  8 host params (a..d_wmode2/warp2). Param inventory re-baselined.
+- **`checks/cpu_gate.c`**: realtime worst-case gate (8 voices × 16 unison × 4 osc @
+  44.1k/256) → **5.1% load, avg 0.296 ms vs 5.805 ms budget**, finite output, sustainable.
+- **Sound change is intentional** (bandlimiting); dsp_gate fixtures unchanged at gate
+  test pitches (gate 7/0/0). Neutral Init recognizable.
+- **Verification**: 320/320 unit + 2 ignored; gate 7/0/0; cpu_gate PASS; playback EXIT=0;
+  validators 36/0/8 + 35/0/9; GUI 40/40, 8/8, input 0-FAIL, 4/4, 4/4, 2/2, 2/2;
+  protected_ipc 3/3; native lib/standalone + windows-gnu rebuilt. Next: P4 converter/browser.
