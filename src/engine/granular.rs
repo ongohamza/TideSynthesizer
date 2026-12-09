@@ -67,13 +67,15 @@ impl GrainEngine {
         ((self.rng >> 8) & 0xFFFF) as f32 / 65535.0
     }
     fn spawn(&mut self) {
+        let jitter = (self.rand01() - 0.5) * self.length as f32 * 0.5;
+        let pitch = 1.0 + ((self.rand01() - 0.5) * 0.1) as f64;
+        let pos = (self.scan + jitter as f64).clamp(0.0, (self.frames.saturating_sub(1)) as f64);
         if let Some(g) = self.grains.iter_mut().find(|g| !g.active) {
-            let jitter = (self.rand01() - 0.5) * self.length as f32 * 0.5;
             g.active = true;
-            g.pos = (self.scan + jitter as f64).clamp(0.0, (self.frames.saturating_sub(1)) as f64);
+            g.pos = pos;
             g.len = self.length;
             g.age = 0;
-            g.pitch = 1.0 + ((self.rand01() - 0.5) * 0.1) as f64;
+            g.pitch = pitch;
         }
     }
     /// One output sample. Alloc-free.
