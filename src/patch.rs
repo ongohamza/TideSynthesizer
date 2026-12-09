@@ -145,8 +145,8 @@ impl SoundParams {
         if self.filter_mode > 4 { self.filter_mode = 0; fixed = true; }
         if self.lfo_shape > 5 { self.lfo_shape = 0; fixed = true; }
         if self.lfo_div > 6 { self.lfo_div = 3; fixed = true; }
-        if self.a_uni < 1 || self.a_uni > 8 { self.a_uni = 1; fixed = true; }
-        if self.b_uni < 1 || self.b_uni > 8 { self.b_uni = 1; fixed = true; }
+        if self.a_uni < 1 || self.a_uni > 16 { self.a_uni = 1; fixed = true; }
+        if self.b_uni < 1 || self.b_uni > 16 { self.b_uni = 1; fixed = true; }
         if self.pitch_range < 1 || self.pitch_range > 24 { self.pitch_range = 2; fixed = true; }
         fixed
     }

@@ -133,8 +133,8 @@ fn host_param_inventory_is_thirty_in_order() {
             || i.starts_with("chorus_") || i.starts_with("delay_") || i.starts_with("reverb_")
             || i.starts_with("macro_") || i.starts_with("mod_") || i.starts_with("arp_")
             || matches!(i, "lfo_sync" | "lfo_div" | "pitch_range" | "filter_on" | "env_on" | "a_bank" | "b_bank"
-                | "a_wmode" | "a_umode" | "a_stack" | "a_width" | "a_detune" | "a_blend" | "a_phase" | "a_pan"
-                | "b_wmode" | "b_umode" | "b_stack" | "b_width" | "b_detune" | "b_blend" | "b_phase" | "b_pan")
+                | "a_wmode" | "a_umode" | "a_stack" | "a_width" | "a_detune" | "a_blend" | "a_phase" | "a_pan" | "a_rphase"
+                | "b_wmode" | "b_umode" | "b_stack" | "b_width" | "b_detune" | "b_blend" | "b_phase" | "b_pan" | "b_rphase")
     };
     let orig: Vec<&str> = ids.iter().copied().filter(|i| !is_new(i)).collect();
     assert_eq!(

@@ -36,10 +36,13 @@ pub struct OscExtra {
     pub blend: f32,
     pub phase: f32,
     pub pan: f32,
+    /// Randomize the start phase per subvoice (Serum RANDOM PHASE).
+    #[serde(default)]
+    pub random_phase: bool,
 }
 impl Default for OscExtra {
     fn default() -> Self {
-        Self { warp_mode: 0, unison_mode: 0, stack: 0, width: 0.8, detune: 7.0, blend: 0.75, phase: 0.0, pan: 0.0 }
+        Self { warp_mode: 0, unison_mode: 0, stack: 0, width: 0.8, detune: 7.0, blend: 0.75, phase: 0.0, pan: 0.0, random_phase: false }
     }
 }
 
@@ -53,6 +56,12 @@ pub const STACK_MODES: [&str; 5] = ["Off", "12", "12+7", "C-12", "C-24"];
 fn rand01(i: usize) -> f32 {
     let x = (i as u32).wrapping_mul(2654435761) ^ 0x9E3779B9;
     ((x >> 8) & 0xFFFF) as f32 / 65535.0
+}
+
+/// Deterministic random start-phase offset for a subvoice (Serum RANDOM PHASE).
+/// Varies by note/osc/subvoice; no RT allocation.
+pub fn random_phase_offset(seed: usize) -> f32 {
+    rand01(seed)
 }
 
 /// Unison subvoice: (detune_cents, stack_semitones, pan, gain_l, gain_r, level).

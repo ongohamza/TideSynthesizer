@@ -809,7 +809,8 @@ impl Engine {
                     let bend = self.bend[v.channel as usize & 15] * sc.pitch_range + self.ui_bend * 2.0;
                     let f = oscillator::frequency(v.key, base.oct as i32, (base.semi + stack) as i32, base.fine, det, bend);
                     let inc = f / self.rate;
-                    let ph = (v.phase[o][i] + extra.phase).fract();
+                    let rp = if extra.random_phase { osc::random_phase_offset((v.key as usize) * 64 + o * 16 + i) } else { 0.0 };
+                    let ph = (v.phase[o][i] + extra.phase + rp).fract();
                     let base_s = Self::osc_sample(&bank.mipmaps, ph, inc, self.rate, l, r, fr);
                     let (q, transformed) = osc::warp_sample(extra.warp_mode, ph, warp_eff, base_s, prev_sample);
                     let wave = if (q - ph).abs() > 1e-6 { Self::osc_sample(&bank.mipmaps, q, inc, self.rate, l, r, fr) } else { transformed };
@@ -2212,5 +2213,47 @@ mod joy_mod_tests {
             var += (r - prev).abs(); prev = r;
         }
         assert!(var > 1e-4, "LFO-assigned joystick must modulate mix: {}", var);
+    }
+}
+
+#[cfg(test)]
+mod unison_parity_tests {
+    use super::*;
+
+    fn sc_unison(uni: f32, rphase: bool) -> SampleControls {
+        let mut sc = SampleControls::neutral();
+        sc.level = 1.0;
+        sc.a_on = true;
+        sc.a_uni = uni;
+        sc.oscx[0].random_phase = rphase;
+        sc.oscx[0].detune = 20.0;
+        sc
+    }
+
+    #[test]
+    fn random_phase_deterministic_and_effective() {
+        let reg = wavetables::registry();
+        let render = |rp: bool| -> Vec<f32> {
+            let mut e = Engine::with_banks(reg.clone(), 48000.0);
+            let sc = sc_unison(4.0, rp);
+            e.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+            (0..2000).map(|_| e.process_sample(&sc)[0]).collect()
+        };
+        let a = render(true);
+        let b = render(true);
+        assert_eq!(a, b, "random phase must be deterministic per note");
+        let c = render(false);
+        let diff: f32 = a.iter().zip(&c).map(|(x, y)| (x - y).abs()).sum();
+        assert!(diff > 1.0, "random phase must change the sound (diff {diff})");
+    }
+
+    #[test]
+    fn ab_unison_16_renders() {
+        let reg = wavetables::registry();
+        let mut e = Engine::with_banks(reg, 48000.0);
+        let sc = sc_unison(16.0, false);
+        e.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        let energy: f32 = (0..4000).map(|_| e.process_sample(&sc)[0]).map(|x| x * x).sum();
+        assert!(energy > 0.0, "16-voice unison must sound");
     }
 }
