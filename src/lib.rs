@@ -157,6 +157,14 @@ struct Controls {
     macro_space: FloatParam,
     #[id = "macro_texture"]
     macro_texture: FloatParam,
+    #[id = "macro5"]
+    macro5: FloatParam,
+    #[id = "macro6"]
+    macro6: FloatParam,
+    #[id = "macro7"]
+    macro7: FloatParam,
+    #[id = "macro8"]
+    macro8: FloatParam,
     #[id = "pitch_range"]
     pitch_range: IntParam,
     #[id = "arp_on"]
@@ -502,6 +510,10 @@ impl Default for Controls {
             macro_tone: param("Macro tone", 0., 0., 1., ""),
             macro_space: param("Macro space", 0., 0., 1., ""),
             macro_texture: param("Macro texture", 0., 0., 1., ""),
+            macro5: param("Macro 5", 0., 0., 1., ""),
+            macro6: param("Macro 6", 0., 0., 1., ""),
+            macro7: param("Macro 7", 0., 0., 1., ""),
+            macro8: param("Macro 8", 0., 0., 1., ""),
             pitch_range: IntParam::new("Pitch bend range", 2, IntRange::Linear { min: 1, max: 24 }),
             arp_on: BoolParam::new("Arp on", false),
             arp_dir: IntParam::new("Arp direction", 0, IntRange::Linear { min: 0, max: 3 }),
@@ -897,6 +909,8 @@ impl Tide {
             reverb_damp: p.reverb_damp.value(), reverb_mix: p.reverb_mix.value(),
             macro_motion: p.macro_motion.value(), macro_tone: p.macro_tone.value(),
             macro_space: p.macro_space.value(), macro_texture: p.macro_texture.value(),
+            macro5: p.macro5.value(), macro6: p.macro6.value(),
+            macro7: p.macro7.value(), macro8: p.macro8.value(),
             pitch_range: p.pitch_range.value() as u8, tempo_fallback: 120.,
         };
         let mut routes = [patch::Route::default(); 8];
@@ -1001,6 +1015,10 @@ impl Tide {
             macro_tone: p.macro_tone.value(),
             macro_space: p.macro_space.value(),
             macro_texture: p.macro_texture.value(),
+            macro5: p.macro5.value(),
+            macro6: p.macro6.value(),
+            macro7: p.macro7.value(),
+            macro8: p.macro8.value(),
             mod_wheel: 0.0,
             pitch_range: p.pitch_range.value() as f32,
             arp_on: p.arp_on.value(),

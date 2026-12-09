@@ -236,9 +236,17 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
         params.lfo_sync = l0.f32("kParamBeatSync", 0.0) > 0.5;
         params.lfo_on = true;
     }
+    // LFOs 2-10 (LFO1-9 modules) -> module tree (verified id LFO n = 5+n).
     for i in 1..10 {
         if let Some(l) = sp.modules.get(&format!("LFO{i}")) {
-            if !l.plain.is_empty() { cov.push(format!("LFO {} (P5)", i + 1)); }
+            let rate = l.f32("kParamRate", 1.0);
+            let sync = l.f32("kParamBeatSync", 0.0) > 0.5;
+            p.modules.lfos[i] = crate::patch::LfoParams {
+                rate: rate.clamp(0.01, 20.0),
+                sync,
+                ..Default::default()
+            };
+            if sync { cov.push(format!("LFO{} synced rate law (P5 probe)", i + 1)); }
         }
     }
 
@@ -259,16 +267,24 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
                     _ => params.macro_texture = v,
                 }
             } else {
-                cov.push(format!("macro {} (P5)", i + 1));
+                match i {
+                    4 => params.macro5 = v,
+                    5 => params.macro6 = v,
+                    6 => params.macro7 = v,
+                    _ => params.macro8 = v,
+                }
             }
         }
     }
     if macro_used { cov.push("macros are fixed-function approximations (P5 assignable)".into()); }
 
-    // Modulation routes: first 8 mappable slots. Rest → coverage.
-    // dest strings live in `extra` (not plainParams); destModuleID selects the
-    // target osc (0=A, 1=B) so B/C routes don't silently modulate A.
+    // Modulation routes: up to 64 mappable slots (8 host-param rows + 56 in the
+    // module tree). dest strings live in `extra` (not plainParams); destModuleID
+    // selects the target osc (0=A, 1=B) so B/C routes don't silently modulate A.
+    // Source ids verified by corpus co-occurrence (probe_source_ids): LFO n=5+n
+    // (6..15), Macro n=24+n (25..32), ModWheel=1. Env/note/vel ids still probe.
     let mut routes = [Route::default(); 8];
+    let mut extra: Vec<Route> = Vec::new();
     let mut ri = 0;
     let mut dropped_slots = 0;
     for i in 0..64 {
@@ -284,8 +300,11 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
         let amount = (ms.f32("kParamAmount", 0.0) / 100.0).clamp(-1.0, 1.0);
         let tsrc: Option<u8> = match src {
             6 => Some(0),                  // LFO1
+            7 => Some(10), 8 => Some(11), 9 => Some(12), 10 => Some(13), 11 => Some(14),
+            12 => Some(15), 13 => Some(16), 14 => Some(17), 15 => Some(18), // LFO2-10
             1 => Some(5),                  // ModWheel
             25 => Some(1), 26 => Some(2), 27 => Some(3), 28 => Some(4), // macros 1-4
+            29 => Some(19), 30 => Some(20), 31 => Some(21), 32 => Some(22), // macros 5-8
             _ => None,
         };
         let tdst: Option<u8> = match (dest_mod, dest_param, dest_id) {
@@ -300,15 +319,14 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
             _ => None,
         };
         if let (Some(s), Some(d)) = (tsrc, tdst) {
-            if ri < 8 {
-                routes[ri] = Route { enabled: true, source: s, dest: d, depth: amount };
-                ri += 1;
-            } else { dropped_slots += 1; }
+            let r = Route { enabled: true, source: s, dest: d, depth: amount };
+            if ri < 8 { routes[ri] = r; } else { extra.push(r); }
+            ri += 1;
         } else {
             dropped_slots += 1;
         }
     }
-    if dropped_slots > 0 { cov.push(format!("{dropped_slots} mod routes unmapped (P5 full matrix)")); }
+    if dropped_slots > 0 { cov.push(format!("{dropped_slots} mod routes unmapped (P5 source-id decode)")); }
 
     // FX: chorus/delay/reverb best-effort from the racks; rest → coverage.
     let mut fx_other = 0;
@@ -353,6 +371,7 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
     p.osc_c = osc_c;
     p.osc_d = OscBase::default();
     p.routes = routes;
+    p.modules.routes_extra = extra;
     p.osc_wt = osc_wt;
     p.content = ContentRefs { wavetables: wt_paths, ..Default::default() };
     p.coverage = cov;
@@ -558,5 +577,52 @@ mod tests {
         assert!(mid_pos > 50, "WT positions must spread across the scale (mid_pos {mid_pos})");
         assert!(total_routes > 100, "mod routes must map corpus-wide (total {total_routes})");
         assert!(vol0_unity > 50, "vol 0 = unity gain (vol0_unity {vol0_unity})");
+    }
+
+    /// Probe (P-4): verify Serum mod-source id hypotheses by co-occurrence with
+    /// edited modules. LFO n = 5+n (LFO1=6 .. LFO10=15); Macro n = 24+n
+    /// (Macro1=25 .. Macro8=32). Prints counts; not a hard assertion.
+    #[test]
+    #[ignore]
+    fn probe_source_ids() {
+        let root = std::env::var("TIDE_SERUM_ROOT").expect("TIDE_SERUM_ROOT");
+        let factory = std::path::Path::new(&root).join("Presets").join("Factory");
+        // src_id -> (presets using it, of those how many have the hypoth module)
+        let mut lfo = [(0u32, 0u32); 16];
+        let mut mac = [(0u32, 0u32); 33];
+        let mut stack = vec![factory];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = e.path();
+                if path.is_dir() { stack.push(path); }
+                else if path.extension().map(|x| x == "SerumPreset").unwrap_or(false) {
+                    if let Ok(sp) = crate::serum::parse(&std::fs::read(&path).unwrap()) {
+                        let mut ids = std::collections::BTreeSet::new();
+                        for i in 0..64 {
+                            if let Some(ms) = sp.modules.get(&format!("ModSlot{i}")) {
+                                if let Some(PVal::List(l)) = ms.extra.get("source") {
+                                    if let Some(PVal::Int(s)) = l.first() { ids.insert(*s); }
+                                    else if let Some(PVal::Float(f)) = l.first() { ids.insert(*f as i64); }
+                                }
+                            }
+                        }
+                        for s in ids {
+                            if (6..=15).contains(&s) {
+                                let idx = (s - 6) as usize; // LFO module index
+                                lfo[s as usize].0 += 1;
+                                if sp.modules.contains_key(&format!("LFO{idx}")) { lfo[s as usize].1 += 1; }
+                            }
+                            if (25..=32).contains(&s) {
+                                let idx = (s - 25) as usize;
+                                mac[s as usize].0 += 1;
+                                if sp.modules.contains_key(&format!("Macro{idx}")) { mac[s as usize].1 += 1; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for s in 6..=15 { println!("LFO id {s} (LFO{}): used {} co-occurs-module {}", s - 5, lfo[s].0, lfo[s].1); }
+        for s in 25..=32 { println!("Macro id {s} (Macro{}): used {} co-occurs-module {}", s - 24, mac[s].0, mac[s].1); }
     }
 }

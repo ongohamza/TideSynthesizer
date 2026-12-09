@@ -71,6 +71,14 @@ pub struct SoundParams {
     pub macro_tone: f32,
     pub macro_space: f32,
     pub macro_texture: f32,
+    #[serde(default)]
+    pub macro5: f32,
+    #[serde(default)]
+    pub macro6: f32,
+    #[serde(default)]
+    pub macro7: f32,
+    #[serde(default)]
+    pub macro8: f32,
     pub pitch_range: u8,
     pub tempo_fallback: f32,
 }
@@ -88,6 +96,7 @@ impl Default for SoundParams {
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0.,
+            macro5: 0., macro6: 0., macro7: 0., macro8: 0.,
             pitch_range: 2, tempo_fallback: 120.,
         }
     }
@@ -143,6 +152,10 @@ impl SoundParams {
         clamp!(macro_tone, 0., 1., d.macro_tone);
         clamp!(macro_space, 0., 1., d.macro_space);
         clamp!(macro_texture, 0., 1., d.macro_texture);
+        clamp!(macro5, 0., 1., d.macro5);
+        clamp!(macro6, 0., 1., d.macro6);
+        clamp!(macro7, 0., 1., d.macro7);
+        clamp!(macro8, 0., 1., d.macro8);
         clamp!(tempo_fallback, 30., 300., d.tempo_fallback);
         if self.filter_mode > 4 { self.filter_mode = 0; fixed = true; }
         if self.lfo_shape > 5 { self.lfo_shape = 0; fixed = true; }
