@@ -309,6 +309,10 @@ pub enum AppearanceAction {
     ThemeSave,
     ThemeSaveAs,
     ThemeExport,
+    /// Preset folder preference editing (Settings PRESETS panel).
+    PresetFolder(String),
+    PresetFolderBrowse,
+    PresetFolderApply,
 }
 
 /// Which native dialog a [`ThemeIo::Dialog`] result belongs to.

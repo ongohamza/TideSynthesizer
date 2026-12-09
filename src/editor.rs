@@ -86,6 +86,8 @@ pub enum Message {
     Wheel { kind: u8, value: f32, released: bool },
     /// Preset browser action.
     Preset(PresetAction),
+    /// Result of the preset-folder browse dialog (None = cancelled).
+    PresetFolderPicked(Option<std::path::PathBuf>),
     /// Select oscillator bank (0=seed, 1=tuned); shared by both oscs.
     SetBank(u32),
     /// Cycle a UI display pref: 0=wave A, 1=wave B, 2=env scale.
@@ -453,7 +455,31 @@ impl Panel {
             },
             AppearanceAction::ThemeSaveAs => self.open_dialog(DialogOp::SaveAs, true),
             AppearanceAction::ThemeExport => self.open_dialog(DialogOp::Export, false),
+            AppearanceAction::PresetFolder(path) => {
+                self.ui.preset_folder = path;
+                Task::none()
+            }
+            AppearanceAction::PresetFolderBrowse => self.open_folder_dialog(),
+            AppearanceAction::PresetFolderApply => {
+                self.rescan_presets();
+                self.persist_prefs()
+            }
         }
+    }
+
+    /// Browse for a preset folder (rfd pick_folder, off-RT async).
+    fn open_folder_dialog(&mut self) -> Task<Message> {
+        let start = self.preset_dir();
+        Task::perform(
+            async move {
+                rfd::AsyncFileDialog::new()
+                    .set_title("Choose preset folder")
+                    .set_directory(start)
+                    .pick_folder()
+                    .await
+            },
+            |handle| Message::PresetFolderPicked(handle.map(|h| h.path().to_path_buf())),
+        )
     }
 
     fn open_dialog(&mut self, op: DialogOp, suggest: bool) -> Task<Message> {
@@ -660,6 +686,13 @@ impl Panel {
             }
             Message::Preset(action) => {
                 self.handle_preset(action);
+            }
+            Message::PresetFolderPicked(path) => {
+                if let Some(p) = path {
+                    self.ui.preset_folder = p.to_string_lossy().to_string();
+                    self.rescan_presets();
+                    return self.persist_prefs();
+                }
             }
             Message::SetBank(b) => {
                 self.perf.set_bank(b);

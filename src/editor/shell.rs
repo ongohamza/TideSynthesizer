@@ -480,6 +480,7 @@ pub fn settings<'a>(
 ) -> Element<'a, Message> {
     let appearance = theme_workspace(p, ui);
     let audio = audio_panel(p, audio, observed_rate);
+    let presets = presets_panel(p, ui);
     let engine = panel(
         p,
         "ENGINE (FUTURE)",
@@ -496,15 +497,48 @@ pub fn settings<'a>(
     // workspace is tall and pushes AUDIO off-screen at 1280x800).
     let capture_audio_first = std::env::var("TIDE_CAPTURE_AUDIO_FIRST").is_ok();
     let items: Vec<Element<'_, Message>> = if capture_audio_first {
-        vec![back, audio, appearance, engine]
+        vec![back, audio, presets, appearance, engine]
     } else {
-        vec![back, appearance, audio, engine]
+        vec![back, appearance, presets, audio, engine]
     };
     let mut col = column![].spacing(p.panel_gap).padding(p.panel_padding as u16);
     for item in items {
         col = col.push(item);
     }
     scrollable(col).into()
+}
+
+/// PRESETS settings panel: choose the preset folder (text field + Browse + Apply).
+fn presets_panel<'a>(p: &Palette, ui: &'a UiState) -> Element<'a, Message> {
+    let pal = *p;
+    let default_dir = crate::preset_store::default_preset_dir();
+    let field = nice_plug_iced::iced::widget::text_input(
+        &default_dir.to_string_lossy(),
+        &ui.preset_folder,
+    )
+    .on_input(|s| Message::Appearance(AppearanceAction::PresetFolder(s)))
+    .padding([4, 10])
+    .size(12)
+    .width(nice_plug_iced::iced::Length::Fill)
+    .style(move |_, _| nice_plug_iced::iced::widget::text_input::Style {
+        background: color(pal.display).into(),
+        border: Border { color: color(pal.border), width: 1.0, radius: 4.0.into() },
+        icon: color(pal.muted),
+        placeholder: color(pal.muted),
+        value: color(pal.text),
+        selection: color(pal.raised),
+    });
+    let browse = action(p, "BROWSE…", Message::Appearance(AppearanceAction::PresetFolderBrowse));
+    let apply = action(p, "APPLY", Message::Appearance(AppearanceAction::PresetFolderApply));
+    let row = nice_plug_iced::iced::widget::row![field, browse, apply]
+        .spacing(8)
+        .align_y(nice_plug_iced::iced::Alignment::Center);
+    let hint = note(
+        "Factory presets are seeded here on first run. Leave empty for the default folder.",
+        11,
+        p.muted,
+    );
+    panel(p, "PRESETS", column![row, hint].spacing(6).into())
 }
 
 /// The AUDIO settings panel. Standalone builds get the real controller-backed

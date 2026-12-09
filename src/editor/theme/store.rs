@@ -45,10 +45,21 @@ pub fn config_dir() -> PathBuf {
     {
         return PathBuf::from(xdg).join("tide");
     }
+    // Windows: %APPDATA%\tide (roaming), else %USERPROFILE%\.config\tide.
+    if let Ok(appdata) = std::env::var("APPDATA")
+        && !appdata.is_empty()
+    {
+        return PathBuf::from(appdata).join("tide");
+    }
     if let Ok(home) = std::env::var("HOME")
         && !home.is_empty()
     {
         return PathBuf::from(home).join(".config").join("tide");
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE")
+        && !profile.is_empty()
+    {
+        return PathBuf::from(profile).join(".config").join("tide");
     }
     PathBuf::from(".tide")
 }
@@ -149,4 +160,22 @@ pub fn list_user_themes() -> Vec<UserTheme> {
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out
+}
+#[cfg(test)]
+mod preset_prefs_tests {
+    use super::*;
+
+    #[test]
+    fn preset_folder_serde_default_and_roundtrip() {
+        // Old config without preset_folder must still parse (serde default).
+        let old = r#"{"scene":"midnight-matrix","visualizer":"spectral-flow","quality":"balanced","reduced_motion":false,"animation_pause":false,"committed_source":"","committed_id":"midnight-matrix"}"#;
+        let p: AppearancePrefs = serde_json::from_str(old).unwrap();
+        assert!(p.preset_folder.is_empty());
+        // Round-trip a custom folder.
+        let mut q = AppearancePrefs::default();
+        q.preset_folder = "/custom/presets".into();
+        let json = serde_json::to_string(&q).unwrap();
+        let r: AppearancePrefs = serde_json::from_str(&json).unwrap();
+        assert_eq!(r.preset_folder, "/custom/presets");
+    }
 }
