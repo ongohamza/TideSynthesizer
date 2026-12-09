@@ -439,3 +439,27 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   (1-note 16-unison case + peak assertion + REQUIRE param matches); unison budget-scaling
   test; high-pitch HF-bandlimiting assertion. Dead warp.rs grids deferred to P4 (ruling).
   322/322 unit; all gates re-verified green.
+
+---
+
+## UPDATE — Serum 2 parity program P4: converter + browser
+
+- **Converter** (`src/patch/convert.rs`): Serum IR → Patch v2 best-effort (osc A/B/C,
+  pitch, WT pos+path, warp menu→mode, unison, filter 1, amp env, LFO 1, macros 0-3,
+  first 8 mod routes, FX chorus/delay/reverb, arp) + per-preset `coverage` notes for
+  every dropped feature (sub/noise, filter 2, envs 2-4, LFOs 2-10, macros 5-8, slots>8,
+  FX racks, voicing, sample/granular/spectral/multisample engines).
+- **626 factory bank** embedded (`assets/factory/serum2/bank.json`, 2 MB parameter data;
+  PROVENANCE.md: personal use, no Xfer audio embedded, runtime path resolution).
+  `generate_serum_bank` dev tool converts the whole corpus (0 parse fails).
+- **Runtime WT loading**: `Bank.name` → `Arc<str>`, `Bank::from_wt`, process-wide
+  `shared_banks()`/`shared_content()`, `Engine::with_shared_banks`; preset load resolves
+  Serum WT paths → appends runtime banks → sets osc indices; missing → seed fallback.
+- **Browser**: holds Patch v2, Serum folder categories (dynamic pills), tags, search,
+  coverage badges ('*' = partial); Serum Init sole init; legacy 13 retained for migration.
+- **Coverage report** (`docs/serum2-coverage-report.md`): 626 converted, 543 reference
+  wavetables; P5 modulation is the largest deferred group.
+- **Verification**: 327/327 unit + 3 ignored; gate 7/0/0; cpu_gate PASS; playback EXIT=0;
+  validators 36/0/8 + 35/0/9; GUI 40/40, 8/8, preset-menu 4/4, 4/4, 2/2, 2/2, input 0-FAIL;
+  protected_ipc 3/3; installer 12/12; RC binaries + SHA256SUMS + SOURCE_REVISION refreshed.
+  Original 30 host param IDs preserved. Next: P5 modulation.
