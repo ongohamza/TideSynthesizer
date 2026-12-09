@@ -1026,16 +1026,20 @@ impl Tide {
             joy_y: p.joy_y.value(),
             joy_xsrc: p.joy_xsrc.value() as u8,
             joy_ysrc: p.joy_ysrc.value() as u8,
-            routes: [
-                ModRouteSample { enabled: p.mod_en_0.value(), source: p.mod_src_0.value(), dest: p.mod_dst_0.value(), depth: p.mod_depth_0.value() },
-                ModRouteSample { enabled: p.mod_en_1.value(), source: p.mod_src_1.value(), dest: p.mod_dst_1.value(), depth: p.mod_depth_1.value() },
-                ModRouteSample { enabled: p.mod_en_2.value(), source: p.mod_src_2.value(), dest: p.mod_dst_2.value(), depth: p.mod_depth_2.value() },
-                ModRouteSample { enabled: p.mod_en_3.value(), source: p.mod_src_3.value(), dest: p.mod_dst_3.value(), depth: p.mod_depth_3.value() },
-                ModRouteSample { enabled: p.mod_en_4.value(), source: p.mod_src_4.value(), dest: p.mod_dst_4.value(), depth: p.mod_depth_4.value() },
-                ModRouteSample { enabled: p.mod_en_5.value(), source: p.mod_src_5.value(), dest: p.mod_dst_5.value(), depth: p.mod_depth_5.value() },
-                ModRouteSample { enabled: p.mod_en_6.value(), source: p.mod_src_6.value(), dest: p.mod_dst_6.value(), depth: p.mod_depth_6.value() },
-                ModRouteSample { enabled: p.mod_en_7.value(), source: p.mod_src_7.value(), dest: p.mod_dst_7.value(), depth: p.mod_depth_7.value() },
-            ],
+            routes: {
+                let mut r = [ModRouteSample::default(); 64];
+                r[0] = ModRouteSample { enabled: p.mod_en_0.value(), source: p.mod_src_0.value(), dest: p.mod_dst_0.value(), depth: p.mod_depth_0.value() };
+                r[1] = ModRouteSample { enabled: p.mod_en_1.value(), source: p.mod_src_1.value(), dest: p.mod_dst_1.value(), depth: p.mod_depth_1.value() };
+                r[2] = ModRouteSample { enabled: p.mod_en_2.value(), source: p.mod_src_2.value(), dest: p.mod_dst_2.value(), depth: p.mod_depth_2.value() };
+                r[3] = ModRouteSample { enabled: p.mod_en_3.value(), source: p.mod_src_3.value(), dest: p.mod_dst_3.value(), depth: p.mod_depth_3.value() };
+                r[4] = ModRouteSample { enabled: p.mod_en_4.value(), source: p.mod_src_4.value(), dest: p.mod_dst_4.value(), depth: p.mod_depth_4.value() };
+                r[5] = ModRouteSample { enabled: p.mod_en_5.value(), source: p.mod_src_5.value(), dest: p.mod_dst_5.value(), depth: p.mod_depth_5.value() };
+                r[6] = ModRouteSample { enabled: p.mod_en_6.value(), source: p.mod_src_6.value(), dest: p.mod_dst_6.value(), depth: p.mod_depth_6.value() };
+                r[7] = ModRouteSample { enabled: p.mod_en_7.value(), source: p.mod_src_7.value(), dest: p.mod_dst_7.value(), depth: p.mod_depth_7.value() };
+                // Rows 8-63 are filled by the engine from the RT-safe RenderPatch
+                // snapshot (module tree), not from per-sample doc access.
+                r
+            },
         }
     }
     fn event(&mut self, event: NoteEvent<()>) {

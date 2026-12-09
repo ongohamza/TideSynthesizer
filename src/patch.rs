@@ -249,7 +249,7 @@ impl Patch {
         }
         self.params.sanitize();
         for r in self.routes.iter_mut() {
-            if r.source > 5 || r.dest > 19 {
+            if r.source >= crate::engine::modmatrix::MOD_SOURCE_COUNT || r.dest > 19 {
                 return Err("invalid route source/dest".into());
             }
             if !r.depth.is_finite() || r.depth < -1. || r.depth > 1. {
@@ -347,15 +347,56 @@ pub struct ContentRefs {
     pub sfz: Vec<String>,
 }
 
-/// Extensible Serum-style module tree. Empty scaffolding in P2a; phases P3+
-/// add typed module fields (serde-default keeps older v2 documents parseable).
+/// P5: one curved envelope (ENV2-4; ENV1 is the amp envelope host params).
+/// Times in seconds; curve is the stage tension (-1..1, 0 = linear).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvParams {
+    pub attack: f32,
+    pub decay: f32,
+    pub sustain: f32,
+    pub release: f32,
+    pub curve: f32,
+}
+impl Default for EnvParams {
+    fn default() -> Self { Self { attack: 0.001, decay: 0.1, sustain: 1.0, release: 0.1, curve: 0.0 } }
+}
+
+/// P5: one LFO (LFO2-10; LFO1 is the host-param LFO). rate Hz when unsynced;
+/// div indexes the sync ladder when synced; mode 0=Free 1=Trig 2=Env.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LfoParams {
+    pub rate: f32,
+    pub sync: bool,
+    pub div: u8,
+    pub shape: u8,
+    pub tension: f32,
+    pub mode: u8,
+    pub phase: f32,
+}
+impl Default for LfoParams {
+    fn default() -> Self { Self { rate: 1.0, sync: false, div: 0, shape: 0, tension: 0.5, mode: 0, phase: 0.0 } }
+}
+
+/// Extensible Serum-style module tree. P5 adds the deep modulation modules:
+/// matrix rows 8-63 (rows 0-7 are host-param-backed), 4 curved envelopes and
+/// 10 LFOs. serde-default keeps older v2 documents parseable.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct ModuleTree {}
+pub struct ModuleTree {
+    /// Matrix rows 8..63 (up to 56 extra slots beyond the 8 host-param rows).
+    /// Vec (not a fixed array) so serde/Default derive cleanly; patch-state only.
+    pub routes_extra: Vec<Route>,
+    pub envs: [EnvParams; 4],
+    pub lfos: [LfoParams; 10],
+}
 
 impl ModuleTree {
     pub fn is_empty(&self) -> bool {
-        true
+        !self.routes_extra.iter().any(|r| r.enabled)
+            && self.envs == [EnvParams::default(); 4]
+            && self.lfos == [LfoParams::default(); 10]
     }
 }
 

@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
-use crate::patch::{ContentRefs, PatchV2, SEED_BANK};
+use crate::patch::{ContentRefs, EnvParams, LfoParams, PatchV2, Route, SEED_BANK};
 
 /// RT-safe immutable snapshot slot. Writers `store()` off-RT; readers `load()`
 /// lock-free on the audio thread.
@@ -112,6 +112,21 @@ pub struct RenderPatch {
     pub bank_id: String,
     /// Runtime content path references (P2b registry resolves them).
     pub content: ContentRefs,
+    /// P5: matrix rows 8..63 (rows 0-7 are host-param-backed).
+    pub routes_extra: [Route; 56],
+    /// P5: four curved envelopes (ENV1 is the amp envelope host params).
+    pub envs: [EnvParams; 4],
+    /// P5: ten LFOs (LFO1 is the host-param LFO).
+    pub lfos: [LfoParams; 10],
+}
+
+/// Copy up to 56 extra matrix routes from a patch-state Vec into a fixed array.
+fn extra_routes(v: &[Route]) -> [Route; 56] {
+    let mut a = [Route::default(); 56];
+    for (i, r) in v.iter().take(56).enumerate() {
+        a[i] = *r;
+    }
+    a
 }
 
 impl Default for RenderPatch {
@@ -121,6 +136,9 @@ impl Default for RenderPatch {
             lfo_curve: Arc::from([]),
             bank_id: SEED_BANK.into(),
             content: ContentRefs::default(),
+            routes_extra: [Route::default(); 56],
+            envs: [EnvParams::default(); 4],
+            lfos: [LfoParams::default(); 10],
         }
     }
 }
@@ -133,6 +151,9 @@ impl RenderPatch {
             lfo_curve: Arc::from(p.lfo_curve.as_slice()),
             bank_id: p.bank_id.clone(),
             content: p.content.clone(),
+            routes_extra: extra_routes(&p.modules.routes_extra),
+            envs: p.modules.envs,
+            lfos: p.modules.lfos,
         })
     }
 
@@ -143,6 +164,9 @@ impl RenderPatch {
             lfo_curve: Arc::from(d.lfo_curve.as_slice()),
             bank_id: d.bank_id.clone(),
             content: d.content.clone(),
+            routes_extra: extra_routes(&d.modules.routes_extra),
+            envs: d.modules.envs,
+            lfos: d.modules.lfos,
         })
     }
 }

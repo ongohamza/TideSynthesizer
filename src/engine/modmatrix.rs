@@ -22,6 +22,63 @@ pub enum ModSource {
     Texture,
     #[id = "modwheel"]
     ModWheel,
+    // P5: Serum-parity sources (appended; original six ids preserved).
+    #[id = "env1"]
+    Env1,
+    #[id = "env2"]
+    Env2,
+    #[id = "env3"]
+    Env3,
+    #[id = "env4"]
+    Env4,
+    #[id = "lfo2"]
+    Lfo2,
+    #[id = "lfo3"]
+    Lfo3,
+    #[id = "lfo4"]
+    Lfo4,
+    #[id = "lfo5"]
+    Lfo5,
+    #[id = "lfo6"]
+    Lfo6,
+    #[id = "lfo7"]
+    Lfo7,
+    #[id = "lfo8"]
+    Lfo8,
+    #[id = "lfo9"]
+    Lfo9,
+    #[id = "lfo10"]
+    Lfo10,
+    #[id = "macro5"]
+    Macro5,
+    #[id = "macro6"]
+    Macro6,
+    #[id = "macro7"]
+    Macro7,
+    #[id = "macro8"]
+    Macro8,
+    #[id = "note"]
+    Note,
+    #[id = "velocity"]
+    Velocity,
+    #[id = "aftertouch"]
+    Aftertouch,
+    #[id = "random"]
+    Random,
+}
+
+/// Number of typed modulation sources (validation bound).
+pub const MOD_SOURCE_COUNT: u8 = 27;
+/// Number of typed modulation destinations (validation bound).
+pub const MOD_DEST_COUNT: u8 = 20;
+
+/// Safe u8-index -> typed source (clamped; used for patch-state matrix rows).
+pub fn source_from_index(i: u8) -> ModSource {
+    ModSource::from_index((i as usize).min(MOD_SOURCE_COUNT as usize - 1))
+}
+/// Safe u8-index -> typed destination (clamped).
+pub fn dest_from_index(i: u8) -> ModDest {
+    ModDest::from_index((i as usize).min(MOD_DEST_COUNT as usize - 1))
 }
 
 /// Matrix modulation destinations (typed, stable serialized ids). Discrete
@@ -113,12 +170,31 @@ impl Default for ModRouteSample {
 /// Base + macro + wheel inputs needed to evaluate sources and fixed macro routes.
 #[derive(Debug, Clone, Copy)]
 pub struct ModInputs {
-    pub lfo: f32,          // bipolar -1..1
-    pub macro_motion: f32, // 0..1
-    pub macro_tone: f32,
-    pub macro_space: f32,
-    pub macro_texture: f32,
+    pub lfo: f32,          // bipolar -1..1 (LFO1)
+    pub macro_motion: f32, // 0..1 (Macro1)
+    pub macro_tone: f32,   // Macro2
+    pub macro_space: f32,  // Macro3
+    pub macro_texture: f32,// Macro4
     pub mod_wheel: f32,    // 0..1 transient
+    // P5: Serum-parity source values.
+    pub lfos: [f32; 10],   // LFO1-10 bipolar -1..1 (lfos[0] == lfo)
+    pub envs: [f32; 4],    // ENV1-4 unipolar 0..1
+    pub macros5_8: [f32; 4], // Macro5-8 0..1
+    pub note: f32,         // keytrack 0..1
+    pub velocity: f32,     // 0..1
+    pub aftertouch: f32,   // 0..1
+    pub random: f32,       // 0..1 per-note random
+}
+
+impl Default for ModInputs {
+    fn default() -> Self {
+        Self {
+            lfo: 0.0, macro_motion: 0.0, macro_tone: 0.0, macro_space: 0.0,
+            macro_texture: 0.0, mod_wheel: 0.0,
+            lfos: [0.0; 10], envs: [0.0; 4], macros5_8: [0.0; 4],
+            note: 0.0, velocity: 0.0, aftertouch: 0.0, random: 0.0,
+        }
+    }
 }
 
 impl ModInputs {
@@ -133,6 +209,27 @@ impl ModInputs {
             ModSource::Space => self.macro_space,
             ModSource::Texture => self.macro_texture,
             ModSource::ModWheel => self.mod_wheel,
+            ModSource::Env1 => self.envs[0],
+            ModSource::Env2 => self.envs[1],
+            ModSource::Env3 => self.envs[2],
+            ModSource::Env4 => self.envs[3],
+            ModSource::Lfo2 => self.lfos[1],
+            ModSource::Lfo3 => self.lfos[2],
+            ModSource::Lfo4 => self.lfos[3],
+            ModSource::Lfo5 => self.lfos[4],
+            ModSource::Lfo6 => self.lfos[5],
+            ModSource::Lfo7 => self.lfos[6],
+            ModSource::Lfo8 => self.lfos[7],
+            ModSource::Lfo9 => self.lfos[8],
+            ModSource::Lfo10 => self.lfos[9],
+            ModSource::Macro5 => self.macros5_8[0],
+            ModSource::Macro6 => self.macros5_8[1],
+            ModSource::Macro7 => self.macros5_8[2],
+            ModSource::Macro8 => self.macros5_8[3],
+            ModSource::Note => self.note,
+            ModSource::Velocity => self.velocity,
+            ModSource::Aftertouch => self.aftertouch,
+            ModSource::Random => self.random,
         }
     }
 }
@@ -213,10 +310,36 @@ mod tests {
 
     #[test]
     fn motion_eff_clamps_and_wheel_adds() {
-        let mut mi = ModInputs { lfo: 0.0, macro_motion: 0.8, macro_tone: 0.0, macro_space: 0.0, macro_texture: 0.0, mod_wheel: 0.6 };
+        let mut mi = ModInputs { macro_motion: 0.8, mod_wheel: 0.6, ..Default::default() };
         assert!((mi.motion_eff() - 1.0).abs() < 1e-6); // 0.8+0.3 clamped to 1
         mi.macro_motion = 0.2; mi.mod_wheel = 0.0;
         assert!((mi.motion_eff() - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn expanded_sources_map_to_values() {
+        let mut mi = ModInputs::default();
+        mi.envs = [0.1, 0.2, 0.3, 0.4];
+        mi.lfos = [0.0, -0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9];
+        mi.macros5_8 = [0.6, 0.7, 0.8, 0.9];
+        mi.note = 0.5; mi.velocity = 0.25; mi.aftertouch = 0.75; mi.random = 0.33;
+        assert!((mi.source_value(ModSource::Env1) - 0.1).abs() < 1e-6);
+        assert!((mi.source_value(ModSource::Env4) - 0.4).abs() < 1e-6);
+        assert!((mi.source_value(ModSource::Lfo2) + 0.5).abs() < 1e-6);
+        assert!((mi.source_value(ModSource::Lfo10) - 0.9).abs() < 1e-6);
+        assert!((mi.source_value(ModSource::Macro5) - 0.6).abs() < 1e-6);
+        assert!((mi.source_value(ModSource::Macro8) - 0.9).abs() < 1e-6);
+        assert!((mi.source_value(ModSource::Note) - 0.5).abs() < 1e-6);
+        assert!((mi.source_value(ModSource::Velocity) - 0.25).abs() < 1e-6);
+        assert!((mi.source_value(ModSource::Aftertouch) - 0.75).abs() < 1e-6);
+        assert!((mi.source_value(ModSource::Random) - 0.33).abs() < 1e-6);
+    }
+
+    #[test]
+    fn source_count_matches_enum() {
+        // 6 legacy + 4 env + 9 lfo + 4 macro + 4 perf = 27
+        assert_eq!(MOD_SOURCE_COUNT, 27);
+        assert!((ModSource::Random as u8) < MOD_SOURCE_COUNT);
     }
 
     #[test]

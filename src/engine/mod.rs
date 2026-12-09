@@ -115,7 +115,7 @@ pub struct SampleControls {
     pub joy_y: f32,
     pub joy_xsrc: u8,
     pub joy_ysrc: u8,
-    pub routes: [ModRouteSample; 8],
+    pub routes: [ModRouteSample; 64],
 }
 
 impl SampleControls {
@@ -133,7 +133,7 @@ impl SampleControls {
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2.,
             arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
-            routes: [ModRouteSample::default(); 8],
+            routes: [ModRouteSample::default(); 64],
         }
     }
     /// Neutral legacy gate: Decay=0 and Sustain=1 selects the original
@@ -157,7 +157,7 @@ impl Default for SampleControls {
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
-            routes: [ModRouteSample::default(); 8],
+            routes: [ModRouteSample::default(); 64],
         }
     }
 }
@@ -233,7 +233,7 @@ pub struct Engine {
     pub ui_held: HeldBits,
     pub host_held: HeldBits,
     /// Smoothed per-row matrix offset in destination domain (~5ms bounded).
-    mod_offset: [f32; 8],
+    mod_offset: [f32; 64],
     /// Latched macro_space for note-release multiplier (SPACE release x4^space).
     macro_space_latched: f32,
     /// Per-channel pitch bend target/smoothed, normalized [-1,1] (host persists).
@@ -283,7 +283,7 @@ impl Engine {
             reverb: crate::effects::Reverb::new(rate),
             ui_held: [0; 2],
             host_held: [0; 2],
-            mod_offset: [0.0; 8],
+            mod_offset: [0.0; 64],
             macro_space_latched: 0.0,
             bend_target: [0.0; 16],
             bend: [0.0; 16],
@@ -391,7 +391,7 @@ impl Engine {
         self.reverb.reset();
         self.ui_held = [0; 2];
         self.host_held = [0; 2];
-        self.mod_offset = [0.0; 8];
+        self.mod_offset = [0.0; 64];
         self.macro_space_latched = 0.0;
         self.bend_target = [0.0; 16];
         self.bend = [0.0; 16];
@@ -646,7 +646,8 @@ impl Engine {
         // Resolve tempo: host transport (sc.tempo > 0) or the immutable patch
         // fallback. Narrow-scope slot load: extract the Copy value; the Arc clone
         // drops immediately (never the last ref -> no RT dealloc).
-        let tempo_fb = self.patch.load().tempo_fallback;
+        let rp = self.patch.load();
+        let tempo_fb = rp.tempo_fallback;
         let tempo = if sc.tempo > 0.0 { sc.tempo } else { tempo_fb };
         // ENV power off => fixed 2ms attack / 20ms release gate (cannot stick).
         let (env_attack_ms, env_decay_ms, env_sustain, env_release_ms) = if sc.env_on {
@@ -701,6 +702,12 @@ impl Engine {
             macro_space: sc.macro_space,
             macro_texture: sc.macro_texture,
             mod_wheel: self.mod_wheel,
+            lfos: {
+                let mut l = [0.0; 10];
+                l[0] = lfo_output;
+                l
+            },
+            ..Default::default()
         };
         let motion_eff = mi.motion_eff();
         // Motion stays audible even with the LFO off: fall back to an internal
@@ -718,9 +725,21 @@ impl Engine {
         }
         let mod_ramp = 1.0 - (-1.0 / (self.rate * 0.005)).exp();
         let mut ms = MatrixSum::default();
-        for i in 0..8 {
-            let r = &sc.routes[i];
-            let target = if r.enabled && modmatrix::validate_route(r) {
+        for i in 0..64 {
+            // Rows 0-7 are host-param-backed (sc); rows 8-63 come from the
+            // RT-safe module-tree snapshot (rp).
+            let r = if i < 8 {
+                sc.routes[i]
+            } else {
+                let e = rp.routes_extra[i - 8];
+                ModRouteSample {
+                    enabled: e.enabled,
+                    source: modmatrix::source_from_index(e.source),
+                    dest: modmatrix::dest_from_index(e.dest),
+                    depth: e.depth,
+                }
+            };
+            let target = if r.enabled && modmatrix::validate_route(&r) {
                 r.depth * mi.source_value(r.source) * r.dest.max_offset()
             } else {
                 0.0
@@ -892,7 +911,7 @@ mod tests {
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
-            routes: [ModRouteSample::default(); 8],
+            routes: [ModRouteSample::default(); 64],
         }
     }
 
@@ -1068,7 +1087,7 @@ mod rt_tests {
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
-            routes: [ModRouteSample::default(); 8],
+            routes: [ModRouteSample::default(); 64],
         };
         crate::rt_guard::arm();
         for _ in 0..4096 { let _ = e.process_sample(&sc)[0]; }
@@ -1095,7 +1114,7 @@ mod render_patch_tests {
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
-            routes: [ModRouteSample::default(); 8],
+            routes: [ModRouteSample::default(); 64],
         }
     }
 
@@ -1315,7 +1334,7 @@ mod osc_tests {
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
-            routes: [ModRouteSample::default(); 8],
+            routes: [ModRouteSample::default(); 64],
         }
     }
     fn render(e: &mut Engine, c: &SampleControls, n: usize) -> Vec<f32> {
@@ -1394,7 +1413,7 @@ mod unison_tests {
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
-            routes: [ModRouteSample::default(); 8],
+            routes: [ModRouteSample::default(); 64],
         }
     }
     #[test]
@@ -1527,6 +1546,19 @@ mod prompt13_tests {
         sc.routes[0].depth = -1.0;
         let n = hf_energy(&mut en, &sc, 4000);
         assert!((p - n).abs() > 1e-4, "signed depth extrema must differ");
+    }
+
+    #[test]
+    fn module_tree_row8_modulates_cutoff() {
+        let mut ep = engine(); let mut en = engine();
+        let mut rp = render_patch::RenderPatch::default();
+        rp.routes_extra[0] = crate::patch::Route { enabled: true, source: 0, dest: 6, depth: 1.0 };
+        ep.set_render_patch(std::sync::Arc::new(rp));
+        let mut sc = SampleControls::default();
+        sc.lfo_on = true; sc.lfo_hz = 3.; sc.filter_mode = FilterMode::LP12; sc.cutoff = 1200.;
+        let p = hf_energy(&mut ep, &sc, 4000);
+        let n = hf_energy(&mut en, &sc, 4000); // en: default snapshot, row 8 disabled
+        assert!((p - n).abs() > 1e-4, "row 8 from the module tree must modulate cutoff");
     }
 
     #[test]
