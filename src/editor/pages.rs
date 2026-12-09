@@ -57,10 +57,10 @@ fn bank_selector(p: &Palette, controls: &Controls, which: char) -> Element<'stat
     let p = *p;
     let pre = match which { 'A' => "a", 'B' => "b", 'C' => "c", _ => "d" };
     let idx = match which { 'A' => controls.a_bank.value(), 'B' => controls.b_bank.value(), 'C' => controls.c_bank.value(), _ => controls.d_bank.value() } as usize;
-    let reg = crate::engine::wavetables::registry();
-    let name = reg.get(idx).map(|b| b.name).unwrap_or("—");
+    let reg = crate::engine::wavetables::shared_banks().load();
+    let name = reg.get(idx).map(|b| b.name.to_string()).unwrap_or_else(|| "—".to_string());
     let pid = format!("{pre}_bank");
-    let btn = button(container(mono(name.to_string(), p.font_small as u32, p.display_text))
+    let btn = button(container(mono(name, p.font_small as u32, p.display_text))
         .padding([3, 8]).style(move |_| widgets::box_style(p.display, p.border, p.control_radius)))
         .padding(0).style(|_, _| button::Style::default())
         .on_press(Message::ParamGestureById(pid, super::GestureAction::Step(1)));

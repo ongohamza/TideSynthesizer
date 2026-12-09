@@ -401,4 +401,48 @@ mod tests {
         assert!(!p.params.a_on);
         assert!(p.coverage.join("|").contains("kOsc_Sample"));
     }
+
+    /// Dev tool: convert the entire local Serum factory corpus to the embedded
+    /// Tide bank. Run: TIDE_BUILD_BANK=1 TIDE_SERUM_ROOT=… cargo test … -- --ignored generate_serum_bank
+    #[test]
+    #[ignore]
+    fn generate_serum_bank() {
+        if std::env::var("TIDE_BUILD_BANK").is_err() {
+            eprintln!("set TIDE_BUILD_BANK=1 to generate");
+            return;
+        }
+        let root = std::env::var("TIDE_SERUM_ROOT").expect("TIDE_SERUM_ROOT");
+        let factory = std::path::Path::new(&root).join("Presets").join("Factory");
+        let mut presets: Vec<PatchV2> = Vec::new();
+        let mut stack = vec![factory.clone()];
+        let mut fails = 0;
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().map(|x| x == "SerumPreset").unwrap_or(false) {
+                    let bytes = std::fs::read(&path).unwrap();
+                    match crate::serum::parse(&bytes) {
+                        Ok(sp) => {
+                            let rel = path.strip_prefix(&factory).unwrap();
+                            let category = rel.components().next()
+                                .map(|c| c.as_os_str().to_string_lossy().to_string())
+                                .unwrap_or_else(|| "Factory".into());
+                            presets.push(serum_to_patchv2(&sp, &category));
+                        }
+                        Err(_) => fails += 1,
+                    }
+                }
+            }
+        }
+        presets.sort_by(|a, b| a.name.cmp(&b.name));
+        let bank = serde_json::json!({ "bank_id": "serum2-factory", "presets": presets });
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/factory/serum2/bank.json");
+        std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+        std::fs::write(&out, serde_json::to_string(&bank).unwrap()).unwrap();
+        eprintln!("wrote {} presets ({} parse fails) to {}", presets.len(), fails, out.display());
+        assert_eq!(fails, 0);
+        assert!(presets.len() >= 600);
+    }
 }

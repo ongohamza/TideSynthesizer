@@ -260,7 +260,7 @@ pub struct Engine {
 impl Engine {
     pub fn new(tables: Arc<[[f32; N]]>, warp: Arc<warp::WarpTables>, rate: f32) -> Self {
         let banks = Arc::new(wavetables::BankRegistry::new(Arc::new(vec![wavetables::Bank {
-            name: "Seed",
+            name: Arc::from("Seed"),
             mipmaps: mipmap::Mipmaps::build(&tables),
             frames: tables.clone(),
             warp: warp.clone(),
@@ -338,6 +338,17 @@ impl Engine {
         let (t, w) = (banks[0].frames.clone(), banks[0].warp.clone());
         let mut e = Self::new(t, w, rate);
         e.banks = Arc::new(wavetables::BankRegistry::new(banks));
+        e
+    }
+
+    /// Construct using the process-wide shared bank registry (production): the
+    /// GUI/state writer appends runtime Serum tables to the same registry.
+    pub fn with_shared_banks(rate: f32) -> Self {
+        let shared = wavetables::shared_banks();
+        let banks = shared.load();
+        let (t, w) = (banks[0].frames.clone(), banks[0].warp.clone());
+        let mut e = Self::new(t, w, rate);
+        e.banks = shared;
         e
     }
 
@@ -1250,7 +1261,7 @@ mod mipmap_render_tests {
     #[test]
     fn high_pitch_saw_bandlimited_not_sine() {
         let reg = wavetables::registry();
-        let saw_idx = reg.iter().position(|b| b.name == "Saw").unwrap() as u8;
+        let saw_idx = reg.iter().position(|b| b.name.as_ref() == "Saw").unwrap() as u8;
         let mut e = Engine::with_banks(reg, 48000.0);
         let mut sc = SampleControls::neutral();
         sc.level = 1.0;

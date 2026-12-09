@@ -13,7 +13,7 @@ use std::sync::Mutex;
 
 #[derive(Clone)]
 pub struct Bank {
-    pub name: &'static str,
+    pub name: Arc<str>,
     pub frames: Arc<[[f32; N]]>,
     pub warp: Arc<WarpTables>,
     pub mipmaps: Arc<super::mipmap::Mipmaps>,
@@ -61,12 +61,31 @@ impl BankRegistry {
 
     /// Off-RT name lookup (index into the current list).
     pub fn index_of(&self, name: &str) -> Option<usize> {
-        self.load().iter().position(|b| b.name == name)
+        self.load().iter().position(|b| b.name.as_ref() == name)
     }
 
     pub fn len(&self) -> usize {
         self.load().len()
     }
+}
+
+impl Bank {
+    /// Build a runtime bank from a loaded wavetable (off-RT). Reuses the shared
+    /// seed warp grid (the per-bank warp grid is unused by DSP; mipmaps carry the
+    /// bandlimiting) to avoid a costly per-table grid build.
+    pub fn from_wt(name: Arc<str>, wt: &super::content::WtTable) -> Bank {
+        let frames: Arc<[[f32; N]]> = Arc::from(wt.frames.clone().into_boxed_slice());
+        let mipmaps = super::mipmap::Mipmaps::build(&frames);
+        Bank { name, frames, warp: super::assets::warp_grid(), mipmaps }
+    }
+}
+
+static SHARED_BANKS: OnceLock<Arc<BankRegistry>> = OnceLock::new();
+
+/// Process-wide shared bank registry (legacy banks + runtime Serum tables).
+/// Engines read it; the GUI/state writer appends Serum tables off-RT.
+pub fn shared_banks() -> Arc<BankRegistry> {
+    SHARED_BANKS.get_or_init(|| Arc::new(BankRegistry::new(registry()))).clone()
 }
 
 /// Procedural single-cycle shapes.
@@ -123,7 +142,7 @@ macro_rules! imported {
         let frames: Arc<[[f32; N]]> = Arc::from(frames_from_raw(include_bytes!($path)).into_boxed_slice());
         let w = warp::build(&frames);
         let mipmaps = super::mipmap::Mipmaps::build(&frames);
-        Bank { name: $name, frames, warp: w, mipmaps }
+        Bank { name: Arc::from($name), frames, warp: w, mipmaps }
     }};
 }
 
@@ -137,7 +156,7 @@ pub fn registry() -> Arc<Vec<Bank>> {
             // index 0 = original seed morph bank (neutral compatibility)
             let seed_frames = super::assets::tables();
             let seed_mips = super::mipmap::Mipmaps::build(&seed_frames);
-            v.push(Bank { name: "Tide Original", frames: seed_frames, warp: super::assets::warp_grid(), mipmaps: seed_mips });
+            v.push(Bank { name: Arc::from("Tide Original"), frames: seed_frames, warp: super::assets::warp_grid(), mipmaps: seed_mips });
             for (kind, name) in [
                 (0u8, "Sine"),
                 (1, "Saw"),
@@ -149,7 +168,7 @@ pub fn registry() -> Arc<Vec<Bank>> {
                 let frames: Arc<[[f32; N]]> = Arc::from(vec![procedural(kind)].into_boxed_slice());
                 let w = warp::build(&frames);
                 let mipmaps = super::mipmap::Mipmaps::build(&frames);
-                v.push(Bank { name, frames, warp: w, mipmaps });
+                v.push(Bank { name: Arc::from(name), frames, warp: w, mipmaps });
             }
             v.push(imported!("Basic Waves", "../../assets/wavetables/pig_basic_waves.raw"));
             v.push(imported!("Rounded Saw", "../../assets/wavetables/pig_rounded_saw.raw"));
@@ -255,10 +274,10 @@ mod tests {
     fn registry_has_procedural_and_imported() {
         let r = registry();
         assert!(r.len() >= 16);
-        assert_eq!(r[0].name, "Tide Original");
-        assert_eq!(r[1].name, "Sine");
-        assert_eq!(r[2].name, "Saw");
-        assert!(r.iter().any(|b| b.name == "Basic Waves"));
+        assert_eq!(r[0].name.as_ref(), "Tide Original");
+        assert_eq!(r[1].name.as_ref(), "Sine");
+        assert_eq!(r[2].name.as_ref(), "Saw");
+        assert!(r.iter().any(|b| b.name.as_ref() == "Basic Waves"));
         for b in r.iter() {
             assert!(!b.frames.is_empty());
             for f in b.frames.iter() {
@@ -328,8 +347,8 @@ mod bank_render_tests {
     #[test]
     fn bank_selection_changes_waveform() {
         let reg = registry();
-        let sine_idx = reg.iter().position(|b| b.name == "Sine").unwrap() as u8;
-        let saw_idx = reg.iter().position(|b| b.name == "Saw").unwrap() as u8;
+        let sine_idx = reg.iter().position(|b| b.name.as_ref() == "Sine").unwrap() as u8;
+        let saw_idx = reg.iter().position(|b| b.name.as_ref() == "Saw").unwrap() as u8;
         let mut e0 = Engine::with_banks(reg.clone(), 48000.0);
         let mut e1 = Engine::with_banks(reg, 48000.0);
         let mut s = SampleControls::neutral();
@@ -355,7 +374,7 @@ mod registry_tests {
         let frames: Arc<[[f32; N]]> = Arc::from(vec![procedural(1)].into_boxed_slice());
         let warp = warp::build(&frames);
         let mipmaps = crate::engine::mipmap::Mipmaps::build(&frames);
-        Bank { name, frames, warp, mipmaps }
+        Bank { name: Arc::from(name), frames, warp, mipmaps }
     }
 
     #[test]

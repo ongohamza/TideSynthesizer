@@ -136,7 +136,7 @@ pub enum PresetAction {
     Next,
     Favorite,
     Select(String),
-    Category(crate::patch::Category),
+    Category(String),
     Search(String),
     Save,
 }
@@ -910,23 +910,51 @@ impl Panel {
 
     fn load_preset_by_id(&mut self, id: &str) {
         if let Some(patch) = self.browser.presets.iter().find(|p| p.id == id).cloned() {
-            self.apply_patch_scalars(&patch);
-            // Rebuild + swap the immutable engine snapshot off-RT (non-param
-            // state: curve/bank/tempo/content). Param façade glides via the queue.
-            self.controls.patch_state.set_doc(crate::patch::PatchDoc::from_v1(&patch));
-            self.perf.set_bank(if patch.bank_id == crate::patch::TUNED_BANK { 1 } else { 0 });
+            let mut v1 = patch.to_v1();
+            // Resolve Serum wavetable paths to runtime bank indices (off-RT).
+            // Missing tables fall back to bank 0 (the coverage badge notes it).
+            let reg = crate::engine::wavetables::shared_banks();
+            let content = crate::engine::content::shared_content();
+            let mut bank_idx = [0u8; 4];
+            for i in 0..4 {
+                if patch.osc_wt[i].is_empty() { continue; }
+                if let Ok(wt) = content.resolve_wt(&patch.osc_wt[i]) {
+                    let name: std::sync::Arc<str> = std::sync::Arc::from(patch.osc_wt[i].as_str());
+                    let idx = reg.index_of(&name).unwrap_or_else(|| {
+                        reg.append(vec![crate::engine::wavetables::Bank::from_wt(name.clone(), &wt)]);
+                        reg.len() - 1
+                    });
+                    bank_idx[i] = idx.min(255) as u8;
+                }
+            }
+            v1.osc_c.bank = bank_idx[2];
+            v1.osc_d.bank = bank_idx[3];
+            self.apply_patch_scalars(&v1);
+            self.set_param_plain("a_bank", bank_idx[0] as f32);
+            self.set_param_plain("b_bank", bank_idx[1] as f32);
+            // Rebuild + swap the immutable engine snapshot off-RT (non-param state).
+            self.controls.patch_state.set_doc(crate::patch::PatchDoc::from_v2(&patch));
+            self.perf.set_bank(0);
             self.browser.current_id = Some(id.into());
             self.browser.clear_dirty();
         }
     }
 
-    /// Capture the live controls into a patch (for Save).
-    fn capture_current_patch(&self) -> crate::patch::Patch {
+    /// Set one host param by ID through the boundary (plain value).
+    fn set_param_plain(&mut self, id: &str, plain: f32) {
+        if let Some(ptr) = self.resolve_ptr(id) {
+            let norm = unsafe { ptr.preview_normalized(plain) };
+            self.boundary.begin(id);
+            self.boundary.set_normalized(id, norm);
+            self.boundary.end(id);
+        }
+    }
+
+    /// Capture the live controls into a v2 patch (for Save).
+    fn capture_current_patch(&self) -> crate::patch::PatchV2 {
         let mut patch = crate::patch::Patch::default();
         patch.id = "user".into();
         patch.name = "User".into();
-        // read scalar params via ParamPtr into the patch params map is handled by
-        // the plugin-side capture; here we snapshot the sound params we can read.
         let sp = &mut patch.params;
         let map = self.controls.param_map();
         let get = |id: &str| -> f32 {
@@ -948,10 +976,18 @@ impl Panel {
         sp.reverb_size = get("reverb_size"); sp.reverb_damp = get("reverb_damp"); sp.reverb_mix = get("reverb_mix");
         sp.macro_motion = get("macro_motion"); sp.macro_tone = get("macro_tone");
         sp.macro_space = get("macro_space"); sp.macro_texture = get("macro_texture");
-        // Merge the persisted non-param document (curve/bank/tempo) so Save does
-        // not silently drop them. Content/modules ride in host state (P4 browser).
         self.controls.patch_state.doc().apply_to_v1(&mut patch);
-        patch
+        let mut v2 = crate::patch::PatchV2::from_v1(&patch);
+        let doc = self.controls.patch_state.doc();
+        v2.content = doc.content;
+        v2.modules = doc.modules;
+        if let Some(cur) = self.browser.current() {
+            v2.osc_wt = cur.osc_wt.clone();
+            v2.category = cur.category.clone();
+            v2.coverage = cur.coverage.clone();
+            v2.author = cur.author.clone();
+        }
+        v2
     }
 
     /// Apply a patch's scalar base values through the host boundary (one coherent

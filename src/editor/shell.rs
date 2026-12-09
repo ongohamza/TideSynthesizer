@@ -168,20 +168,15 @@ pub fn nav(p: &Palette, ui: &UiState) -> Element<'static, Message> {
         .into()
 }
 
-/// Category pills for the preset browser (presentation-only).
+/// Category pills for the preset browser (Serum folder categories; "" = All).
 fn browser_categories(p: &Palette, vertical: bool, browser: &crate::patch::Browser) -> Element<'static, Message> {
-    use crate::patch::Category;
-    let cats = [
-        (Category::All, "All Sounds"),
-        (Category::Pads, "Pads"),
-        (Category::Keys, "Keys"),
-        (Category::Bass, "Bass"),
-        (Category::Leads, "Leads"),
-        (Category::Textures, "Textures"),
-    ];
+    let mut cats: Vec<(String, String)> = vec![(String::new(), "All".to_string())];
+    for c in browser.categories() {
+        cats.push((c.clone(), c));
+    }
     let rows: Vec<Element<'static, Message>> = cats
         .iter()
-        .map(|(c, label)| pill(p, label, *c == browser.category, Message::Preset(super::PresetAction::Category(*c))))
+        .map(|(c, label)| pill(p, label, *c == browser.category, Message::Preset(super::PresetAction::Category(c.clone()))))
         .collect();
     if vertical { column(rows).spacing(4).into() } else { row(rows).spacing(4).into() }
 }
@@ -192,7 +187,9 @@ fn browser_preset_list(p: &Palette, vertical: bool, browser: &crate::patch::Brow
     let rows: Vec<Element<'static, Message>> = list.iter().map(|patch| {
         let active = browser.current_id.as_deref() == Some(patch.id.as_str());
         let fav = browser.is_favorite(&patch.id);
-        let label = format!("{}{}", if fav { "★ " } else { "" }, patch.name);
+        // Coverage badge: '*' marks presets with dropped/approximated features.
+        let badge = if patch.coverage.is_empty() { "" } else { " *" };
+        let label = format!("{}{}{}", if fav { "★ " } else { "" }, patch.name, badge);
         let id = patch.id.clone();
         let el = container(body(label, 12, if active { p.selection_text } else { p.display_text }))
             .padding([3, 10])

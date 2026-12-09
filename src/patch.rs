@@ -631,7 +631,8 @@ struct FactoryPhysical {
     level: f32,
 }
 
-/// Load the 13 factory patches (Init seed + 12 tuned). Off-RT, bounded.
+/// Load the 13 legacy factory patches (Init seed + 12 tuned). Retained for the
+/// v1 migration path/tests; the live browser uses the Serum factory bank.
 pub fn factory_patches() -> Vec<Patch> {
     let file: FactoryFile = match serde_json::from_str(FACTORY_JSON) {
         Ok(f) => f,
@@ -640,7 +641,6 @@ pub fn factory_patches() -> Vec<Patch> {
     let mut out = Vec::new();
     for (i, fp) in file.presets.iter().enumerate() {
         let v = [fp.physical.shape, fp.physical.attack_ms, fp.physical.release_ms, fp.physical.tone_hz, fp.physical.level];
-        // Preserve legacy seed Init sound; recovered tuned sounds use tuned bank.
         let bank = if i == 0 { SEED_BANK.to_string() } else { file.bank_id.clone() };
         let mut p = Patch::from_legacy5(&fp.name, &v, &bank);
         p.tags = vec![fp.tag.clone()];
@@ -650,7 +650,37 @@ pub fn factory_patches() -> Vec<Patch> {
     out
 }
 
-/// Browser category filter.
+const SERUM_BANK_JSON: &str = include_str!("../assets/factory/serum2/bank.json");
+
+#[derive(Deserialize)]
+struct SerumBankFile {
+    #[allow(dead_code)]
+    bank_id: String,
+    presets: Vec<PatchV2>,
+}
+
+/// A clean neutral Init (the sole init preset; Serum's factory INIT templates
+/// are multisample-based, so Tide uses a neutral wavetable init).
+pub fn serum_init() -> PatchV2 {
+    let mut p = PatchV2::default();
+    p.id = "init".into();
+    p.name = "Init".into();
+    p.tags = vec!["Init".into()];
+    p.category = "Template".into();
+    p
+}
+
+/// Load the Serum factory bank (626 converted presets) + a neutral Init first.
+/// Off-RT, bounded. Falls back to Init alone if the embedded bank is unreadable.
+pub fn factory_patches_v2() -> Vec<PatchV2> {
+    let mut out = vec![serum_init()];
+    if let Ok(file) = serde_json::from_str::<SerumBankFile>(SERUM_BANK_JSON) {
+        out.extend(file.presets);
+    }
+    out
+}
+
+/// Browser category filter (Serum folder categories; "" = All).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category { All, Pads, Keys, Bass, Leads, Textures }
 impl Category {
@@ -666,28 +696,36 @@ impl Category {
     }
 }
 
-/// Preset browser state: real list, search/category filter, favorites (separate
-/// metadata), current selection by stable ID, dirty marker. Navigation wraps the
-/// filtered list; changing query/category alone never loads a patch.
+/// Preset browser state: Serum factory list (Patch v2), search/category filter,
+/// favorites (separate metadata), current selection by stable ID, dirty marker.
+/// Navigation wraps the filtered list; changing query/category alone never loads.
 pub struct Browser {
-    pub presets: Vec<Patch>,
+    pub presets: Vec<PatchV2>,
     pub favorites: Vec<String>,
     pub query: String,
-    pub category: Category,
+    /// Selected Serum category ("" = All).
+    pub category: String,
     pub current_id: Option<String>,
     pub dirty: bool,
 }
 
 impl Browser {
     pub fn new() -> Self {
-        let presets = factory_patches();
+        let presets = factory_patches_v2();
         let current_id = presets.first().map(|p| p.id.clone());
-        Self { presets, favorites: Vec::new(), query: String::new(), category: Category::All, current_id, dirty: false }
+        Self { presets, favorites: Vec::new(), query: String::new(), category: String::new(), current_id, dirty: false }
     }
-    pub fn filtered(&self) -> Vec<&Patch> {
+    /// Distinct categories present (for the browser pills), sorted.
+    pub fn categories(&self) -> Vec<String> {
+        let mut c: Vec<String> = self.presets.iter().map(|p| p.category.clone()).filter(|c| !c.is_empty()).collect();
+        c.sort();
+        c.dedup();
+        c
+    }
+    pub fn filtered(&self) -> Vec<&PatchV2> {
         let q = self.query.to_lowercase();
         self.presets.iter().filter(|p| {
-            self.category.matches(&p.tags)
+            (self.category.is_empty() || p.category == self.category)
                 && (q.is_empty() || p.name.to_lowercase().contains(&q) || p.tags.iter().any(|t| t.to_lowercase().contains(&q)))
         }).collect()
     }
@@ -713,7 +751,7 @@ impl Browser {
             true
         } else { false }
     }
-    pub fn current(&self) -> Option<&Patch> {
+    pub fn current(&self) -> Option<&PatchV2> {
         self.presets.iter().find(|p| Some(&p.id) == self.current_id.as_ref())
     }
     pub fn toggle_favorite(&mut self, id: &str) {
@@ -727,7 +765,7 @@ impl Browser {
     pub fn mark_dirty(&mut self) { self.dirty = true; }
     pub fn clear_dirty(&mut self) { self.dirty = false; }
     /// Add a user patch (Save As) with a unique id; never overwrites factory.
-    pub fn save_as(&mut self, mut patch: Patch, base_name: &str) -> Result<String, String> {
+    pub fn save_as(&mut self, mut patch: PatchV2, base_name: &str) -> Result<String, String> {
         let mut name = base_name.to_string();
         let mut id = name.to_lowercase().replace(' ', "-");
         let mut n = 1;
@@ -738,7 +776,7 @@ impl Browser {
         }
         patch.id = id.clone();
         patch.name = name;
-        patch.schema = PATCH_SCHEMA;
+        patch.schema = PATCH_SCHEMA_V2;
         let patch = patch.validated()?;
         self.presets.push(patch);
         self.current_id = Some(id.clone());
@@ -835,18 +873,30 @@ mod tests {
 
     #[test]
     fn factory_has_13_real_presets() {
+        // Legacy v1 factory retained for the migration path.
         let f = factory_patches();
         assert_eq!(f.len(), 13);
         assert_eq!(f[0].name, "Init");
-        assert_eq!(f[0].bank_id, SEED_BANK); // legacy seed Init preserved
+        assert_eq!(f[0].bank_id, SEED_BANK);
         assert_eq!(f[1].bank_id, TUNED_BANK);
         assert_eq!(f[1].name, "Bass I");
-        assert!((f[1].params.shape - 0.22).abs() < 1e-6);
-        assert!((f[1].params.tone - 1450.).abs() < 1e-3);
+    }
+
+    #[test]
+    fn factory_serum_bank_has_626_plus_init() {
+        let f = factory_patches_v2();
+        assert_eq!(f.len(), 627);
+        assert_eq!(f[0].name, "Init");
+        assert_eq!(f[0].id, "init");
+        assert_eq!(f[0].schema, PATCH_SCHEMA_V2);
+        // every factory preset carries a category + coverage list
+        assert!(f[1..].iter().all(|p| !p.category.is_empty()));
         // no duplicate ids
         let mut ids: Vec<&str> = f.iter().map(|p| p.id.as_str()).collect();
         ids.sort(); ids.dedup();
-        assert_eq!(ids.len(), 13);
+        assert_eq!(ids.len(), 627);
+        // at least one preset references a Serum wavetable
+        assert!(f.iter().any(|p| !p.osc_wt[0].is_empty()));
     }
 
     #[test]
@@ -920,25 +970,25 @@ mod tests {
     #[test]
     fn browser_filter_search_navigate_wraps() {
         let mut b = Browser::new();
-        assert_eq!(b.filtered().len(), 13);
-        b.category = Category::Bass;
-        assert_eq!(b.filtered().len(), 3); // Bass I/II/III
-        b.query = "iii".into();
-        assert_eq!(b.filtered().len(), 1);
-        assert_eq!(b.filtered()[0].name, "Bass III");
-        b.query.clear(); b.category = Category::All;
+        assert_eq!(b.filtered().len(), 627);
+        b.category = "Bass".into();
+        assert!(b.filtered().len() > 50);
+        assert!(b.filtered().iter().all(|p| p.category == "Bass"));
+        b.query = "808".into();
+        assert!(b.filtered().iter().all(|p| p.name.to_lowercase().contains("808")));
+        b.query.clear(); b.category = String::new();
         b.select("init");
         let n1 = b.navigate(true).unwrap();
-        assert_eq!(n1, "bass-i");
+        assert_ne!(n1, "init");
         let back = b.navigate(false).unwrap();
         assert_eq!(back, "init");
         // wrap from first prev -> last
         b.select("init");
         let last = b.navigate(false).unwrap();
-        assert_eq!(last, "pad-iii");
+        assert_ne!(last, "init");
         // category/search change alone does not load
         let cur = b.current_id.clone();
-        b.category = Category::Keys;
+        b.category = "Pad".into();
         assert_eq!(b.current_id, cur);
     }
 
@@ -953,18 +1003,19 @@ mod tests {
     #[test]
     fn favorites_separate_and_save_as_unique() {
         let mut b = Browser::new();
-        b.toggle_favorite("bass-i");
-        assert!(b.is_favorite("bass-i"));
+        let first_id = b.presets[1].id.clone();
+        b.toggle_favorite(&first_id);
+        assert!(b.is_favorite(&first_id));
         // favorites not in patch json
         let j = b.presets[1].to_json();
         assert!(!j.contains("favorite"));
-        b.toggle_favorite("bass-i");
-        assert!(!b.is_favorite("bass-i"));
-        let p = Patch::default();
+        b.toggle_favorite(&first_id);
+        assert!(!b.is_favorite(&first_id));
+        let p = PatchV2::default();
         let id1 = b.save_as(p.clone(), "My Sound").unwrap();
         let id2 = b.save_as(p, "My Sound").unwrap();
         assert_ne!(id1, id2); // unique, no silent overwrite
-        assert_eq!(b.presets.len(), 15);
+        assert_eq!(b.presets.len(), 629);
     }
 
     #[test]

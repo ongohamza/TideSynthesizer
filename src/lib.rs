@@ -809,7 +809,7 @@ impl Default for Tide {
             Arc::clone(&clock),
         );
         let controls: Arc<Controls> = Arc::default();
-        let mut engine = engine::Engine::with_banks(engine::wavetables::registry(), 48000.);
+        let mut engine = engine::Engine::with_shared_banks(48000.);
         // Share one patch slot between the engine (RT reader) and the
         // GUI/state writer (Controls.patch_state). Off-RT bind + warm-up.
         engine.bind_patch(controls.patch_state.render_handle());

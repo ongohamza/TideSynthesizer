@@ -562,7 +562,7 @@ fn pitch_wheel_springs_mod_latches() {
 #[test]
 fn preset_navigation_applies_and_filter_does_not_load() {
     let (mut panel, calls, _rx) = make_panel(Spy::default());
-    assert_eq!(panel.browser.presets.len(), 13);
+    assert_eq!(panel.browser.presets.len(), 627);
     let start = panel.browser.current_id.clone();
     let _ = panel.update(Message::Preset(super::PresetAction::Next));
     assert_ne!(panel.browser.current_id, start);
@@ -570,9 +570,9 @@ fn preset_navigation_applies_and_filter_does_not_load() {
     // category change alone does not navigate
     let cur = panel.browser.current_id.clone();
     calls.lock().unwrap().clear();
-    let _ = panel.update(Message::Preset(super::PresetAction::Category(crate::patch::Category::Bass)));
+    let _ = panel.update(Message::Preset(super::PresetAction::Category("Bass".into())));
     assert_eq!(panel.browser.current_id, cur);
-    assert_eq!(panel.browser.filtered().len(), 3);
+    assert!(panel.browser.filtered().len() > 50);
     assert!(calls.lock().unwrap().is_empty(), "category change must not load");
 }
 

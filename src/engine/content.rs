@@ -651,6 +651,31 @@ impl ContentRegistry {
     }
 }
 
+static SHARED_CONTENT: OnceLock<Arc<ContentRegistry>> = OnceLock::new();
+
+/// Default Serum content root (Linux ~/Documents/Xfer/Serum 2 Presets, or the
+/// Windows equivalent). Overridable via TIDE_SERUM_ROOT.
+pub fn default_serum_root() -> PathBuf {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_default();
+    PathBuf::from(home).join("Documents").join("Xfer").join("Serum 2 Presets")
+}
+
+/// Process-wide shared content registry (off-RT). Root from TIDE_SERUM_ROOT or
+/// the default Serum install location.
+pub fn shared_content() -> Arc<ContentRegistry> {
+    SHARED_CONTENT
+        .get_or_init(|| {
+            let root = std::env::var("TIDE_SERUM_ROOT")
+                .ok()
+                .map(PathBuf::from)
+                .unwrap_or_else(default_serum_root);
+            Arc::new(ContentRegistry::new(root))
+        })
+        .clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
