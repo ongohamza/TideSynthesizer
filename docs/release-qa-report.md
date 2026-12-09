@@ -599,3 +599,24 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   GUI green; protected 3/3; installer 12/12.
 - P13b tracked: spectral oscillator integration (overlap-add streaming, scan/cut/
   filter/mix/high-low freq params), warp/unison, GUI spectral panel.
+
+## P14 — Finish (program complete)
+- Arp parity: swing (off-beat shuffle, 0..0.5) + latch (hold after release) + host
+  params + converter mapping (kParamSwing/kParamLatch/kParamGate) + law tests
+  (swing alternation, zero-swing uniform, latch hold/release).
+- Coverage report finalized: 626 presets, 2282 mapped mod routes, 618 FX-rack
+  presets, 563 sub/noise presets; deferred features recorded per preset.
+- Full harness recalibration pass: visual 40/40, gestures 8/8, preset-menu 4/4,
+  style 4/4, hover 2/2, flicker 2/2.
+- Final gates: dsp_gate 7/0/0; cpu_gate PASS; Linux validator 36/0/8; Wine 35/0/9;
+  playback EXIT=0; protected 3/3; installer 12/12. 403/403 unit + 5 ignored.
+- Release candidate refreshed: binaries + SHA256SUMS + SOURCE_REVISION.
+
+## Program summary (P0–P14)
+Serum-2 parity program delivered P0–P14. Core DSP modules (wavetable mipmaps,
+64-slot modulation, filter families, FX rack, sub/noise, sampler, granular,
+spectral, arp) are law-tested and RT-safe; the 626-preset factory bank converts
+best-effort with per-preset coverage. Each phase passed an independent code review
+with Critical/Important findings fixed. Remaining best-effort gaps (full engine
+integration of the sampler/granular/spectral modules, GUI editors, voicing/
+oversampling, exotic types) are tracked as P*b follow-ups in the ledger.
