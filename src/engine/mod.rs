@@ -18,6 +18,7 @@ pub mod arp;
 pub mod assets;
 pub mod osc;
 pub mod subnoise;
+pub mod sampler;
 pub mod wavetables;
 pub mod modmatrix;
 pub mod params;
