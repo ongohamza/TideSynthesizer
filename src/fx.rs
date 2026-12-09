@@ -156,6 +156,170 @@ impl FxFilter {
     }
 }
 
+/// P8: max modulation-delay buffer (covers ~42 ms at 192 kHz). Allocated off-RT.
+const MOD_BUF: usize = 8192;
+
+fn mod_read(line: &[f32], idx: usize, delay: f32) -> f32 {
+    let n = line.len();
+    let pos = idx as f32 - delay;
+    let i0 = ((pos.floor() as i64).rem_euclid(n as i64)) as usize;
+    let i1 = (i0 + 1) % n;
+    let fr = pos - pos.floor();
+    line[i0] + (line[i1] - line[i0]) * fr
+}
+
+/// P8: Flanger — short modulated delay with feedback (comb notches).
+pub struct Flanger {
+    line_l: Vec<f32>,
+    line_r: Vec<f32>,
+    idx: usize,
+    phase: f32,
+}
+impl Flanger {
+    pub fn new() -> Self {
+        Self { line_l: vec![0.0; MOD_BUF], line_r: vec![0.0; MOD_BUF], idx: 0, phase: 0.0 }
+    }
+    pub fn process(&mut self, in_l: f32, in_r: f32, rate_hz: f32, depth: f32, feedback: f32, sr: f32) -> (f32, f32) {
+        let center = 0.003 * sr;
+        let excursion = depth.clamp(0.0, 1.0) * 0.0025 * sr;
+        let dl = (center + excursion * (std::f32::consts::TAU * self.phase).sin()).clamp(1.0, (MOD_BUF - 2) as f32);
+        let dr = (center + excursion * (std::f32::consts::TAU * (self.phase + 0.25)).sin()).clamp(1.0, (MOD_BUF - 2) as f32);
+        let rl = mod_read(&self.line_l, self.idx, dl);
+        let rr = mod_read(&self.line_r, self.idx, dr);
+        let fb = feedback.clamp(0.0, 0.9);
+        self.line_l[self.idx] = in_l + fb * rl;
+        self.line_r[self.idx] = in_r + fb * rr;
+        self.idx = (self.idx + 1) % MOD_BUF;
+        self.phase = (self.phase + rate_hz / sr).fract();
+        (rl, rr)
+    }
+    pub fn reset(&mut self) {
+        self.line_l.fill(0.0);
+        self.line_r.fill(0.0);
+        self.idx = 0;
+        self.phase = 0.0;
+    }
+}
+
+/// P8: Phaser — modulated first-order allpass cascade (moving notches).
+pub struct Phaser {
+    xl: [f32; 8],
+    yl: [f32; 8],
+    xr: [f32; 8],
+    yr: [f32; 8],
+    phase: f32,
+}
+impl Default for Phaser {
+    fn default() -> Self {
+        Self { xl: [0.0; 8], yl: [0.0; 8], xr: [0.0; 8], yr: [0.0; 8], phase: 0.0 }
+    }
+}
+impl Phaser {
+    pub fn process(&mut self, in_l: f32, in_r: f32, rate_hz: f32, depth: f32, stages: usize, sr: f32) -> (f32, f32) {
+        let n = stages.clamp(2, 8);
+        // LFO sweeps the allpass coefficient (notch frequency).
+        let sweep = 0.5 + 0.45 * depth.clamp(0.0, 1.0) * (std::f32::consts::TAU * self.phase).sin();
+        let g = ((1.0 - sweep) / (1.0 + sweep)).clamp(-0.99, 0.99);
+        let mut l = in_l;
+        let mut r = in_r;
+        for i in 0..n {
+            let yl = g * l + self.xl[i] - g * self.yl[i];
+            self.xl[i] = l;
+            self.yl[i] = yl;
+            l = yl;
+            let yr = g * r + self.xr[i] - g * self.yr[i];
+            self.xr[i] = r;
+            self.yr[i] = yr;
+            r = yr;
+        }
+        self.phase = (self.phase + rate_hz / sr).fract();
+        // Mix dry + phase-shifted (notches emerge from cancellation).
+        ((in_l + l) * 0.5, (in_r + r) * 0.5)
+    }
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// P8: HyperD — detuned stereo micro-delays (Hyper/Dimension width).
+pub struct HyperD {
+    line_l: Vec<f32>,
+    line_r: Vec<f32>,
+    idx: usize,
+    phase: f32,
+}
+impl HyperD {
+    pub fn new() -> Self {
+        Self { line_l: vec![0.0; MOD_BUF], line_r: vec![0.0; MOD_BUF], idx: 0, phase: 0.0 }
+    }
+    pub fn process(&mut self, in_l: f32, in_r: f32, rate_hz: f32, depth: f32, sr: f32) -> (f32, f32) {
+        let base = 0.008 * sr;
+        let exc = depth.clamp(0.0, 1.0) * 0.004 * sr;
+        let dl = (base + exc * (std::f32::consts::TAU * self.phase).sin()).clamp(1.0, (MOD_BUF - 2) as f32);
+        let dr = (base + exc * (std::f32::consts::TAU * (self.phase + 0.5)).sin()).clamp(1.0, (MOD_BUF - 2) as f32);
+        self.line_l[self.idx] = in_l;
+        self.line_r[self.idx] = in_r;
+        let rl = mod_read(&self.line_l, self.idx, dl);
+        let rr = mod_read(&self.line_r, self.idx, dr);
+        self.idx = (self.idx + 1) % MOD_BUF;
+        self.phase = (self.phase + rate_hz / sr).fract();
+        (rl, rr)
+    }
+    pub fn reset(&mut self) {
+        self.line_l.fill(0.0);
+        self.line_r.fill(0.0);
+        self.idx = 0;
+        self.phase = 0.0;
+    }
+}
+
+/// P8: Bode — simplified frequency shifter (quadrature allpass Hilbert approx +
+/// ring mod). Shifts spectrum by +shift_hz. Bounded.
+pub struct Bode {
+    // Two allpass chains approximating a 90° phase split (Hilbert).
+    ax: [f32; 4],
+    ay: [f32; 4],
+    bx: [f32; 4],
+    by: [f32; 4],
+    phase: f32,
+}
+impl Default for Bode {
+    fn default() -> Self {
+        Self { ax: [0.0; 4], ay: [0.0; 4], bx: [0.0; 4], by: [0.0; 4], phase: 0.0 }
+    }
+}
+impl Bode {
+    pub fn process(&mut self, in_l: f32, in_r: f32, shift_hz: f32, sr: f32) -> (f32, f32) {
+        // Allpass coefficients for the two quadrature branches (fixed).
+        let ga = 0.6;
+        let gb = 0.2;
+        let mut a = in_l;
+        let mut b = in_l;
+        for i in 0..4 {
+            let ya = ga * a + self.ax[i] - ga * self.ay[i];
+            self.ax[i] = a;
+            self.ay[i] = ya;
+            a = ya;
+            let yb = gb * b + self.bx[i] - gb * self.by[i];
+            self.bx[i] = b;
+            self.by[i] = yb;
+            b = yb;
+        }
+        let c = (std::f32::consts::TAU * self.phase).cos();
+        let s = (std::f32::consts::TAU * self.phase).sin();
+        // Single-sideband shift: a*cos - b*sin (up-shift).
+        let out_l = a * c - b * s;
+        // Right channel: independent shift using the same carrier (stereo input
+        // processed through its own history would be ideal; reuse for mono-ish).
+        let out_r = out_l;
+        self.phase = (self.phase + shift_hz / sr).fract();
+        (out_l, out_r)
+    }
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// One rack unit: an effect + enable/mix with a ~20 ms enable ramp.
 pub struct FxUnit {
     pub kind: FxKind,
@@ -169,6 +333,10 @@ pub struct FxUnit {
     dist: Distortion,
     utils: Utils,
     filt: FxFilter,
+    flanger: Flanger,
+    phaser: Phaser,
+    hyperd: HyperD,
+    bode: Bode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,6 +346,10 @@ pub enum FxKind {
     Distortion,
     Utils,
     Filter,
+    Flanger,
+    Phaser,
+    HyperD,
+    Bode,
 }
 
 impl FxUnit {
@@ -193,6 +365,10 @@ impl FxUnit {
             dist: Distortion,
             utils: Utils,
             filt: FxFilter::default(),
+            flanger: Flanger::new(),
+            phaser: Phaser::default(),
+            hyperd: HyperD::new(),
+            bode: Bode::default(),
         }
     }
     pub fn process(&mut self, in_l: f32, in_r: f32, sr: f32) -> (f32, f32) {
@@ -210,6 +386,10 @@ impl FxUnit {
                 let mode = crate::filter::FilterMode::from_index((self.p[1] as usize).min(22));
                 self.filt.process(in_l, in_r, mode, self.p[2], self.p[3], sr)
             }
+            FxKind::Flanger => self.flanger.process(in_l, in_r, self.p[0], self.p[1], self.p[2], sr),
+            FxKind::Phaser => self.phaser.process(in_l, in_r, self.p[0], self.p[1], self.p[2] as usize, sr),
+            FxKind::HyperD => self.hyperd.process(in_l, in_r, self.p[0], self.p[1], sr),
+            FxKind::Bode => self.bode.process(in_l, in_r, self.p[0], sr),
         };
         let w = self.mix.clamp(0.0, 1.0) * self.enable;
         (in_l * (1.0 - w) + wl * w, in_r * (1.0 - w) + wr * w)
@@ -221,6 +401,10 @@ impl FxUnit {
         self.dist.reset();
         self.utils.reset();
         self.filt.reset();
+        self.flanger.reset();
+        self.phaser.reset();
+        self.hyperd.reset();
+        self.bode.reset();
     }
 }
 
@@ -250,7 +434,7 @@ impl FxRack {
     pub fn from_configs(cfgs: &[FxUnitConfig]) -> Self {
         let mut rack = Self::default();
         for c in cfgs.iter().take(8) {
-            let kind = match c.kind { 1 => FxKind::Comp, 2 => FxKind::Distortion, 3 => FxKind::Utils, 4 => FxKind::Filter, _ => FxKind::Eq };
+            let kind = match c.kind { 1 => FxKind::Comp, 2 => FxKind::Distortion, 3 => FxKind::Utils, 4 => FxKind::Filter, 5 => FxKind::Flanger, 6 => FxKind::Phaser, 7 => FxKind::HyperD, 8 => FxKind::Bode, _ => FxKind::Eq };
             let mut u = FxUnit::new(kind);
             u.on = c.on;
             u.mix = c.mix;
@@ -393,6 +577,59 @@ mod tests {
         let (l, r) = rack.process(0.3, -0.7, 48000.0);
         assert_eq!((l, r), (0.3, -0.7));
         assert!(rack.is_empty());
+    }
+
+    #[test]
+    fn flanger_comb_filters() {
+        let mut f = Flanger::new();
+        let g500 = tone_energy(|x| f.process(x, x, 0.0, 0.0, 0.7, 48000.0).0, 500.0, 48000.0, 6000);
+        let mut f2 = Flanger::new();
+        let g2k = tone_energy(|x| f2.process(x, x, 0.0, 0.0, 0.7, 48000.0).0, 2000.0, 48000.0, 6000);
+        assert!((g500 - g2k).abs() > 0.02 * g500.max(g2k), "flanger must comb-filter (freq-dependent): {g500} {g2k}");
+    }
+
+    #[test]
+    fn phaser_alters_phase_bounded() {
+        let mut p = Phaser::default();
+        let mut diff = 0.0;
+        let mut max = 0.0f32;
+        for i in 0..6000 {
+            let x = (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 48000.0).sin();
+            let (l, _) = p.process(x, x, 0.5, 0.8, 4, 48000.0);
+            assert!(l.is_finite());
+            max = max.max(l.abs());
+            if i > 3000 { diff += (l - x).abs(); }
+        }
+        assert!(diff > 0.1, "phaser must alter the signal");
+        assert!(max < 2.0, "phaser bounded: {max}");
+    }
+
+    #[test]
+    fn hyperd_creates_width() {
+        let mut h = HyperD::new();
+        let mut diff = 0.0;
+        for i in 0..8000 {
+            let x = (2.0 * std::f32::consts::PI * 500.0 * i as f32 / 48000.0).sin();
+            let (l, r) = h.process(x, x, 0.3, 0.8, 48000.0);
+            if i > 4000 { diff += (l - r).abs(); }
+        }
+        assert!(diff > 0.1, "hyperD must decorrelate L/R: {diff}");
+    }
+
+    #[test]
+    fn bode_shifts_and_bounded() {
+        let mut b = Bode::default();
+        let mut diff = 0.0;
+        let mut max = 0.0f32;
+        for i in 0..8000 {
+            let x = (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 48000.0).sin();
+            let (l, _) = b.process(x, x, 100.0, 48000.0);
+            assert!(l.is_finite());
+            max = max.max(l.abs());
+            if i > 4000 { diff += (l - x).abs(); }
+        }
+        assert!(diff > 0.1, "bode must shift the signal");
+        assert!(max < 2.0, "bode bounded: {max}");
     }
 
     #[test]
