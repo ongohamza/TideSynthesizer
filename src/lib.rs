@@ -39,6 +39,9 @@ use modulation::LfoShape;
 pub struct PatchState {
     doc: Mutex<patch::PatchDoc>,
     render: Arc<engine::render_patch::PatchSlot>,
+    /// P7: the engine's FX rack (shared). Rebuilt off-RT on set_doc so the
+    /// production preset-load / state-restore path consumes the rack config.
+    fx_rack_slot: Mutex<Option<Arc<Mutex<fx::FxRack>>>>,
 }
 impl Default for PatchState {
     fn default() -> Self {
@@ -46,12 +49,16 @@ impl Default for PatchState {
         let render = Arc::new(engine::render_patch::PatchSlot::new(
             engine::render_patch::RenderPatch::from_doc(&doc),
         ));
-        Self { doc: Mutex::new(doc), render }
+        Self { doc: Mutex::new(doc), render, fx_rack_slot: Mutex::new(None) }
     }
 }
 impl PatchState {
     pub fn render_handle(&self) -> Arc<engine::render_patch::PatchSlot> {
         self.render.clone()
+    }
+    /// P7: bind the engine's shared FX rack (off-RT, at plugin init).
+    pub fn bind_fx_rack(&self, rack: Arc<Mutex<fx::FxRack>>) {
+        *self.fx_rack_slot.lock().unwrap() = Some(rack);
     }
     pub fn doc(&self) -> patch::PatchDoc {
         self.doc.lock().unwrap().clone()
@@ -63,6 +70,12 @@ impl PatchState {
         doc.sanitize();
         let mut g = self.doc.lock().unwrap();
         self.render.store(engine::render_patch::RenderPatch::from_doc(&doc));
+        // P7: rebuild the engine FX rack from the production patch path.
+        if let Some(rack) = self.fx_rack_slot.lock().unwrap().clone() {
+            if let Ok(mut r) = rack.lock() {
+                *r = fx::FxRack::from_configs(&doc.modules.fx_rack);
+            }
+        }
         *g = doc;
     }
 }
@@ -826,6 +839,7 @@ impl Default for Tide {
         // Share one patch slot between the engine (RT reader) and the
         // GUI/state writer (Controls.patch_state). Off-RT bind + warm-up.
         engine.bind_patch(controls.patch_state.render_handle());
+        controls.patch_state.bind_fx_rack(engine.share_fx_rack());
         Self {
             controls,
             editor: IcedEditorState::from_size(
@@ -1480,6 +1494,20 @@ mod p2a_state_tests {
         d2.tempo_fallback = -5.0;
         st.set_doc(d2);
         assert_eq!(st.render_handle().load().tempo_fallback, 30.0);
+    }
+
+    #[test]
+    fn set_doc_rebuilds_bound_fx_rack() {
+        // C1: the production set_doc path must rebuild the engine FX rack.
+        let st = PatchState::default();
+        let rack = Arc::new(Mutex::new(fx::FxRack::default()));
+        st.bind_fx_rack(rack.clone());
+        let mut doc = patch::PatchDoc::default();
+        doc.modules.fx_rack = vec![fx::FxUnitConfig { kind: 3, on: true, mix: 1.0, p: [2.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0] }];
+        st.set_doc(doc);
+        let r = rack.lock().unwrap();
+        assert_eq!(r.units.len(), 1, "rack must rebuild from production path");
+        assert_eq!(r.units[0].kind, fx::FxKind::Utils);
     }
 
     #[test]

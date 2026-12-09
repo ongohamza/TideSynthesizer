@@ -136,22 +136,23 @@ impl Utils {
     pub fn reset(&mut self) {}
 }
 
-/// FXFilter: wraps the P6 filter families (mono-summed into the stereo path).
+/// FXFilter: wraps the P6 filter families with independent L/R histories.
 #[derive(Clone, Default)]
 pub struct FxFilter {
-    pub f: Filter,
+    pub f_l: Filter,
+    pub f_r: Filter,
 }
 impl FxFilter {
     pub fn process(&mut self, in_l: f32, in_r: f32, mode: FilterMode, cutoff: f32, res: f32, sr: f32) -> (f32, f32) {
-        self.f.mode = mode;
-        let l = self.f.process(in_l, cutoff, res, sr);
-        // Independent right history via a second filter would be ideal; reuse
-        // the stereo Filter's right state by processing r through left2 path.
-        let r = self.f.process(in_r, cutoff, res, sr);
+        self.f_l.mode = mode;
+        self.f_r.mode = mode;
+        let l = self.f_l.process(in_l, cutoff, res, sr);
+        let r = self.f_r.process(in_r, cutoff, res, sr);
         (l, r)
     }
     pub fn reset(&mut self) {
-        self.f.reset();
+        self.f_l.reset();
+        self.f_r.reset();
     }
 }
 
@@ -392,5 +393,22 @@ mod tests {
         let (l, r) = rack.process(0.3, -0.7, 48000.0);
         assert_eq!((l, r), (0.3, -0.7));
         assert!(rack.is_empty());
+    }
+
+    #[test]
+    fn fxfilter_stereo_independent() {
+        // I1: impulse into L only must not leak into R (independent histories).
+        let mut f = FxFilter::default();
+        let (l, r) = f.process(1.0, 0.0, FilterMode::LP12, 1000.0, 0.0, 48000.0);
+        assert!(l.abs() > 0.0, "L must respond");
+        assert_eq!(r, 0.0, "R must stay silent for L-only input");
+    }
+
+    #[test]
+    fn fxfilter_default_cutoff_not_silencing() {
+        // C2: a Filter unit must never default to cutoff 0 (silence).
+        let mut f = FxFilter::default();
+        let (l, _) = f.process(0.5, 0.5, FilterMode::L12, 18000.0, 0.0, 48000.0);
+        assert!(l.abs() > 0.1, "open cutoff must pass signal: {l}");
     }
 }

@@ -426,6 +426,15 @@ impl ModuleTree {
             for v in u.p.iter_mut() {
                 if !v.is_finite() { *v = 0.0; }
             }
+            // Per-kind domain clamps so finite hostile values cannot overflow.
+            let c = |v: &mut f32, lo: f32, hi: f32| { *v = v.clamp(lo, hi); };
+            match u.kind {
+                0 => { for i in [0, 2, 4] { c(&mut u.p[i], -24.0, 24.0); } for i in [1, 3, 5] { c(&mut u.p[i], 20.0, 20000.0); } }
+                1 => { c(&mut u.p[0], -60.0, 0.0); c(&mut u.p[1], 1.0, 100.0); c(&mut u.p[2], 0.1, 1000.0); c(&mut u.p[3], 1.0, 5000.0); c(&mut u.p[4], -24.0, 24.0); }
+                2 => { c(&mut u.p[0], 0.0, 1.0); c(&mut u.p[1], 0.0, 3.0); }
+                3 => { c(&mut u.p[0], 0.0, 4.0); c(&mut u.p[1], -1.0, 1.0); c(&mut u.p[2], 0.0, 2.0); }
+                _ => { c(&mut u.p[1], 0.0, 22.0); c(&mut u.p[2], 20.0, 20000.0); c(&mut u.p[3], 0.0, 1.0); }
+            }
         }
         for r in self.routes_extra.iter_mut() {
             if r.source >= crate::engine::modmatrix::MOD_SOURCE_COUNT { r.source = 0; r.enabled = false; }
@@ -1090,6 +1099,19 @@ mod tests {
         assert!(m.lfos[3].div <= 6);
         assert!(!m.routes_extra[0].enabled, "out-of-range source disabled");
         assert!(!m.routes_extra[1].enabled, "NaN depth disabled");
+    }
+
+    #[test]
+    fn fx_rack_sanitize_clamps_hostile_values() {
+        // I3: finite hostile values must be domain-clamped (no overflow/NaN).
+        let mut m = ModuleTree::default();
+        m.fx_rack.push(crate::fx::FxUnitConfig { kind: 1, on: true, mix: 1.0, p: [-20.0, 4.0, 1.0, 50.0, 1e38, 0.0, 0.0, 0.0] }); // makeup 1e38
+        m.fx_rack.push(crate::fx::FxUnitConfig { kind: 2, on: true, mix: 1.0, p: [1e38, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }); // drive 1e38
+        m.fx_rack.push(crate::fx::FxUnitConfig { kind: 0, on: true, mix: 1.0, p: [1e38, 1000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }); // EQ gain 1e38
+        m.sanitize();
+        assert!(m.fx_rack[0].p[4] <= 24.0, "makeup clamped");
+        assert!(m.fx_rack[1].p[0] <= 1.0, "drive clamped");
+        assert!(m.fx_rack[2].p[0] <= 24.0, "EQ gain clamped");
     }
 
     #[test]

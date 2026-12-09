@@ -269,9 +269,9 @@ pub struct Engine {
     arp_pattern: [u32; 16],
     /// Immutable patch snapshot, swapped off-RT (GUI/state), read lock-free here.
     patch: Arc<render_patch::PatchSlot>,
-    /// P7: FX rack state. Rebuilt off-RT in set_render_patch; audio try_locks
-    /// (skips the rack on the rare sample the GUI holds the lock — no block/alloc).
-    fx_rack: std::sync::Mutex<crate::fx::FxRack>,
+    /// P7: FX rack state (shared with PatchState). Rebuilt off-RT on patch load;
+    /// audio try_locks (skips the rack on the rare sample the GUI holds the lock).
+    fx_rack: Arc<std::sync::Mutex<crate::fx::FxRack>>,
 }
 
 /// P5: modulation envelopes start idle (Done) so an untriggered env source
@@ -328,7 +328,7 @@ impl Engine {
             banks,
             arp_pattern: [0; 16],
             patch: Arc::new(render_patch::PatchSlot::new(Arc::new(render_patch::RenderPatch::default()))),
-            fx_rack: std::sync::Mutex::new(crate::fx::FxRack::default()),
+            fx_rack: Arc::new(std::sync::Mutex::new(crate::fx::FxRack::default())),
         };
         // Touch the slot once off-RT (retention is initialized in new()).
         let _ = e.patch.load();
@@ -352,6 +352,12 @@ impl Engine {
     /// Shared handle to the patch slot (for the GUI/state writer side).
     pub fn share_patch(&self) -> Arc<render_patch::PatchSlot> {
         self.patch.clone()
+    }
+
+    /// P7: shared handle to the FX rack (bound into PatchState so the production
+    /// set_doc path rebuilds it off-RT).
+    pub fn share_fx_rack(&self) -> Arc<std::sync::Mutex<crate::fx::FxRack>> {
+        self.fx_rack.clone()
     }
 
     /// Current patch tempo fallback (RT-safe narrow load; for adapter telemetry).
@@ -445,6 +451,9 @@ impl Engine {
         self.mod_velocity = 0.0;
         self.mod_aftertouch = 0.0;
         self.mod_random = 0.0;
+        if let Ok(mut rack) = self.fx_rack.lock() {
+            rack.reset();
+        }
     }
 
     pub fn active_count(&self) -> usize {

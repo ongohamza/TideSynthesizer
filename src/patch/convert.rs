@@ -376,7 +376,13 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
                         for key in fm.keys() {
                             let inner = match fm.get(key) { Some(PVal::Map(m)) => Some(m), _ => None };
                             let kf = |name: &str, d: f32| -> f32 {
-                                inner.and_then(|m| m.get(name)).map(|v| match v { PVal::Float(f) => *f as f32, PVal::Int(i) => *i as f32, _ => d }).unwrap_or(d)
+                                // Serum FX params live under plainParams (may be
+                                // the "default" sentinel); fall back to inner.
+                                let m = match inner.and_then(|m| m.get("plainParams")) {
+                                    Some(PVal::Map(pm)) => Some(pm),
+                                    _ => inner,
+                                };
+                                m.and_then(|m| m.get(name)).map(|v| match v { PVal::Float(f) => *f as f32, PVal::Int(i) => *i as f32, _ => d }).unwrap_or(d)
                             };
                             match key.as_str() {
                                 "FXEQ" => { rack_cfg.push(crate::fx::FxUnitConfig { kind: 0, ..Default::default() }); cov.push("FXEQ bands approximated (P7b)".into()); }
@@ -395,7 +401,7 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
                                     c.p = [kf("kParamGain", 1.0), kf("kParamPan", 0.0), kf("kParamWidth", 1.0), 0.0, 0.0, 0.0, 0.0, 0.0];
                                     rack_cfg.push(c);
                                 }
-                                "FXFilter" => { rack_cfg.push(crate::fx::FxUnitConfig { kind: 4, ..Default::default() }); cov.push("FXFilter params (P7b)".into()); }
+                                "FXFilter" => { cov.push("FXFilter (P7b params + stereo)".into()); }
                                 "FXChorus" => { params.chorus_on = true; }
                                 "FXDelay" => { params.delay_on = true; }
                                 "FXReverb" | "FXConv" => { params.reverb_on = true; }
