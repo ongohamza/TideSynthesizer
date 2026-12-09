@@ -588,3 +588,14 @@ Linux validator 36/0/8; gate 7/0/0; playback PASS; installer 12/12. RC + install
   GUI green; protected 3/3; installer 12/12.
 - P12b tracked: granular oscillator integration (osc_type 4), warp/unison, X-Y pad,
   scan loop, GUI granular panel.
+
+## P13 — Spectral (core module)
+- spectral.rs: SpectralProcessor (rustfft N=1024, bin filtering low/high/band,
+  conjugate-mirror zeroing, bypass FFT->IFFT identity). RT alloc-free. Law tests:
+  bypass identity, low/high cut, band-pass, filtered boundedness, edge cases.
+- Final review: 0 Critical/Important; 3 Minor (defensive output, filtered-bounded
+  test, edge-case tests) — fixed. 400/400 unit.
+- Gates: dsp_gate 7/0/0; cpu_gate PASS; Linux 36/0/8; Wine 35/0/9; playback EXIT=0;
+  GUI green; protected 3/3; installer 12/12.
+- P13b tracked: spectral oscillator integration (overlap-add streaming, scan/cut/
+  filter/mix/high-low freq params), warp/unison, GUI spectral panel.
