@@ -135,6 +135,40 @@ fn mirror_sample(base: f32, _m: f32) -> f32 {
     -base
 }
 
+/// Phase-domain warp map (modes that remap the read phase). Sample-transform
+/// modes return the phase unchanged. Split from `warp_sample` so two warp slots
+/// compose correctly: phases accumulate, then sample transforms apply in order.
+pub fn warp_phase(mode: u8, phase: f32, amt: f32) -> f32 {
+    let a = amt.clamp(0.0, 1.0);
+    match mode {
+        1 => super::oscillator::warp_phase(phase, a),
+        2 => super::oscillator::warp_phase(phase, -a),
+        3 => super::oscillator::warp_phase(phase, a * (phase - 0.5) * 2.0),
+        4 => {
+            let duty = (0.5 + 0.4 * a).clamp(0.05, 0.95);
+            if phase < duty { phase / duty * 0.5 } else { 0.5 + (phase - duty) / (1.0 - duty) * 0.5 }
+        }
+        5 => (phase * (1.0 + a * 3.0)).fract(),
+        6 => (phase + a * 0.3 * (phase * phase - phase)).fract(),
+        10 => (phase + a * 0.2 * (2.0 * std::f32::consts::PI * phase * 2.0).sin()).fract(),
+        _ => phase,
+    }
+}
+
+/// Sample-domain warp transform (modes that modify the sample value). Phase-warp
+/// modes return the sample unchanged.
+pub fn warp_transform(mode: u8, base: f32, amt: f32, other: f32) -> f32 {
+    let a = amt.clamp(0.0, 1.0);
+    match mode {
+        7 => base * (1.0 - 2.0 * a), // Mirror (polarity-flip blend)
+        8 => fold(base * (1.0 + a * 4.0)),
+        9 => (base * (1.0 + a * 8.0)).tanh(),
+        11 => base * (1.0 - a * 0.5 + a * 0.5 * other),
+        12 => base * (0.3 + 0.7 * other.abs()),
+        _ => base,
+    }
+}
+
 fn fold(x: f32) -> f32 {
     let mut v = x;
     while v > 1.0 || v < -1.0 {

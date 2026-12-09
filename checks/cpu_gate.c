@@ -63,7 +63,7 @@ static void note(int type, int key, int time) {
                            .note_id = key, .port_index = 0, .channel = 0, .key = key, .velocity = 1.0};
   queued[count++] = &n->header;
 }
-static void set_by_name(const char *name, double norm) {
+static int set_by_name(const char *name, double norm) {
   clap_param_info_t info;
   for (uint32_t i = 0; i < params->count(p); i++) {
     params->get_info(p, i, &info);
@@ -73,13 +73,31 @@ static void set_by_name(const char *name, double norm) {
                                       .param_id = info.id, .cookie = info.cookie, .note_id = -1, .port_index = -1,
                                       .channel = -1, .key = -1, .value = norm};
       queued[count++] = &e->header;
-      return;
+      return 1;
     }
   }
+  return 0;
 }
 static double now_sec(void) {
   struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
   return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+/* Render total_frames in B-frame blocks; return wall time, set avg/peak/nonfinite. */
+static double run_load(int total_frames, double *avg, double *peak, int *nonfinite) {
+  double t0 = now_sec();
+  double pk = 0, sum = 0; int nb = 0, nf = 0, done = 0;
+  while (done < total_frames) {
+    int n = total_frames - done; if (n > B) n = B;
+    double c0 = now_sec();
+    REQUIRE(block(n));
+    double dt = now_sec() - c0;
+    sum += dt; nb++; if (dt > pk) pk = dt;
+    for (int i = 0; i < n; i++) if (!isfinite(left[i]) || !isfinite(right[i])) nf = 1;
+    done += n;
+  }
+  *avg = sum / nb; *peak = pk; *nonfinite = nf;
+  return now_sec() - t0;
 }
 
 int main(int argc, char **argv) {
@@ -96,41 +114,48 @@ int main(int argc, char **argv) {
   params = p->get_extension(p, CLAP_EXT_PARAMS); REQUIRE(params);
   REQUIRE(p->activate(p, RATE, 1, MAXB));
 
-  /* Worst case: all four oscillators on at 16-voice unison, full polyphony. */
-  set_by_name("Osc A on", 1.0); set_by_name("Osc B on", 1.0);
-  set_by_name("Osc C on", 1.0); set_by_name("Osc D on", 1.0);
-  set_by_name("Osc A unison", 1.0); set_by_name("Osc B unison", 1.0);
-  set_by_name("Osc C unison", 1.0); set_by_name("Osc D unison", 1.0);
+  /* Case 1: full polyphony — 8 notes, all four oscs at 16-voice unison (the
+   * global subvoice budget thins unison under polyphony; exercises the budget). */
+  REQUIRE(set_by_name("Osc A on", 1.0)); REQUIRE(set_by_name("Osc B on", 1.0));
+  REQUIRE(set_by_name("Osc C on", 1.0)); REQUIRE(set_by_name("Osc D on", 1.0));
+  REQUIRE(set_by_name("Osc A unison", 1.0)); REQUIRE(set_by_name("Osc B unison", 1.0));
+  REQUIRE(set_by_name("Osc C uni", 1.0)); REQUIRE(set_by_name("Osc D uni", 1.0));
   const int keys[8] = {60, 62, 64, 65, 67, 69, 71, 72};
   for (int i = 0; i < 8; i++) note(CLAP_EVENT_NOTE_ON, keys[i], 0);
-
-  /* Render ~2 seconds of audio in 256-frame blocks; measure wall time. */
-  const int total_frames = RATE * 2;
-  double t0 = now_sec();
-  double peak = 0, sum = 0; int nb = 0, nonfinite = 0;
-  int done = 0;
-  while (done < total_frames) {
-    int n = total_frames - done; if (n > B) n = B;
-    double c0 = now_sec();
-    REQUIRE(block(n));
-    double dt = now_sec() - c0;
-    sum += dt; nb++; if (dt > peak) peak = dt;
-    for (int i = 0; i < n; i++) if (!isfinite(left[i]) || !isfinite(right[i])) nonfinite = 1;
-    done += n;
-  }
-  double wall = now_sec() - t0;
-  double audio_sec = (double)total_frames / RATE;
+  double avg1, peak1; int nf1;
+  double wall1 = run_load(RATE * 2, &avg1, &peak1, &nf1);
   double budget = (double)B / RATE;
-  printf("INFO  blocks=%d avg=%.3fms peak=%.3fms budget=%.3fms wall=%.3fs audio=%.3fs load=%.1f%%\n",
-         nb, sum / nb * 1e3, peak * 1e3, budget * 1e3, wall, audio_sec, 100.0 * wall / audio_sec);
+  double audio1 = (double)(RATE * 2) / RATE;
+  printf("INFO  case1(poly) avg=%.3fms peak=%.3fms budget=%.3fms load=%.1f%%\n",
+         avg1 * 1e3, peak1 * 1e3, budget * 1e3, 100.0 * wall1 / audio1);
+
+  /* Case 2: single note, oscs A+B at 16-voice unison (32 subvoices, budget 32 →
+   * NO thinning) — exercises the full 16-unison render path added in P3. */
+  p->deactivate(p); p->destroy(p);
+  p = fac->create_plugin(fac, &host, desc->id); REQUIRE(p); REQUIRE(p->init(p));
+  params = p->get_extension(p, CLAP_EXT_PARAMS); REQUIRE(params);
+  REQUIRE(p->activate(p, RATE, 1, MAXB));
+  clock_frames = 0; count = 0;
+  REQUIRE(set_by_name("Osc A on", 1.0)); REQUIRE(set_by_name("Osc B on", 1.0));
+  REQUIRE(set_by_name("Osc A unison", 1.0)); REQUIRE(set_by_name("Osc B unison", 1.0));
+  REQUIRE(set_by_name("Osc A detune", 0.5)); REQUIRE(set_by_name("Osc B detune", 0.5));
+  note(CLAP_EVENT_NOTE_ON, 69, 0);
+  double avg2, peak2; int nf2;
+  double wall2 = run_load(RATE * 2, &avg2, &peak2, &nf2);
+  double audio2 = (double)(RATE * 2) / RATE;
+  printf("INFO  case2(16uni) avg=%.3fms peak=%.3fms budget=%.3fms load=%.1f%%\n",
+         avg2 * 1e3, peak2 * 1e3, budget * 1e3, 100.0 * wall2 / audio2);
 
   int fail = 0;
-  if (nonfinite) { printf("FAIL  non-finite output under load\n"); fail = 1; }
+  if (nf1 || nf2) { printf("FAIL  non-finite output under load\n"); fail = 1; }
   else printf("PASS  finite output under worst-case load\n");
-  if (wall < audio_sec) printf("PASS  realtime-sustainable (wall < audio duration)\n");
-  else { printf("FAIL  not realtime (wall %.3fs >= audio %.3fs)\n", wall, audio_sec); fail = 1; }
-  if (sum / nb < budget) printf("PASS  avg callback within budget\n");
+  if (wall1 < audio1 && wall2 < audio2) printf("PASS  realtime-sustainable (both cases)\n");
+  else { printf("FAIL  not realtime\n"); fail = 1; }
+  if (avg1 < budget && avg2 < budget) printf("PASS  avg callback within budget (both cases)\n");
   else { printf("FAIL  avg callback over budget\n"); fail = 1; }
+  /* Peak guard with jitter tolerance (scheduler spikes, not true dropouts). */
+  if (peak1 < budget * 3 && peak2 < budget * 3) printf("PASS  peak callback within 3x budget\n");
+  else { printf("FAIL  peak callback exceeds 3x budget (dropout risk)\n"); fail = 1; }
 
   printf("SUMMARY %s\n", fail ? "FAIL" : "PASS");
   p->destroy(p);

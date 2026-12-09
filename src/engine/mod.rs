@@ -811,12 +811,14 @@ impl Engine {
                     let inc = f / self.rate;
                     let rp = if extra.random_phase { osc::random_phase_offset((v.key as usize) * 64 + o * 16 + i) } else { 0.0 };
                     let ph = (v.phase[o][i] + extra.phase + rp).fract();
-                    let base_s = Self::osc_sample(&bank.mipmaps, ph, inc, self.rate, l, r, fr);
-                    let (q1, t1) = osc::warp_sample(extra.warp_mode, ph, warp_eff, base_s, prev_sample);
-                    let s1 = if (q1 - ph).abs() > 1e-6 { Self::osc_sample(&bank.mipmaps, q1, inc, self.rate, l, r, fr) } else { t1 };
-                    // Second warp slot applied after the first (Off => identity).
-                    let (q2, t2) = osc::warp_sample(extra.warp2_mode, q1, extra.warp2, s1, prev_sample);
-                    let wave = if (q2 - q1).abs() > 1e-6 { Self::osc_sample(&bank.mipmaps, q2, inc, self.rate, l, r, fr) } else { t2 };
+                    // Two warp slots compose: phase maps accumulate, then the
+                    // sample is read once at the final phase and both sample
+                    // transforms apply in order (warp1 then warp2). Off = identity.
+                    let p1 = osc::warp_phase(extra.warp_mode, ph, warp_eff);
+                    let p2 = osc::warp_phase(extra.warp2_mode, p1, extra.warp2);
+                    let raw = Self::osc_sample(&bank.mipmaps, p2, inc, self.rate, l, r, fr);
+                    let s1 = osc::warp_transform(extra.warp_mode, raw, warp_eff, prev_sample);
+                    let wave = osc::warp_transform(extra.warp2_mode, s1, extra.warp2, prev_sample);
                     let g = amp * gain_eff * jf * ul * v.level * v.velocity / n as f32;
                     sum_l += wave * gl * g;
                     sum_r += wave * gr * g;
@@ -1254,8 +1256,8 @@ mod mipmap_render_tests {
         sc.level = 1.0;
         sc.a_bank = saw_idx;
         sc.a_on = true;
-        // MIDI 112 ≈ 6645 Hz: the old inc*5 guard collapsed to frame 0; the
-        // bandlimited mipmap keeps the fundamental + 2nd harmonic (saw character).
+        // MIDI 112 ≈ 5274 Hz: the old inc*5 guard collapsed to frame 0; the
+        // bandlimited mipmap keeps the fundamental + a few harmonics (saw character).
         e.start_note(112, 0, None, 1.0, 5., 1., Origin::Host, 0);
         let n = 8192;
         let out: Vec<f32> = (0..n).map(|_| e.process_sample(&sc)[0]).collect();
@@ -1271,6 +1273,11 @@ mod mipmap_render_tests {
         let second = mag(fund * 2);
         let first = mag(fund);
         assert!(second > first * 0.05, "saw must retain 2nd harmonic (not sine): 2nd={second} 1st={first}");
+        // Bandlimited: energy well above the retained harmonics is near zero
+        // (a raw-table read would alias / keep full saw HF here).
+        let total: f32 = (1..n / 2).map(|k| mag(k)).sum();
+        let hf: f32 = ((fund * 6)..(n / 2)).map(|k| mag(k)).sum();
+        assert!(hf < total * 0.02, "high note must be bandlimited (HF fraction {})", hf / total);
     }
 }
 
@@ -2285,5 +2292,60 @@ mod warp2_tests {
         // Off warp2 is identity regardless of amount.
         let off2 = render(0, 0.9);
         assert_eq!(off, off2, "warp2 Off must be identity");
+    }
+
+    #[test]
+    fn warp2_composes_with_active_warp1() {
+        // Fold (warp1 sample transform) + Bend (warp2 phase warp) must differ
+        // from Bend alone — warp1's transform must survive the phase re-warp.
+        let reg = wavetables::registry();
+        let render = |w1: u8, a1: f32, w2: u8, a2: f32| -> Vec<f32> {
+            let mut e = Engine::with_banks(reg.clone(), 48000.0);
+            let mut sc = SampleControls::neutral();
+            sc.level = 1.0;
+            sc.a_on = true;
+            sc.a_warp = a1;
+            sc.oscx[0].warp_mode = w1;
+            sc.oscx[0].warp2_mode = w2;
+            sc.oscx[0].warp2 = a2;
+            e.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+            (0..2000).map(|_| e.process_sample(&sc)[0]).collect()
+        };
+        let fold_bend = render(8, 0.5, 1, 0.5);
+        let bend_only = render(0, 0.0, 1, 0.5);
+        let diff: f32 = fold_bend.iter().zip(&bend_only).map(|(x, y)| (x - y).abs()).sum();
+        assert!(diff > 1.0, "Fold must survive Bend phase-warp (diff {diff})");
+    }
+}
+
+#[cfg(test)]
+mod unison_budget_tests {
+    use super::*;
+
+    #[test]
+    fn unison_budget_scaling_full_at_one_note_thinned_at_poly() {
+        let reg = wavetables::registry();
+        let mut sc = SampleControls::neutral();
+        sc.level = 1.0;
+        sc.a_on = true;
+        sc.a_uni = 16.0;
+        sc.oscx[0].detune = 25.0;
+        // 1 note: budget 32 >= 16 -> full unison.
+        let mut e1 = Engine::with_banks(reg.clone(), 48000.0);
+        e1.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        let full: Vec<f32> = (0..3000).map(|_| e1.process_sample(&sc)[0]).collect();
+        // 8 notes: budget (32/8)=4 -> unison thinned to 1; must still render finite.
+        let mut e8 = Engine::with_banks(reg, 48000.0);
+        for k in [60, 62, 64, 65, 67, 69, 71, 72] {
+            e8.start_note(k, 0, None, 1.0, 5., 1., Origin::Host, 0);
+        }
+        let poly: Vec<f32> = (0..3000).map(|_| e8.process_sample(&sc)[0]).collect();
+        assert!(full.iter().all(|x| x.is_finite()) && poly.iter().all(|x| x.is_finite()));
+        let e_full: f32 = full.iter().map(|x| x * x).sum();
+        let e_poly: f32 = poly.iter().map(|x| x * x).sum();
+        assert!(e_full > 0.0 && e_poly > 0.0, "both full and thinned unison must sound");
+        // Thinned unison (1 subvoice) differs from full 16-voice unison.
+        let diff: f32 = full.iter().zip(&poly).map(|(x, y)| (x - y).abs()).sum();
+        assert!(diff > 1.0, "budget scaling must change the render (diff {diff})");
     }
 }
