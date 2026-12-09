@@ -191,9 +191,13 @@ pub struct ArpState {
     pub mode: u8,
     pub route: u8,
     pub pattern: [u32; 16],
+    #[serde(default)]
+    pub swing: f32,
+    #[serde(default)]
+    pub latch: bool,
 }
 impl Default for ArpState {
-    fn default() -> Self { Self { on: false, dir: 0, div: 1, oct: 1, gate: 0.5, mode: 0, route: 0, pattern: [0; 16] } }
+    fn default() -> Self { Self { on: false, dir: 0, div: 1, oct: 1, gate: 0.5, mode: 0, route: 0, pattern: [0; 16], swing: 0.0, latch: false } }
 }
 
 /// A complete coherent sound patch.

@@ -466,10 +466,17 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
     if fx_other > 0 { cov.push(format!("{fx_other} FX units (P8-P9 racks)")); }
     p.modules.fx_rack = rack_cfg;
 
-    // Arp.
+    // Arp (P14: swing/latch/divisions; direction/gate best-effort).
     if let Some(arp) = sp.modules.get("Arp0") {
         if arp.f32("kParamEnabled", 0.0) > 0.5 {
-            p.arp = ArpState { on: true, ..Default::default() };
+            p.arp = ArpState {
+                on: true,
+                swing: (arp.f32("kParamSwing", 0.0) / 100.0).clamp(0.0, 0.5),
+                latch: arp.f32("kParamLatch", 0.0) > 0.5,
+                gate: arp.f32("kParamGate", 0.5).clamp(0.05, 0.95),
+                ..Default::default()
+            };
+            cov.push("arp direction/division law (P14b probe)".into());
         }
     }
 

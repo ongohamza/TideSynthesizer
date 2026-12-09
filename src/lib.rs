@@ -343,6 +343,10 @@ struct Controls {
     arp_mode: IntParam,
     #[id = "arp_route"]
     arp_route: IntParam,
+    #[id = "arp_swing"]
+    arp_swing: FloatParam,
+    #[id = "arp_latch"]
+    arp_latch: BoolParam,
     #[id = "mod_en_0"]
     mod_en_0: BoolParam,
     #[id = "mod_src_0"]
@@ -618,6 +622,8 @@ impl Default for Controls {
             joy_ysrc: IntParam::new("Joystick Y source", 0, IntRange::Linear { min: 0, max: 6 }),
             arp_mode: IntParam::new("Arp mode", 0, IntRange::Linear { min: 0, max: 1 }),
             arp_route: IntParam::new("Arp route", 0, IntRange::Linear { min: 0, max: 4 }),
+            arp_swing: param("Arp swing", 0.0, 0.0, 0.5, ""),
+            arp_latch: BoolParam::new("Arp latch", false),
             mod_en_0: BoolParam::new("Mod 0 enable", false),
             mod_src_0: EnumParam::new("Mod 0 source", ModSource::Lfo1),
             mod_dst_0: EnumParam::new("Mod 0 dest", ModDest::Cutoff),
@@ -958,6 +964,7 @@ impl Tide {
                 oct: p.arp_oct.value() as u8, gate: p.arp_gate.value(),
                 mode: p.arp_mode.value() as u8, route: p.arp_route.value() as u8,
                 pattern: self.perf.arp_pattern(),
+                swing: p.arp_swing.value(), latch: p.arp_latch.value(),
             },
             osc_c: engine::osc::OscBase { on: p.c_on.value(), oct: p.c_oct.value() as f32, semi: p.c_semi.value() as f32, fine: p.c_fine.value(), bank: p.c_bank.value() as u8, pos: p.c_pos.value(), warp: p.c_warp.value(), unison: p.c_uni.value() as u8, gain: p.c_gain.value(), osc_type: p.c_type.value() as u8, shape: p.c_shape.value() as u8 },
             osc_d: engine::osc::OscBase { on: p.d_on.value(), oct: p.d_oct.value() as f32, semi: p.d_semi.value() as f32, fine: p.d_fine.value(), bank: p.d_bank.value() as u8, pos: p.d_pos.value(), warp: p.d_warp.value(), unison: p.d_uni.value() as u8, gain: p.d_gain.value(), osc_type: p.d_type.value() as u8, shape: p.d_shape.value() as u8 },
@@ -1059,6 +1066,8 @@ impl Tide {
             b_bank: p.b_bank.value() as u8,
             arp_mode: p.arp_mode.value() as u8,
             arp_route: p.arp_route.value() as u8,
+            arp_swing: p.arp_swing.value(),
+            arp_latch: p.arp_latch.value(),
             c: engine::osc::OscBase { on: p.c_on.value(), oct: p.c_oct.value() as f32, semi: p.c_semi.value() as f32, fine: p.c_fine.value(), bank: p.c_bank.value() as u8, pos: p.c_pos.value(), warp: p.c_warp.value(), unison: p.c_uni.value() as u8, gain: p.c_gain.value(), osc_type: p.c_type.value() as u8, shape: p.c_shape.value() as u8 },
             d: engine::osc::OscBase { on: p.d_on.value(), oct: p.d_oct.value() as f32, semi: p.d_semi.value() as f32, fine: p.d_fine.value(), bank: p.d_bank.value() as u8, pos: p.d_pos.value(), warp: p.d_warp.value(), unison: p.d_uni.value() as u8, gain: p.d_gain.value(), osc_type: p.d_type.value() as u8, shape: p.d_shape.value() as u8 },
             oscx: [

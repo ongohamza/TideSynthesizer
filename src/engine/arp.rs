@@ -42,6 +42,10 @@ pub struct Arp {
     last_key: u8,
     last_ch: u8,
     was_on: bool,
+    /// P14: swing 0..0.5 (off-beat step lengthening) + latch (hold after release).
+    swing: f32,
+    latch: bool,
+    parity: usize,
 }
 
 impl Arp {
@@ -59,7 +63,15 @@ impl Arp {
             last_key: 0,
             last_ch: 0,
             was_on: false,
+            swing: 0.0,
+            latch: false,
+            parity: 0,
         }
+    }
+    /// P14: set swing (0..0.5) and latch (hold notes after key release).
+    pub fn set_swing_latch(&mut self, swing: f32, latch: bool) {
+        self.swing = swing.clamp(0.0, 0.5);
+        self.latch = latch;
     }
     pub fn reset(&mut self) {
         self.len = 0;
@@ -112,7 +124,11 @@ impl Arp {
     }
 
     /// Remove a held note by identity. Returns true if the pool became empty.
+    /// P14: when latch is on, notes are held after key release (until arp off).
     pub fn release(&mut self, key: Option<u8>, channel: Option<u8>, id: Option<i32>, origin: Option<Origin>) -> bool {
+        if self.latch {
+            return self.len == 0;
+        }
         for p in self.pool.iter_mut() {
             if p.active
                 && key.is_none_or(|k| k == p.key)
@@ -195,7 +211,10 @@ impl Arp {
             return step;
         }
         let beats = 4.0 / div.max(1) as f64;
-        let interval = (60.0 / tempo.max(1.0) as f64) * beats * rate as f64;
+        let base = (60.0 / tempo.max(1.0) as f64) * beats * rate as f64;
+        // P14: swing lengthens even steps, shortens odd (off-beat shuffle).
+        let swing_factor = if self.parity % 2 == 0 { 1.0 + self.swing as f64 } else { 1.0 - self.swing as f64 };
+        let interval = base * swing_factor;
         if interval <= 0.0 { return step; }
         // gate-off countdown
         if self.off_in > 0 {
@@ -208,6 +227,7 @@ impl Arp {
         self.accum += 1.0;
         if self.accum >= interval {
             self.accum -= interval;
+            self.parity = self.parity.wrapping_add(1);
             if mode == 1 {
                 // 16-step pattern piano-roll mode
                 let p = pattern[self.pos % 16];
@@ -347,5 +367,48 @@ mod tests {
         let mut a = Arp::new(); hold(&mut a, &[60]);
         let ud = run(&mut a, ArpDir::UpDown, 8, 1, 0.5, 48000);
         assert_eq!(&ud[..4], &[60, 60, 60, 60]);
+    }
+
+    #[test]
+    fn swing_alternates_step_timing() {
+        let mut a = Arp::new(); hold(&mut a, &[60, 64]);
+        a.set_swing_latch(0.3, false);
+        let mut gaps = Vec::new();
+        let mut t = 0u32;
+        for _ in 0..200000 {
+            let s = a.advance(true, ArpDir::Up, 8, 1, 0.5, 120.0, 48000.0, 0, &[0u32; 16]);
+            t += 1;
+            if s.on.is_some() { gaps.push(t); t = 0; }
+        }
+        assert!(gaps.len() >= 4, "need several steps");
+        // gaps[1] is an odd (short) interval, gaps[2] even (long).
+        assert!(gaps[2] > gaps[1], "swing must lengthen even steps: {} vs {}", gaps[2], gaps[1]);
+    }
+
+    #[test]
+    fn zero_swing_uniform() {
+        let mut a = Arp::new(); hold(&mut a, &[60, 64]);
+        a.set_swing_latch(0.0, false);
+        let mut gaps = Vec::new();
+        let mut t = 0u32;
+        for _ in 0..200000 {
+            let s = a.advance(true, ArpDir::Up, 8, 1, 0.5, 120.0, 48000.0, 0, &[0u32; 16]);
+            t += 1;
+            if s.on.is_some() { gaps.push(t); t = 0; }
+        }
+        assert!(gaps.len() >= 4);
+        assert!((gaps[1] as i64 - gaps[2] as i64).abs() <= 1, "zero swing uniform: {} {}", gaps[1], gaps[2]);
+    }
+
+    #[test]
+    fn latch_holds_after_release() {
+        let mut a = Arp::new(); hold(&mut a, &[60, 64, 67]);
+        a.set_swing_latch(0.0, true);
+        let empty = a.release(Some(60), None, None, None);
+        assert!(!empty, "latch must keep notes");
+        assert_eq!(a.held_count(), 3);
+        a.set_swing_latch(0.0, false);
+        a.release(Some(60), None, None, None);
+        assert_eq!(a.held_count(), 2, "latch off releases");
     }
 }

@@ -1020,6 +1020,7 @@ impl Panel {
             on: get("arp_on") > 0.5, dir: get("arp_dir") as u8, div: get("arp_div") as u8,
             oct: get("arp_oct") as u8, gate: get("arp_gate"), mode: get("arp_mode") as u8,
             route: get("arp_route") as u8, pattern: self.perf.arp_pattern(),
+            swing: get("arp_swing"), latch: get("arp_latch") > 0.5,
         };
         patch.joy_x = get("joy_x"); patch.joy_y = get("joy_y");
         patch.joy_xsrc = get("joy_xsrc") as u8; patch.joy_ysrc = get("joy_ysrc") as u8;
@@ -1080,6 +1081,7 @@ impl Panel {
             ("arp_div", patch.arp.div as f32), ("arp_oct", patch.arp.oct as f32),
             ("arp_gate", patch.arp.gate), ("arp_mode", patch.arp.mode as f32),
             ("arp_route", patch.arp.route as f32),
+            ("arp_swing", patch.arp.swing), ("arp_latch", patch.arp.latch as u8 as f32),
         ];
         for (id, plain) in discrete {
             if let Some(ptr) = self.resolve_ptr(id) {
