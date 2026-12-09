@@ -37,7 +37,7 @@ fn warp_mode(menu: &str) -> u8 {
     }
 }
 
-/// Map a Serum filter type string to the nearest Tide FilterMode (0..4).
+/// Map a Serum filter type string to the nearest Tide FilterMode index.
 fn filter_mode(ty: &str) -> u8 {
     use crate::filter::FilterMode as F;
     match ty {
@@ -224,10 +224,18 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
         // kParamDrive stored 0..100 (percent); Tide drive domain 0..24 dB.
         params.filter_drive = (vf.f32("kParamDrive", 0.0) / 100.0).clamp(0.0, 1.0) * 24.0;
         params.filter_mix = 1.0;
-        // Exotic Serum types (Diffuser/RM/Wsp/Reverb1/Comb/Phaser/Exp) are not
-        // representable by the ladder/SVF/Multi families; note the approximation.
-        if matches!(ftype, "Diffuser" | "RM" | "Wsp" | "Reverb1" | "CombP" | "Phase24P" | "Exp") {
-            cov.push(format!("filter type {ftype} approximated (P6 exotic)"));
+        // Note any type not exactly representable by the ladder/SVF/Multi
+        // families (exotic Diffuser/RM/Wsp/Reverb/Comb/Phaser/Exp, plus
+        // BandReject/ExpBPF/LNH/BPN/H6 etc.) so nothing converts silently.
+        if !matches!(ftype,
+            "MgL6" | "MgL12" | "MgL18" | "MgL24" | "LadderMg" | "LadderAcid" | "LadderEMS" | "DirtyMg"
+            | "L12" | "L18" | "L24" | "H12" | "H18" | "H24" | "B12" | "B24"
+            | "HP12" | "LH12" | "LP12" | "LP24" | "BP12")
+        {
+            cov.push(format!("filter type {ftype} approximated (P6)"));
+        }
+        if matches!(ftype, "HP12" | "LH12") {
+            cov.push(format!("filter Multi {ftype} dual-SVF semantics (P-3 probe)"));
         }
         if vf.f32("kParamFat", 0.0) > 0.0 { cov.push("filter fat (P6b)".into()); }
         if vf.plain.contains_key("kParamLevel") { cov.push("filter level (P6b)".into()); }
@@ -482,6 +490,17 @@ mod tests {
             let sp = preset_with(vec![("VoiceFilter0", vf)]);
             let p = serum_to_patchv2(&sp, "X");
             assert_eq!(p.params.filter_mode, want as u8, "type {ty}");
+        }
+    }
+
+    #[test]
+    fn convert_notes_unrepresentable_filter_types() {
+        // I1: no non-exact type may convert silently.
+        for ty in ["BandReject", "ExpBPF", "LNH24", "BPN12", "H6", "Diffuser", "RM", "Wsp"] {
+            let vf = module(vec![("kParamType", PVal::Text(ty.into()))], vec![]);
+            let sp = preset_with(vec![("VoiceFilter0", vf)]);
+            let p = serum_to_patchv2(&sp, "X");
+            assert!(p.coverage.iter().any(|c| c.contains("approximated")), "type {ty} must be noted");
         }
     }
 

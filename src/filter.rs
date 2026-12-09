@@ -253,7 +253,8 @@ impl Filter {
                 if order == 2 {
                     let a = (1.0 - (-std::f32::consts::TAU * cutoff / sample_rate).exp()).clamp(0.0, 1.0);
                     self.extra_lp += a * (y - self.extra_lp);
-                    y = self.extra_lp;
+                    // L18 adds a 6 dB lowpass; H18 adds a 6 dB highpass (y - lp).
+                    y = if base == FilterMode::HP12 { y - self.extra_lp } else { self.extra_lp };
                 } else if order == 3 {
                     y = self.left2.process(&coeff, y);
                 }
@@ -469,6 +470,16 @@ mod p6_tests {
         let low = stopband_gain(FilterMode::H24, 1000.0, 0.0, 200.0);
         let high = stopband_gain(FilterMode::H24, 1000.0, 0.0, 8000.0);
         assert!(high > low * 4.0, "HP must pass high and reject low: low={low} high={high}");
+    }
+
+    #[test]
+    fn svf_h18_passband_stays_open() {
+        // C1: H18 must add a 6 dB highpass, not roll off its own passband.
+        let high = stopband_gain(FilterMode::H18, 1000.0, 0.0, 8000.0);
+        let h12 = stopband_gain(FilterMode::H12, 1000.0, 0.0, 8000.0);
+        let low = stopband_gain(FilterMode::H18, 1000.0, 0.0, 200.0);
+        assert!(high > h12 * 0.5, "H18 passband must stay open: {high} vs H12 {h12}");
+        assert!(high > low * 4.0, "H18 must reject low: low={low} high={high}");
     }
 
     #[test]

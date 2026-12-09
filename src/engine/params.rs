@@ -41,7 +41,7 @@ pub const ORIGINAL_30: [ParamDesc; 30] = [
     ParamDesc { id: "level", host_id: 102865796, name: "Master level", unit: "", domain: Domain::Linear { min: 0., max: 1. }, default: 0.6 },
     ParamDesc { id: "env_decay", host_id: 732782056, name: "Decay", unit: " ms", domain: Domain::Linear { min: 0., max: 2000. }, default: 0. },
     ParamDesc { id: "env_sustain", host_id: 729961681, name: "Sustain", unit: "", domain: Domain::Linear { min: 0., max: 1. }, default: 1. },
-    ParamDesc { id: "filter_mode", host_id: 1257345546, name: "Filter mode", unit: "", domain: Domain::Enum { count: 5 }, default: 0. },
+    ParamDesc { id: "filter_mode", host_id: 1257345546, name: "Filter mode", unit: "", domain: Domain::Enum { count: 23 }, default: 0. },
     ParamDesc { id: "filter_resonance", host_id: 530470983, name: "Filter resonance", unit: "", domain: Domain::Linear { min: 0., max: 1. }, default: 0. },
     ParamDesc { id: "filter_drive", host_id: 314789379, name: "Filter drive", unit: " dB", domain: Domain::Linear { min: 0., max: 24. }, default: 0. },
     ParamDesc { id: "filter_mix", host_id: 594748693, name: "Filter mix", unit: "", domain: Domain::Linear { min: 0., max: 1. }, default: 1. },

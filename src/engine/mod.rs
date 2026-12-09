@@ -862,7 +862,6 @@ impl Engine {
         let reverb_mix_eff = (sc.reverb_mix + 0.30 * sc.macro_space + ms.reverb_mix).clamp(0.0, 1.0);
         let release_eff = (env_release_ms * 4.0_f32.powf(sc.macro_space) * 2.0_f32.powf(ms.release_oct)).clamp(5.0, 1500.0);
         let release = 1000. / (self.rate * release_eff);
-        let legacy_filter = matches!(sc.filter_mode, FilterMode::LegacyLP6);
         let alpha = 1. - (-std::f32::consts::TAU * cutoff / self.rate).exp();
 
         let banks = self.banks.load();
@@ -952,19 +951,14 @@ impl Engine {
         // correctness repaired in Prompt 09); never average stereo away.
         let driven_l = self.drive_l.process(sum_l, drive);
         let driven_r = self.drive_r.process(sum_r, drive);
-        let (proc_l, proc_r) = if legacy_filter {
-            (
-                self.filter_l.process(driven_l, cutoff, resonance, self.rate),
-                self.filter_r.process(driven_r, cutoff, resonance, self.rate),
-            )
-        } else {
-            self.filter_l.mode = sc.filter_mode;
-            self.filter_r.mode = sc.filter_mode;
-            (
-                self.filter_l.process(driven_l, cutoff, resonance, self.rate),
-                self.filter_r.process(driven_r, cutoff, resonance, self.rate),
-            )
-        };
+        // Sync mode unconditionally (incl. LegacyLP6) so switching back to the
+        // legacy one-pole never processes with a stale non-legacy mode.
+        self.filter_l.mode = sc.filter_mode;
+        self.filter_r.mode = sc.filter_mode;
+        let (proc_l, proc_r) = (
+            self.filter_l.process(driven_l, cutoff, resonance, self.rate),
+            self.filter_r.process(driven_r, cutoff, resonance, self.rate),
+        );
         self.filtered_l = filter::mix(sum_l, proc_l, mix);
         self.filtered_r = filter::mix(sum_r, proc_r, mix);
         if self.filtered_l.abs() < 1.0e-20 { self.filtered_l = 0.0; }
@@ -1717,6 +1711,21 @@ mod prompt13_tests {
         e1.set_aftertouch(1.0);
         let b = hf_energy(&mut e1, &sc, 3000); // AT 1 -> +2 oct
         assert!((a - b).abs() > 1e-4, "aftertouch must modulate cutoff");
+    }
+
+    #[test]
+    fn switch_back_to_legacy_syncs_mode() {
+        // I2: selecting LegacyLP6 after a non-legacy mode must not keep the stale mode.
+        let mut e = engine();
+        let mut sc = SampleControls::default();
+        sc.filter_mode = FilterMode::MgL24; sc.cutoff = 1000.;
+        note(&mut e);
+        for _ in 0..50 { e.process_sample(&sc); }
+        assert_eq!(e.filter_l.mode, FilterMode::MgL24);
+        sc.filter_mode = FilterMode::LegacyLP6;
+        e.process_sample(&sc);
+        assert_eq!(e.filter_l.mode, FilterMode::LegacyLP6, "mode must sync on switch to legacy");
+        assert_eq!(e.filter_r.mode, FilterMode::LegacyLP6);
     }
 
     #[test]
