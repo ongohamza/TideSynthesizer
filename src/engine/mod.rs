@@ -701,7 +701,8 @@ impl Engine {
     /// locks, no per-voice smoother calls.
     /// Estimated finite effect tail in samples (0 when no tail). Pure numeric.
     pub fn effect_tail_samples(&self) -> u32 {
-        self.reverb.tail_samples().max(self.delay.tail_samples())
+        let rack_tail = self.fx_rack.lock().map(|r| r.tail_samples(self.rate)).unwrap_or(0);
+        self.reverb.tail_samples().max(self.delay.tail_samples()).max(rack_tail)
     }
 
     pub fn process_sample(&mut self, sc: &SampleControls) -> [f32; 2] {

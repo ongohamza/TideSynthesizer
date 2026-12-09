@@ -217,9 +217,10 @@ impl Default for Phaser {
 impl Phaser {
     pub fn process(&mut self, in_l: f32, in_r: f32, rate_hz: f32, depth: f32, stages: usize, sr: f32) -> (f32, f32) {
         let n = stages.clamp(2, 8);
-        // LFO sweeps the allpass coefficient (notch frequency).
+        // LFO sweeps g across negative..positive so notches traverse the mids
+        // (g>=0 alone confines notches to the top octave).
         let sweep = 0.5 + 0.45 * depth.clamp(0.0, 1.0) * (std::f32::consts::TAU * self.phase).sin();
-        let g = ((1.0 - sweep) / (1.0 + sweep)).clamp(-0.99, 0.99);
+        let g = (0.99 * (2.0 * sweep - 1.0)).clamp(-0.99, 0.99);
         let mut l = in_l;
         let mut r = in_r;
         for i in 0..n {
@@ -274,44 +275,44 @@ impl HyperD {
 }
 
 /// P8: Bode — simplified frequency shifter (quadrature allpass Hilbert approx +
-/// ring mod). Shifts spectrum by +shift_hz. Bounded.
+/// ring mod). Independent L/R chains. Approximate image suppression (P8b probe).
 pub struct Bode {
-    // Two allpass chains approximating a 90° phase split (Hilbert).
     ax: [f32; 4],
     ay: [f32; 4],
     bx: [f32; 4],
     by: [f32; 4],
+    cx: [f32; 4],
+    cy: [f32; 4],
+    dx: [f32; 4],
+    dy: [f32; 4],
     phase: f32,
 }
 impl Default for Bode {
     fn default() -> Self {
-        Self { ax: [0.0; 4], ay: [0.0; 4], bx: [0.0; 4], by: [0.0; 4], phase: 0.0 }
+        Self { ax: [0.0; 4], ay: [0.0; 4], bx: [0.0; 4], by: [0.0; 4], cx: [0.0; 4], cy: [0.0; 4], dx: [0.0; 4], dy: [0.0; 4], phase: 0.0 }
     }
 }
 impl Bode {
+    fn branch(x: &mut [f32; 4], y: &mut [f32; 4], g: f32, mut s: f32) -> f32 {
+        for i in 0..4 {
+            let yy = g * s + x[i] - g * y[i];
+            x[i] = s;
+            y[i] = yy;
+            s = yy;
+        }
+        s
+    }
     pub fn process(&mut self, in_l: f32, in_r: f32, shift_hz: f32, sr: f32) -> (f32, f32) {
-        // Allpass coefficients for the two quadrature branches (fixed).
         let ga = 0.6;
         let gb = 0.2;
-        let mut a = in_l;
-        let mut b = in_l;
-        for i in 0..4 {
-            let ya = ga * a + self.ax[i] - ga * self.ay[i];
-            self.ax[i] = a;
-            self.ay[i] = ya;
-            a = ya;
-            let yb = gb * b + self.bx[i] - gb * self.by[i];
-            self.bx[i] = b;
-            self.by[i] = yb;
-            b = yb;
-        }
         let c = (std::f32::consts::TAU * self.phase).cos();
         let s = (std::f32::consts::TAU * self.phase).sin();
-        // Single-sideband shift: a*cos - b*sin (up-shift).
-        let out_l = a * c - b * s;
-        // Right channel: independent shift using the same carrier (stereo input
-        // processed through its own history would be ideal; reuse for mono-ish).
-        let out_r = out_l;
+        let al = Self::branch(&mut self.ax, &mut self.ay, ga, in_l);
+        let bl = Self::branch(&mut self.bx, &mut self.by, gb, in_l);
+        let ar = Self::branch(&mut self.cx, &mut self.cy, ga, in_r);
+        let br = Self::branch(&mut self.dx, &mut self.dy, gb, in_r);
+        let out_l = al * c - bl * s;
+        let out_r = ar * c - br * s;
         self.phase = (self.phase + shift_hz / sr).fract();
         (out_l, out_r)
     }
@@ -361,6 +362,7 @@ impl FxDelay {
         self.line_l.fill(0.0);
         self.line_r.fill(0.0);
         self.idx = 0;
+        self.smooth = 0.0;
     }
 }
 
@@ -509,6 +511,21 @@ impl FxRack {
     }
     pub fn is_empty(&self) -> bool {
         self.units.is_empty()
+    }
+    /// P8: longest rack tail (delay echoes decay to -100 dB). Off-RT host query.
+    pub fn tail_samples(&self, sr: f32) -> u32 {
+        let mut max = 0u32;
+        for u in &self.units {
+            if u.kind == FxKind::Delay && u.on {
+                let fb = u.p[1].clamp(0.0, 0.95);
+                if fb > 0.01 {
+                    let time = (u.p[0] / 1000.0 * sr).max(1.0);
+                    let echoes = (1.0e-5f32).ln() / fb.ln();
+                    max = max.max(((time * echoes).min(30.0 * sr)) as u32);
+                }
+            }
+        }
+        max
     }
 }
 
@@ -704,6 +721,21 @@ mod tests {
             if i >= 9000 && i <= 10000 { r_echo = r_echo.max(r.abs()); }
         }
         assert!(r_echo > 0.1, "ping-pong must cross-feed L->R: {r_echo}");
+    }
+
+    #[test]
+    fn bode_stereo_independent() {
+        // C1: R-only input must produce R output (not annihilated / dual-mono).
+        let mut b = Bode::default();
+        let mut r_energy = 0.0;
+        let mut l_energy = 0.0;
+        for i in 0..6000 {
+            let x = (2.0 * std::f32::consts::PI * 500.0 * i as f32 / 48000.0).sin();
+            let (l, r) = b.process(0.0, x, 100.0, 48000.0);
+            if i > 3000 { r_energy += r * r; l_energy += l * l; }
+        }
+        assert!(r_energy > 0.01, "Bode must process R independently: {r_energy}");
+        assert!(l_energy < 1e-6, "L must stay silent for R-only input: {l_energy}");
     }
 
     #[test]

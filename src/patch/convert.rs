@@ -404,27 +404,32 @@ pub fn serum_to_patchv2(sp: &SerumPreset, category: &str) -> PatchV2 {
                                 "FXFilter" => { cov.push("FXFilter (P7b params + stereo)".into()); }
                                 "FXFlanger" => {
                                     let mut c = crate::fx::FxUnitConfig { kind: 5, ..Default::default() };
+                                    c.mix = kf("kParamMix", 0.5).clamp(0.0, 1.0);
                                     c.p = [kf("kParamRate", 0.5), kf("kParamDepth", 0.5), kf("kParamFeedback", 0.3), 0.0, 0.0, 0.0, 0.0, 0.0];
                                     rack_cfg.push(c); cov.push("FXFlanger params approximated (P8b)".into());
                                 }
                                 "FXPhaser" => {
                                     let mut c = crate::fx::FxUnitConfig { kind: 6, ..Default::default() };
+                                    c.mix = kf("kParamMix", 0.5).clamp(0.0, 1.0);
                                     c.p = [kf("kParamRate", 0.5), kf("kParamDepth", 0.5), kf("kParamStages", 4.0), 0.0, 0.0, 0.0, 0.0, 0.0];
                                     rack_cfg.push(c); cov.push("FXPhaser params approximated (P8b)".into());
                                 }
                                 "FXHyperD" => {
                                     let mut c = crate::fx::FxUnitConfig { kind: 7, ..Default::default() };
+                                    c.mix = kf("kParamMix", 0.5).clamp(0.0, 1.0);
                                     c.p = [kf("kParamRate", 0.3), kf("kParamDepth", 0.5), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
                                     rack_cfg.push(c); cov.push("FXHyperD params approximated (P8b)".into());
                                 }
                                 "FXBode" => {
                                     let mut c = crate::fx::FxUnitConfig { kind: 8, ..Default::default() };
+                                    c.mix = kf("kParamMix", 0.5).clamp(0.0, 1.0);
                                     c.p = [kf("kParamShift", 0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-                                    rack_cfg.push(c); cov.push("FXBode shift law (P8b)".into());
+                                    rack_cfg.push(c); cov.push("FXBode ring-mod approx, image suppression (P8b)".into());
                                 }
                                 "FXChorus" => { params.chorus_on = true; }
                                 "FXDelay" => {
                                     let mut c = crate::fx::FxUnitConfig { kind: 9, ..Default::default() };
+                                    c.mix = kf("kParamMix", 0.4).clamp(0.0, 1.0);
                                     c.p = [kf("kParamTime", 375.0), kf("kParamFeedback", 0.4), kf("kParamSync", 0.0), kf("kParamDiv", 4.0), kf("kParamPingPong", 0.0), 0.0, 0.0, 0.0];
                                     rack_cfg.push(c); cov.push("FXDelay sync bounds (P8b probe)".into());
                                 }
