@@ -42,7 +42,8 @@ impl SamplePlayer {
         let frames = data.samples.len() / data.channels.max(1) as usize;
         let end = end.min(frames);
         let start = start.min(end.saturating_sub(1));
-        Self { data, pos: start as f64, start, end, looping, gain, finished: false }
+        let finished = end == 0;
+        Self { data, pos: start as f64, start, end, looping, gain, finished }
     }
     pub fn is_finished(&self) -> bool {
         self.finished
@@ -51,12 +52,20 @@ impl SamplePlayer {
         if self.finished || self.end == 0 {
             return 0.0;
         }
+        // M1: a non-finite or non-positive increment would poison/DC-stick the
+        // voice forever; retire it instead.
+        if !inc.is_finite() || inc <= 0.0 {
+            self.finished = true;
+            return 0.0;
+        }
         let s = read_sample(&self.data, self.pos);
         self.pos += inc;
         if self.pos >= self.end as f64 {
             if self.looping && self.end > self.start {
                 // Wrap preserving the fractional overshoot (click-free at matched
-                // loop points).
+                // loop points). Note: when end==frames the i1 neighbor clamps to
+                // the last frame (a bounded micro-discontinuity at fractional inc,
+                // not a click); matched loops with end<frames are seamless.
                 let span = (self.end - self.start) as f64;
                 self.pos = self.start as f64 + (self.pos - self.end as f64).rem_euclid(span);
             } else {
@@ -149,5 +158,33 @@ mod tests {
         assert!((pitch_inc(72, 60, 48000, 48000.0) - 2.0).abs() < 1e-9);
         // Sample at 96k played at 48k -> inc 2 (half speed).
         assert!((pitch_inc(60, 60, 96000, 48000.0) - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn hostile_inc_retires() {
+        let data = sine_sample(100, 1.0);
+        for inc in [f64::NAN, f64::INFINITY, 0.0, -1.0] {
+            let mut p = SamplePlayer::new(data.clone(), 0, 100, true, 1.0);
+            let s = p.process(inc);
+            assert!(s == 0.0 && p.is_finished(), "hostile inc {inc} must retire");
+        }
+    }
+
+    #[test]
+    fn empty_sample_finished() {
+        let data = Arc::new(SampleData { sample_rate: 48000, channels: 1, samples: vec![] });
+        let p = SamplePlayer::new(data, 0, 0, true, 1.0);
+        assert!(p.is_finished(), "empty sample must report finished");
+    }
+
+    #[test]
+    fn fractional_inc_loop_stays_bounded() {
+        let data = sine_sample(1000, 10.0);
+        let mut p = SamplePlayer::new(data, 0, 1000, true, 1.0);
+        for _ in 0..5000 {
+            let s = p.process(0.7);
+            assert!(s.is_finite() && s.abs() <= 1.001, "fractional loop bounded: {s}");
+        }
+        assert!(!p.is_finished());
     }
 }
