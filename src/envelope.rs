@@ -22,6 +22,10 @@ pub struct Envelope {
     pub attack_samples: u32,
     /// Captured per-sample decay step at decay entry.
     pub decay_step: f32,
+    /// Level at decay entry (decay ramps from here toward sustain).
+    pub decay_from: f32,
+    /// Decay duration captured at decay entry (samples).
+    pub decay_total: u32,
     /// Level at note-off (release starts here, full captured duration).
     pub release_start: f32,
     /// Whether the note is currently held (note-on).
@@ -49,6 +53,8 @@ impl Envelope {
         self.release_samples = 0;
         self.release_start = 0.0;
         self.decay_step = 0.0;
+        self.decay_from = 0.0;
+        self.decay_total = 0;
         self.held = true;
     }
 
@@ -68,6 +74,10 @@ impl Envelope {
         }
         match self.stage {
             Stage::Attack => {
+                // Track live sustain while held so the decay target is current.
+                if self.held {
+                    self.sustain = sustain;
+                }
                 // Captured duration: reaches exactly 1.0 at stage boundary.
                 self.level = (self.level + 1.0 / self.attack_samples as f32).min(1.0);
                 self.remaining = self.remaining.saturating_sub(1);
@@ -75,7 +85,9 @@ impl Envelope {
                     if decay_samples > 0 {
                         self.stage = Stage::Decay;
                         self.remaining = decay_samples;
-                        self.decay_step = (1.0 - self.sustain) / decay_samples as f32;
+                        self.decay_from = self.level;
+                        self.decay_total = decay_samples;
+                        self.decay_step = (self.decay_from - self.sustain) / decay_samples as f32;
                     } else {
                         self.stage = Stage::Sustain;
                         self.level = self.sustain;
@@ -83,6 +95,14 @@ impl Envelope {
                 }
             }
             Stage::Decay => {
+                // Live sustain + live decay time while held: turning SUSTAIN or
+                // DECAY down mid-note must redirect the ramp immediately (the
+                // old captured-only law ignored them until the decay finished).
+                if self.held {
+                    self.sustain = sustain;
+                    let total = decay_samples.max(1);
+                    self.decay_step = (self.decay_from - self.sustain) / total as f32;
+                }
                 self.level = (self.level - self.decay_step).max(self.sustain);
                 self.remaining = self.remaining.saturating_sub(1);
                 if self.remaining == 0 {
@@ -165,5 +185,46 @@ mod adsr_tests {
         for _ in 0..500 { e.tick(10, 500, 0.4); }
         assert_eq!(e.stage, Stage::Sustain);
         assert!((e.level - 0.4).abs() < 1e-5);
+    }
+
+    #[test]
+    fn sustain_turned_down_mid_decay_redirects_immediately() {
+        let mut e = Envelope::default();
+        e.trigger(10, 1.0);
+        for _ in 0..10 { e.tick(10, 500, 1.0); } // enter decay
+        for _ in 0..100 { e.tick(10, 500, 1.0); }
+        let before = e.level;
+        // Sustain knob dropped while the note is still held: the very next
+        // sample must head toward the new sustain, not wait for decay to end.
+        e.tick(10, 500, 0.2);
+        assert!(e.level < before - 1e-3, "sustain change must act now: {} -> {}", before, e.level);
+        for _ in 0..500 { e.tick(10, 500, 0.2); }
+        assert_eq!(e.stage, Stage::Sustain);
+        assert!((e.level - 0.2).abs() < 1e-5);
+    }
+
+    #[test]
+    fn sustain_is_live_while_held_in_sustain_stage() {
+        let mut e = Envelope::default();
+        e.trigger(10, 0.8);
+        for _ in 0..10 { e.tick(10, 0, 0.8); }
+        assert_eq!(e.stage, Stage::Sustain);
+        e.tick(10, 0, 0.3);
+        assert!((e.level - 0.3).abs() < 1e-6, "held sustain must follow the knob");
+    }
+
+    #[test]
+    fn decay_turned_down_mid_decay_steepens() {
+        let mut e = Envelope::default();
+        e.trigger(10, 0.5);
+        for _ in 0..10 { e.tick(10, 1000, 0.5); }
+        for _ in 0..100 { e.tick(10, 1000, 0.5); }
+        let slow = e.level;
+        e.tick(10, 1000, 0.5);
+        let slow_step = slow - e.level;
+        let before = e.level;
+        e.tick(10, 100, 0.5); // decay time shortened while held
+        let fast_step = before - e.level;
+        assert!(fast_step > slow_step * 5.0, "shorter decay must steepen now: {slow_step} -> {fast_step}");
     }
 }

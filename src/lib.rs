@@ -1876,3 +1876,94 @@ mod prompt20_tests {
         assert_eq!(lat, protected::mode::INTRINSIC_D + protected::pipeline_latency(512));
     }
 }
+
+#[cfg(test)]
+mod adsr_chain_tests {
+    use super::*;
+
+    fn rms(t: &mut Tide, n: usize) -> f32 {
+        let mut acc = 0.;
+        for _ in 0..n {
+            let sc = t.sample_controls();
+            let x = t.engine.process_sample(&sc)[0];
+            acc += x * x;
+        }
+        (acc / n as f32).sqrt()
+    }
+    fn set(t: &Tide, id: &str, norm: f32) {
+        unsafe {
+            let ptr = t.controls.param_map().into_iter().find(|(i, _, _)| i == id).unwrap().1;
+            ptr._internal_set_normalized_value(norm);
+        }
+    }
+    /// Mimic host initialize: seed every smoother to its current value.
+    fn warm(t: &Tide) {
+        for (_, ptr, _) in t.controls.param_map() {
+            unsafe { ptr._internal_update_smoother(48000., true); }
+        }
+    }
+    fn note(t: &mut Tide) {
+        let a = t.controls.attack.value();
+        let s = t.controls.env_sustain.value();
+        t.engine.start_note(69, 0, None, 1., a, s, Origin::Host, 0);
+    }
+
+    #[test]
+    fn sustain_knob_changes_held_note_level() {
+        let mut loud = Tide::default();
+        set(&loud, "env_sustain", 1.0);
+        set(&loud, "env_decay", 0.3);
+        warm(&loud);
+        note(&mut loud);
+        let _ = rms(&mut loud, 40000); // past the 600ms decay
+        let loud_rms = rms(&mut loud, 4000);
+
+        let mut quiet = Tide::default();
+        set(&quiet, "env_sustain", 0.2);
+        set(&quiet, "env_decay", 0.3);
+        warm(&quiet);
+        note(&mut quiet);
+        let _ = rms(&mut quiet, 40000);
+        let quiet_rms = rms(&mut quiet, 4000);
+        assert!(quiet_rms < loud_rms * 0.5, "sustain must scale held level: {quiet_rms} vs {loud_rms}");
+    }
+
+    #[test]
+    fn decay_knob_changes_held_note_decay() {
+        // Same sustain, short vs long decay: measured mid-decay the short one
+        // must already be nearer sustain (quieter).
+        let mut long = Tide::default();
+        set(&long, "env_sustain", 0.3);
+        set(&long, "env_decay", 1.0); // 2000ms
+        warm(&long);
+        note(&mut long);
+        let _ = rms(&mut long, 4800); // 100ms
+        let long_rms = rms(&mut long, 4800);
+
+        let mut short = Tide::default();
+        set(&short, "env_sustain", 0.3);
+        set(&short, "env_decay", 0.05); // 100ms
+        warm(&short);
+        note(&mut short);
+        let _ = rms(&mut short, 4800);
+        let short_rms = rms(&mut short, 4800);
+        assert!(short_rms < long_rms * 0.8, "shorter decay must be quieter mid-note: {short_rms} vs {long_rms}");
+    }
+
+    #[test]
+    fn sustain_knob_acts_immediately_mid_decay() {
+        let mut t = Tide::default();
+        set(&t, "env_sustain", 1.0);
+        set(&t, "env_decay", 1.0); // 2000ms decay
+        warm(&t);
+        note(&mut t);
+        let _ = rms(&mut t, 4800); // 100ms into decay
+        let before = rms(&mut t, 4800);
+        set(&t, "env_sustain", 0.1); // turn down while held, mid-decay
+        warm(&t); // host re-targets smoothers on the next block
+        // The decay must now head to the NEW sustain instead of finishing at 1.0.
+        let _ = rms(&mut t, 96000); // let the redirected decay complete
+        let after = rms(&mut t, 4800);
+        assert!(after < before * 0.5, "sustain turn-down must redirect the decay: {before} -> {after}");
+    }
+}
