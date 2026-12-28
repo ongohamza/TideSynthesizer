@@ -12,3 +12,18 @@ __pycache__/
 
 # Generated installer payload (staged by build-windows-installer.sh)
 packaging/payload/
+
+# Compiled binaries, installers, archives, and build backups
+*.exe
+*.dll
+*.clap
+*.so
+*.dylib
+*.pdb
+*.msi
+*.dmg
+*.AppImage
+*.zip
+*.tar.gz
+*.bak
+*.bak-*

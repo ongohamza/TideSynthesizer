@@ -13,7 +13,7 @@ use super::layout::SynthArrangement;
 use super::model::{AppearanceAction, UiState, VisualizerStyle};
 use super::shell;
 use super::theme::Palette;
-use super::widgets::{self, knob, knob_observed, mono, note, panel, pill, toggle};
+use super::widgets::{self, knob, knob_observed, mono, note, panel, pill};
 use super::{Message, NavigationAction};
 use crate::Controls;
 use nice_plug::params::Params;
@@ -243,6 +243,36 @@ fn fx_strip_unit(p: &Palette, controls: &Controls, power: ControlId, a: ControlI
     .into()
 }
 
+/// One tempo-sync-capable effect strip: power + SYNC + TIME/DIV + two knobs.
+fn fx_strip_sync_unit(
+    p: &Palette,
+    controls: &Controls,
+    power: ControlId,
+    sync_pid: &str,
+    div_pid: &str,
+    value_pid: &str,
+    value_label: &str,
+    b: ControlId,
+    c: ControlId,
+) -> Element<'static, Message> {
+    let p = *p;
+    let d = p.knob_diameter * 0.72;
+    container(
+        row![
+            live_control(&p, controls, power, d),
+            fx_sync_toggle(&p, controls, sync_pid),
+            fx_time_slot(&p, controls, sync_pid, div_pid, value_pid, value_label, d),
+            live_control(&p, controls, b, d),
+            live_control(&p, controls, c, d),
+        ]
+        .spacing(8)
+        .align_y(nice_plug_iced::iced::Center),
+    )
+    .padding(p.panel_padding as u16)
+    .style(move |_| widgets::box_style(p.panel, p.border, p.panel_radius))
+    .into()
+}
+
 fn fx_strip(p: &Palette, controls: &Controls) -> Element<'static, Message> {
     row![
         fx_strip_unit(
@@ -252,17 +282,23 @@ fn fx_strip(p: &Palette, controls: &Controls) -> Element<'static, Message> {
             ControlId::ChorusDepth,
             ControlId::ChorusMix
         ),
-        fx_strip_unit(
+        fx_strip_sync_unit(
             p, controls,
             ControlId::DelayPower,
-            ControlId::DelayTime,
+            "delay_sync",
+            "delay_div",
+            "delay_time",
+            "TIME",
             ControlId::DelayFeedback,
             ControlId::DelayMix
         ),
-        fx_strip_unit(
+        fx_strip_sync_unit(
             p, controls,
             ControlId::ReverbPower,
-            ControlId::ReverbSize,
+            "reverb_sync",
+            "reverb_div",
+            "reverb_size",
+            "SIZE",
             ControlId::ReverbDamp,
             ControlId::ReverbMix
         ),
@@ -286,10 +322,24 @@ fn fx_rows(p: &Palette, controls: &Controls) -> Element<'static, Message> {
         .align_y(nice_plug_iced::iced::Center)
         .into()
     };
+    let row_of_sync = |power: ControlId, sync_pid: &str, div_pid: &str, value_pid: &str, value_label: &str, b: ControlId, c: ControlId| {
+        let d = p.knob_diameter * 0.72;
+        row![
+            live_control(p, controls, power, d),
+            Space::new().width(6),
+            fx_sync_toggle(p, controls, sync_pid),
+            fx_time_slot(p, controls, sync_pid, div_pid, value_pid, value_label, d),
+            live_control(p, controls, b, d),
+            live_control(p, controls, c, d),
+        ]
+        .spacing(12)
+        .align_y(nice_plug_iced::iced::Center)
+        .into()
+    };
     column![
         panel(p, "CHORUS", row_of(ControlId::ChorusPower, ControlId::ChorusRate, ControlId::ChorusDepth, ControlId::ChorusMix)),
-        panel(p, "DELAY", row_of(ControlId::DelayPower, ControlId::DelayTime, ControlId::DelayFeedback, ControlId::DelayMix)),
-        panel(p, "REVERB", row_of(ControlId::ReverbPower, ControlId::ReverbSize, ControlId::ReverbDamp, ControlId::ReverbMix)),
+        panel(p, "DELAY", row_of_sync(ControlId::DelayPower, "delay_sync", "delay_div", "delay_time", "TIME", ControlId::DelayFeedback, ControlId::DelayMix)),
+        panel(p, "REVERB", row_of_sync(ControlId::ReverbPower, "reverb_sync", "reverb_div", "reverb_size", "SIZE", ControlId::ReverbDamp, ControlId::ReverbMix)),
     ]
     .spacing(p.panel_gap)
     .into()
@@ -309,10 +359,23 @@ fn fx_stack(p: &Palette, controls: &Controls) -> Element<'static, Message> {
         .align_y(nice_plug_iced::iced::Center)
         .into()
     };
+    let unit_sync = |power: ControlId, sync_pid: &str, div_pid: &str, value_pid: &str, value_label: &str, b: ControlId, c: ControlId| {
+        let d = p.knob_diameter * 0.66;
+        row![
+            live_control(p, controls, power, d),
+            fx_sync_toggle(p, controls, sync_pid),
+            fx_time_slot(p, controls, sync_pid, div_pid, value_pid, value_label, d),
+            live_control(p, controls, b, d),
+            live_control(p, controls, c, d),
+        ]
+        .spacing(8)
+        .align_y(nice_plug_iced::iced::Center)
+        .into()
+    };
     column![
         panel(p, "CHORUS", unit(ControlId::ChorusPower, ControlId::ChorusRate, ControlId::ChorusDepth, ControlId::ChorusMix)),
-        panel(p, "DELAY", unit(ControlId::DelayPower, ControlId::DelayTime, ControlId::DelayFeedback, ControlId::DelayMix)),
-        panel(p, "REVERB", unit(ControlId::ReverbPower, ControlId::ReverbSize, ControlId::ReverbDamp, ControlId::ReverbMix)),
+        panel(p, "DELAY", unit_sync(ControlId::DelayPower, "delay_sync", "delay_div", "delay_time", "TIME", ControlId::DelayFeedback, ControlId::DelayMix)),
+        panel(p, "REVERB", unit_sync(ControlId::ReverbPower, "reverb_sync", "reverb_div", "reverb_size", "SIZE", ControlId::ReverbDamp, ControlId::ReverbMix)),
     ]
     .spacing(p.panel_gap)
     .into()
@@ -362,9 +425,28 @@ fn macros_panel(p: &Palette, controls: &Controls) -> Element<'static, Message> {
 /// The SYNTH page for one scene arrangement.
 /// XY joystick pad controlling the 4-oscillator bilinear mix. Drag to move.
 struct Joystick { x: f32, y: f32, p: Palette }
+
+#[derive(Default)]
+struct JoystickState {
+    /// True only between a left press inside the pad and the matching release
+    /// (which is honoured anywhere, including far outside the pad/window).
+    dragging: bool,
+}
+
+/// Normalize an absolute cursor position to pad coordinates (clamped 0..1).
+/// Outside positions clamp to the edge instead of being ignored, so a drag
+/// that leaves the pad keeps tracking and never gets stuck.
+fn joy_xy_at(rect: Rectangle, abs: Point) -> (f32, f32) {
+    let lx = abs.x - rect.x;
+    let ly = abs.y - rect.y;
+    let x = if rect.width > 0.0 { (lx / rect.width).clamp(0.0, 1.0) } else { 0.5 };
+    let y = if rect.height > 0.0 { (1.0 - ly / rect.height).clamp(0.0, 1.0) } else { 0.5 };
+    (x, y)
+}
+
 impl canvas::Program<Message> for Joystick {
-    type State = ();
-    fn draw(&self, _: &(), renderer: &nice_plug_iced::iced::Renderer, _: &nice_plug_iced::iced::Theme, rect: Rectangle, _: nice_plug_iced::iced::mouse::Cursor) -> Vec<canvas::Geometry> {
+    type State = JoystickState;
+    fn draw(&self, _: &JoystickState, renderer: &nice_plug_iced::iced::Renderer, _: &nice_plug_iced::iced::Theme, rect: Rectangle, _: nice_plug_iced::iced::mouse::Cursor) -> Vec<canvas::Geometry> {
         let p = &self.p;
         let mut f = canvas::Frame::new(renderer, rect.size());
         f.fill_rectangle(Point::ORIGIN, rect.size(), widgets::color(p.display));
@@ -378,17 +460,49 @@ impl canvas::Program<Message> for Joystick {
         f.fill(&canvas::Path::circle(Point::new(hx, hy), 6.0), widgets::color(p.accent));
         vec![f.into_geometry()]
     }
-    fn update(&self, _: &mut (), event: &canvas::Event, rect: Rectangle, cursor: nice_plug_iced::iced::mouse::Cursor) -> Option<canvas::Action<Message>> {
+    fn update(&self, state: &mut JoystickState, event: &canvas::Event, rect: Rectangle, cursor: nice_plug_iced::iced::mouse::Cursor) -> Option<canvas::Action<Message>> {
         use nice_plug_iced::iced::mouse;
-        let pos = cursor.position_in(rect)?;
+        let publish_at = |abs: Point| {
+            let (x, y) = joy_xy_at(rect, abs);
+            canvas::Action::publish(Message::JoyXY { x, y }).and_capture()
+        };
         match event {
-            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-            | canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
-                let x = (pos.x / rect.width).clamp(0.0, 1.0);
-                let y = (1.0 - pos.y / rect.height).clamp(0.0, 1.0);
-                Some(canvas::Action::publish(Message::JoyXY { x, y }).and_capture())
+            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                // Only a left press that lands on the pad starts a drag.
+                cursor.position_in(rect)?;
+                let abs = cursor.position()?;
+                state.dragging = true;
+                Some(publish_at(abs))
+            }
+            canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                // Hover never moves the joystick; only an active drag does.
+                if !state.dragging {
+                    return None;
+                }
+                let abs = cursor.position()?;
+                Some(publish_at(abs))
+            }
+            canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                // Unconditional end of drag, even if the pointer is outside the
+                // pad: the release must never stay "bound" to the joystick.
+                if state.dragging {
+                    state.dragging = false;
+                    Some(canvas::Action::capture())
+                } else {
+                    None
+                }
             }
             _ => None,
+        }
+    }
+    fn mouse_interaction(&self, state: &JoystickState, bounds: Rectangle, cursor: nice_plug_iced::iced::mouse::Cursor) -> nice_plug_iced::iced::mouse::Interaction {
+        use nice_plug_iced::iced::mouse;
+        if state.dragging {
+            mouse::Interaction::Grabbing
+        } else if cursor.is_over(bounds) {
+            mouse::Interaction::Pointer
+        } else {
+            mouse::Interaction::default()
         }
     }
 }
@@ -581,10 +695,22 @@ pub fn fx(p: &Palette, controls: &crate::Controls) -> Element<'static, Message> 
     let detail = |power: ControlId, knobs: [ControlId; 3]| {
         let d = p.knob_diameter;
         row![
-            toggle(p, power, false),
+            live(power, d),
             live(knobs[0], d),
             live(knobs[1], d),
             live(knobs[2], d),
+        ]
+        .spacing(12)
+        .into()
+    };
+    let detail_sync = |power: ControlId, sync_pid: &str, div_pid: &str, value_pid: &str, value_label: &str, b: ControlId, c: ControlId| {
+        let d = p.knob_diameter;
+        row![
+            live(power, d),
+            fx_sync_toggle(p, controls, sync_pid),
+            fx_time_slot(p, controls, sync_pid, div_pid, value_pid, value_label, d),
+            live(b, d),
+            live(c, d),
         ]
         .spacing(12)
         .into()
@@ -606,25 +732,27 @@ pub fn fx(p: &Palette, controls: &crate::Controls) -> Element<'static, Message> 
             panel(
                 p,
                 "DELAY",
-                detail(
+                detail_sync(
                     ControlId::DelayPower,
-                    [
-                        ControlId::DelayTime,
-                        ControlId::DelayFeedback,
-                        ControlId::DelayMix
-                    ]
+                    "delay_sync",
+                    "delay_div",
+                    "delay_time",
+                    "TIME",
+                    ControlId::DelayFeedback,
+                    ControlId::DelayMix
                 )
             ),
             panel(
                 p,
                 "REVERB",
-                detail(
+                detail_sync(
                     ControlId::ReverbPower,
-                    [
-                        ControlId::ReverbSize,
-                        ControlId::ReverbDamp,
-                        ControlId::ReverbMix
-                    ]
+                    "reverb_sync",
+                    "reverb_div",
+                    "reverb_size",
+                    "SIZE",
+                    ControlId::ReverbDamp,
+                    ControlId::ReverbMix
                 )
             ),
         ]
@@ -777,6 +905,39 @@ fn live_by_id(p: &Palette, controls: &Controls, pid: &str, label: &str, d: f32) 
     }
 }
 
+/// True when a boolean host param (by stable ID) is currently on.
+fn param_on(controls: &Controls, pid: &str) -> bool {
+    controls
+        .param_map()
+        .into_iter()
+        .find(|(i, _, _)| i == pid)
+        .map(|(_, ptr, _)| unsafe { ptr.modulated_normalized_value() > 0.5 })
+        .unwrap_or(false)
+}
+
+/// Live SYNC toggle for tempo-synced effects (click toggles the host bool).
+fn fx_sync_toggle(p: &Palette, controls: &Controls, sync_pid: &str) -> Element<'static, Message> {
+    live_by_id(p, controls, sync_pid, "SYNC", p.knob_diameter)
+}
+
+/// TIME/SIZE slot of a tempo-sync-capable effect: the free ms/size knob when
+/// sync is off, or the note-division selector (click / wheel) when sync is on.
+fn fx_time_slot(
+    p: &Palette,
+    controls: &Controls,
+    sync_pid: &str,
+    div_pid: &str,
+    value_pid: &str,
+    label: &str,
+    d: f32,
+) -> Element<'static, Message> {
+    if param_on(controls, sync_pid) {
+        live_by_id(p, controls, div_pid, label, d)
+    } else {
+        live_by_id(p, controls, value_pid, label, d)
+    }
+}
+
 /// Resolve a continuous ControlId to its live host float parameter (Prompt 17).
 fn resolve_float<'a>(controls: &'a crate::Controls, id: ControlId) -> Option<&'a nice_plug::params::FloatParam> {
     let pid = id.param_id()?;
@@ -795,4 +956,67 @@ fn resolve_float<'a>(controls: &'a crate::Controls, id: ControlId) -> Option<&'a
         "macro_space" => &c.macro_space, "macro_texture" => &c.macro_texture,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod joystick_tests {
+    use super::*;
+    use nice_plug_iced::iced::event::Status;
+    use nice_plug_iced::iced::mouse;
+    use nice_plug_iced::iced::widget::canvas::Program as _;
+
+    fn joy() -> Joystick {
+        Joystick { x: 0.5, y: 0.5, p: Palette::midnight() }
+    }
+
+    /// Unwraps an action into (message, captured).
+    fn unpack(action: canvas::Action<Message>) -> (Option<Message>, bool) {
+        let (message, _redraw, status) = action.into_inner();
+        (message, status == Status::Captured)
+    }
+
+    #[test]
+    fn hover_never_moves_the_joystick() {
+        let rect = Rectangle::new(Point::new(100.0, 50.0), nice_plug_iced::iced::Size::new(200.0, 100.0));
+        let j = joy();
+        let mut state = JoystickState::default();
+        let moved = canvas::Event::Mouse(mouse::Event::CursorMoved { position: Point::new(150.0, 100.0) });
+        let action = j.update(&mut state, &moved, rect, mouse::Cursor::Available(Point::new(150.0, 100.0)));
+        assert!(action.is_none(), "hover motion must not publish or capture");
+        assert!(!state.dragging);
+        // Coordinates mapping is still correct for an actual dragged position.
+        let (x, y) = joy_xy_at(rect, Point::new(150.0, 100.0));
+        assert!((x - 0.25).abs() < 1e-6 && (y - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn drag_tracks_outside_and_release_anywhere_ends_it() {
+        let rect = Rectangle::new(Point::new(100.0, 50.0), nice_plug_iced::iced::Size::new(200.0, 100.0));
+        let j = joy();
+        let mut state = JoystickState::default();
+        // Press outside: ignored.
+        let press = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        assert!(j.update(&mut state, &press, rect, mouse::Cursor::Available(Point::new(10.0, 10.0))).is_none());
+        assert!(!state.dragging);
+        // Press inside starts the drag and publishes the pressed position.
+        assert!(j.update(&mut state, &press, rect, mouse::Cursor::Available(Point::new(150.0, 100.0))).is_some());
+        assert!(state.dragging);
+        // Move far outside while dragging: still tracked, clamped to top-left.
+        let moved = canvas::Event::Mouse(mouse::Event::CursorMoved { position: Point::new(-500.0, -500.0) });
+        let (msg, cap) = unpack(j.update(&mut state, &moved, rect, mouse::Cursor::Available(Point::new(-500.0, -500.0))).expect("drag move must publish"));
+        assert!(cap, "drag move must keep capture while button is held");
+        match msg {
+            Some(Message::JoyXY { x, y }) => assert!(x == 0.0 && y == 1.0, "expected top-left clamp, got {x},{y}"),
+            other => panic!("expected JoyXY, got {other:?}"),
+        }
+        // Release far outside: clears drag and stops publishing/capturing.
+        let release = canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let action = j.update(&mut state, &release, rect, mouse::Cursor::Available(Point::new(-500.0, -500.0)));
+        assert!(action.is_some(), "release must be consumed");
+        assert!(!state.dragging, "release outside must end the drag");
+        // Subsequent hover motion is inert again.
+        let hover_pos = Point::new(200.0, 100.0);
+        let action = j.update(&mut state, &moved, rect, mouse::Cursor::Available(hover_pos));
+        assert!(action.is_none(), "mouse must not stay bound after release");
+    }
 }

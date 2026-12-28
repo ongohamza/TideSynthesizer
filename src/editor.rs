@@ -1043,6 +1043,8 @@ impl Panel {
         sp.lfo_sync = get("lfo_sync") > 0.5; sp.lfo_div = get("lfo_div") as u8;
         sp.a_uni = get("a_uni") as u8; sp.b_uni = get("b_uni") as u8;
         sp.chorus_on = get("chorus_on") > 0.5; sp.delay_on = get("delay_on") > 0.5; sp.reverb_on = get("reverb_on") > 0.5;
+        sp.delay_sync = get("delay_sync") > 0.5; sp.delay_div = get("delay_div") as u8;
+        sp.reverb_sync = get("reverb_sync") > 0.5; sp.reverb_div = get("reverb_div") as u8;
         sp.pitch_range = get("pitch_range") as u8;
         let ob = |pre: &str| crate::engine::osc::OscBase {
             on: get(&format!("{pre}_on")) > 0.5, oct: get(&format!("{pre}_oct")),
@@ -1132,6 +1134,8 @@ impl Panel {
             ("filter_mode", sp.filter_mode as f32), ("lfo_shape", sp.lfo_shape as f32),
             ("a_uni", sp.a_uni as f32), ("b_uni", sp.b_uni as f32),
             ("chorus_on", sp.chorus_on as u8 as f32), ("delay_on", sp.delay_on as u8 as f32),
+            ("delay_sync", sp.delay_sync as u8 as f32), ("delay_div", sp.delay_div as f32),
+            ("reverb_sync", sp.reverb_sync as u8 as f32), ("reverb_div", sp.reverb_div as f32),
             ("reverb_on", sp.reverb_on as u8 as f32), ("filter_on", true as u8 as f32),
             ("env_on", true as u8 as f32), ("pitch_range", sp.pitch_range as f32),
             ("arp_on", patch.arp.on as u8 as f32), ("arp_dir", patch.arp.dir as f32),

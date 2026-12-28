@@ -443,6 +443,16 @@ struct Controls {
     b_uni: IntParam,
     #[id = "b_gain"]
     b_gain: FloatParam,
+    // Tempo sync for the built-in delay/reverb (appended: existing param
+    // indices/IDs above stay untouched for host automation compatibility).
+    #[id = "delay_sync"]
+    delay_sync: BoolParam,
+    #[id = "delay_div"]
+    delay_div: IntParam,
+    #[id = "reverb_sync"]
+    reverb_sync: BoolParam,
+    #[id = "reverb_div"]
+    reverb_div: IntParam,
     /// Persisted non-param patch state (LFO curve, bank, tempo, content, modules).
     #[persist = "tide_patch"]
     pub patch_state: PatchState,
@@ -497,6 +507,16 @@ impl Default for Controls {
                         .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-' || *c == '+' || *c == 'e' || *c == 'E')
                         .collect();
                     t.parse::<f32>().ok()
+                }))
+        }
+        // Note-division int param with musical text readout ("1/8D", "1/4T", ...).
+        fn sync_div_param(name: &str, default: i32, max: i32) -> IntParam {
+            IntParam::new(name, default, IntRange::Linear { min: 0, max })
+                .with_value_to_string(std::sync::Arc::new(|v: i32| {
+                    crate::modulation::sync_division_label(v).to_string()
+                }))
+                .with_string_to_value(std::sync::Arc::new(|s: &str| {
+                    crate::modulation::sync_division_from_label(s)
                 }))
         }
         Self {
@@ -674,6 +694,10 @@ impl Default for Controls {
             b_warp: param("Osc B warp", 0., 0., 1., ""),
             b_uni: IntParam::new("Osc B unison", 1, IntRange::Linear { min: 1, max: 16 }),
             b_gain: param("Osc B gain", 1., 0., 1., ""),
+            delay_sync: BoolParam::new("Delay tempo sync", false),
+            delay_div: sync_div_param("Delay division", 4, crate::modulation::DELAY_DIV_COUNT - 1),
+            reverb_sync: BoolParam::new("Reverb tempo sync", false),
+            reverb_div: sync_div_param("Reverb division", 10, crate::modulation::REVERB_DIV_COUNT - 1),
             patch_state: PatchState::default(),
         }
     }
@@ -939,8 +963,10 @@ impl Tide {
             chorus_depth: p.chorus_depth.value(), chorus_mix: p.chorus_mix.value(),
             delay_on: p.delay_on.value(), delay_time: p.delay_time.value(),
             delay_feedback: p.delay_feedback.value(), delay_mix: p.delay_mix.value(),
+            delay_sync: p.delay_sync.value(), delay_div: p.delay_div.value().clamp(0, crate::modulation::DELAY_DIV_COUNT - 1) as u8,
             reverb_on: p.reverb_on.value(), reverb_size: p.reverb_size.value(),
             reverb_damp: p.reverb_damp.value(), reverb_mix: p.reverb_mix.value(),
+            reverb_sync: p.reverb_sync.value(), reverb_div: p.reverb_div.value().clamp(0, crate::modulation::REVERB_DIV_COUNT - 1) as u8,
             macro_motion: p.macro_motion.value(), macro_tone: p.macro_tone.value(),
             macro_space: p.macro_space.value(), macro_texture: p.macro_texture.value(),
             macro5: p.macro5.value(), macro6: p.macro6.value(),
@@ -1042,10 +1068,14 @@ impl Tide {
             delay_time: p.delay_time.value(),
             delay_feedback: p.delay_feedback.value(),
             delay_mix: p.delay_mix.value(),
+            delay_sync: p.delay_sync.value(),
+            delay_div: p.delay_div.value().clamp(0, crate::modulation::DELAY_DIV_COUNT - 1) as u8,
             reverb_on: p.reverb_on.value(),
             reverb_size: p.reverb_size.value(),
             reverb_damp: p.reverb_damp.value(),
             reverb_mix: p.reverb_mix.value(),
+            reverb_sync: p.reverb_sync.value(),
+            reverb_div: p.reverb_div.value().clamp(0, crate::modulation::REVERB_DIV_COUNT - 1) as u8,
             macro_motion: p.macro_motion.value(),
             macro_tone: p.macro_tone.value(),
             macro_space: p.macro_space.value(),
@@ -1684,6 +1714,39 @@ mod prompt16_tests {
         assert_eq!(p.routes, q.routes);
         assert_eq!(p.arp, q.arp);
         assert_eq!(j, q.to_json()); // deterministic
+    }
+
+    #[test]
+    fn delay_reverb_sync_params_roundtrip_and_migrate() {
+        let t = Tide::default();
+        let set = |id: &str, norm: f32| unsafe {
+            let ptr = t.controls.param_map().into_iter().find(|(i, _, _)| i == id).unwrap().1;
+            ptr._internal_set_normalized_value(norm);
+        };
+        set("delay_sync", 1.0);
+        set("delay_div", 7.0 / 12.0); // 1/4
+        set("reverb_sync", 1.0);
+        set("reverb_div", 13.0 / 14.0); // 2 BARS
+        let p = t.capture_patch("s", "Synced");
+        assert!(p.params.delay_sync);
+        assert_eq!(p.params.delay_div, 7);
+        assert!(p.params.reverb_sync);
+        assert_eq!(p.params.reverb_div, 13);
+        let sc = t.sample_controls();
+        assert!(sc.delay_sync && sc.reverb_sync);
+        assert_eq!((sc.delay_div, sc.reverb_div), (7, 13));
+        let q = patch::Patch::from_json(&p.to_json()).unwrap();
+        assert_eq!(p.params, q.params);
+        // Old presets without the new fields load with sync off defaults.
+        let old: patch::Patch = serde_json::from_str(r#"{"schema":1,"id":"old","name":"Old"}"#).unwrap();
+        assert!(!old.params.delay_sync && !old.params.reverb_sync);
+        assert_eq!((old.params.delay_div, old.params.reverb_div), (4, 10));
+        // Out-of-range division indices are sanitized back to defaults.
+        let mut bad = old.params.clone();
+        bad.delay_div = 200;
+        bad.reverb_div = 200;
+        assert!(bad.sanitize());
+        assert_eq!((bad.delay_div, bad.reverb_div), (4, 10));
     }
 
     #[test]

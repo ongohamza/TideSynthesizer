@@ -91,10 +91,16 @@ pub struct SampleControls {
     pub delay_time: f32,
     pub delay_feedback: f32,
     pub delay_mix: f32,
+    /// Tempo-synced delay time (note ladder index) instead of milliseconds.
+    pub delay_sync: bool,
+    pub delay_div: u8,
     pub reverb_on: bool,
     pub reverb_size: f32,
     pub reverb_damp: f32,
     pub reverb_mix: f32,
+    /// Tempo-synced reverb decay RT60 (note ladder index) instead of SIZE.
+    pub reverb_sync: bool,
+    pub reverb_div: u8,
     pub macro_motion: f32,
     pub macro_tone: f32,
     pub macro_space: f32,
@@ -142,7 +148,9 @@ impl SampleControls {
             b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            delay_sync: false, delay_div: 4,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            reverb_sync: false, reverb_div: 10,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., macro5: 0., macro6: 0., macro7: 0., macro8: 0., mod_wheel: 0., pitch_range: 2.,
             arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, arp_swing: 0.0, arp_latch: false, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
             routes: [ModRouteSample::default(); 64],
@@ -167,7 +175,9 @@ impl Default for SampleControls {
             b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            delay_sync: false, delay_div: 4,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            reverb_sync: false, reverb_div: 10,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., macro5: 0., macro6: 0., macro7: 0., macro8: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, arp_swing: 0.0, arp_latch: false, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
             routes: [ModRouteSample::default(); 64],
         }
@@ -888,9 +898,21 @@ impl Engine {
         let chorus_depth_eff = (sc.chorus_depth + ms.chorus_depth).clamp(0.0, 1.0);
         let chorus_mix_eff = (sc.chorus_mix + ms.chorus_mix).clamp(0.0, 1.0);
         let delay_time_eff = (sc.delay_time + ms.delay_time_ms).clamp(1.0, 2000.0);
+        // Tempo-synced time overrides the free ms time (and its modulation) so
+        // the echo always lands on the selected note division of the host tempo.
+        // The delay line is 2 s long; clamp the synced length to its capacity.
+        let delay_time_eff = if sc.delay_sync {
+            (modulation::sync_division_seconds(tempo, sc.delay_div as usize) * 1000.0).clamp(1.0, 2000.0)
+        } else {
+            delay_time_eff
+        };
         let delay_feedback_eff = (sc.delay_feedback + ms.delay_feedback).clamp(0.0, 0.95);
         let delay_mix_eff = (sc.delay_mix + 0.15 * sc.macro_space + ms.delay_mix).clamp(0.0, 1.0);
         let reverb_size_eff = (sc.reverb_size + 0.25 * sc.macro_space + ms.reverb_size).clamp(0.0, 1.0);
+        // Tempo-synced reverb decay: RT60 = note length at the effective tempo.
+        let reverb_rt60_sync = sc
+            .reverb_sync
+            .then(|| modulation::sync_division_seconds(tempo, sc.reverb_div as usize));
         let reverb_damp_eff = (sc.reverb_damp + ms.reverb_damp).clamp(0.0, 1.0);
         let reverb_mix_eff = (sc.reverb_mix + 0.30 * sc.macro_space + ms.reverb_mix).clamp(0.0, 1.0);
         let release_eff = (env_release_ms * 4.0_f32.powf(sc.macro_space) * 2.0_f32.powf(ms.release_oct)).clamp(5.0, 1500.0);
@@ -1005,7 +1027,7 @@ impl Engine {
         if self.filtered_r.abs() < 1.0e-20 { self.filtered_r = 0.0; }
         let (cl, cr) = self.chorus.process(self.filtered_l, self.filtered_r, chorus_rate_eff, chorus_depth_eff, chorus_mix_eff, sc.chorus_on, self.rate);
         let (dl, dr) = self.delay.process(cl, cr, delay_time_eff, delay_feedback_eff, delay_mix_eff, sc.delay_on, self.rate);
-        let (rl, rr) = self.reverb.process(dl, dr, reverb_size_eff, reverb_damp_eff, reverb_mix_eff, sc.reverb_on, self.rate);
+        let (rl, rr) = self.reverb.process_synced(dl, dr, reverb_size_eff, reverb_damp_eff, reverb_mix_eff, sc.reverb_on, self.rate, reverb_rt60_sync);
         // P7: FX rack (try_lock — skip on the rare sample the GUI rebuilds it).
         let (fl, fr) = if let Ok(mut rack) = self.fx_rack.try_lock() {
             if rack.is_empty() { (rl, rr) } else { rack.process(rl, rr, self.rate, tempo) }
@@ -1040,7 +1062,9 @@ mod tests {
             b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            delay_sync: false, delay_div: 4,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            reverb_sync: false, reverb_div: 10,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., macro5: 0., macro6: 0., macro7: 0., macro8: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, arp_swing: 0.0, arp_latch: false, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
             routes: [ModRouteSample::default(); 64],
         }
@@ -1216,7 +1240,9 @@ mod rt_tests {
             b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            delay_sync: false, delay_div: 4,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            reverb_sync: false, reverb_div: 10,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., macro5: 0., macro6: 0., macro7: 0., macro8: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, arp_swing: 0.0, arp_latch: false, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
             routes: [ModRouteSample::default(); 64],
         };
@@ -1243,7 +1269,9 @@ mod render_patch_tests {
             b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            delay_sync: false, delay_div: 4,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            reverb_sync: false, reverb_div: 10,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., macro5: 0., macro6: 0., macro7: 0., macro8: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, arp_swing: 0.0, arp_latch: false, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
             routes: [ModRouteSample::default(); 64],
         }
@@ -1478,7 +1506,9 @@ mod osc_tests {
             b_on: false, b_position: 0.7, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            delay_sync: false, delay_div: 4,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            reverb_sync: false, reverb_div: 10,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., macro5: 0., macro6: 0., macro7: 0., macro8: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, arp_swing: 0.0, arp_latch: false, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
             routes: [ModRouteSample::default(); 64],
         }
@@ -1557,7 +1587,9 @@ mod unison_tests {
             b_on: false, b_position: 0.7, b_oct: 0., b_semi: 0., b_fine: 0., b_gain: 1., b_warp: 0., b_uni: 1.,
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            delay_sync: false, delay_div: 4,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            reverb_sync: false, reverb_div: 10,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0., macro5: 0., macro6: 0., macro7: 0., macro8: 0., mod_wheel: 0., pitch_range: 2., arp_on: false, arp_dir: 0, arp_div: 8, arp_oct: 1, arp_gate: 0.5, filter_on: true, env_on: true, a_bank: 0, b_bank: 0, arp_mode: 0, arp_route: 0, arp_swing: 0.0, arp_latch: false, c: osc::OscBase::default(), d: osc::OscBase::default(), oscx: [osc::OscExtra::default(); 4], joy_x: 0.5, joy_y: 0.5, joy_xsrc: 0, joy_ysrc: 0,
             routes: [ModRouteSample::default(); 64],
         }
@@ -2283,6 +2315,70 @@ mod fx_render_tests {
         // echo at ~100ms after stop should still be audible
         let echo = rms(&mut e, &s, 2400);
         assert!(echo > 1e-3, "delay must echo after source stops: {}", echo);
+    }
+
+    /// First audible sample when delay mix = 1, feedback = 0 (output is exactly
+    /// the delayed input, so its onset measures the effective delay time).
+    fn synced_delay_onset(tempo: f32, div: u8, delay_sync: bool, free_ms: f32) -> usize {
+        let mut e = engine();
+        let mut s = base();
+        s.delay_on = true;
+        s.delay_time = free_ms;
+        s.delay_feedback = 0.0;
+        s.delay_mix = 1.0;
+        s.delay_sync = delay_sync;
+        s.delay_div = div;
+        s.tempo = tempo;
+        s.attack_ms = 1.0;
+        // Let the 20 ms effect-enable ramp settle with silence so the dry leak
+        // (1 - enable) is negligible before the note starts.
+        let _ = rms(&mut e, &s, 20000);
+        e.start_note(60, 0, None, 1.0, 5.0, 1.0, Origin::Host, 0);
+        for i in 0..60000usize {
+            if e.process_sample(&s)[0].abs() > 1e-3 {
+                return i;
+            }
+        }
+        panic!("no delayed output within 60000 samples");
+    }
+
+    #[test]
+    fn delay_sync_snaps_time_to_tempo_division() {
+        // 1/4 at 120 BPM = 0.5 s = 24000 samples; free 10 ms is ignored.
+        let quarter = 7u8;
+        let onset_120 = synced_delay_onset(120.0, quarter, true, 10.0);
+        assert!((23990..24040).contains(&onset_120), "1/4 @120 onset {onset_120}");
+        // Tempo doubling halves the synced delay (12000 samples).
+        let onset_240 = synced_delay_onset(240.0, quarter, true, 10.0);
+        assert!((11990..12040).contains(&onset_240), "1/4 @240 onset {onset_240}");
+        // Sync off still honours the free ms time (10 ms ≈ 480 samples).
+        let onset_free = synced_delay_onset(120.0, quarter, false, 10.0);
+        assert!((470..540).contains(&onset_free), "free 10ms onset {onset_free}");
+    }
+
+    #[test]
+    fn reverb_sync_snaps_decay_to_tempo_division() {
+        let tail_for = |div: u8| -> f32 {
+            let mut e = engine();
+            let mut s = base();
+            s.reverb_on = true;
+            s.reverb_size = 0.05; // ignored while synced
+            s.reverb_mix = 1.0;
+            s.reverb_sync = true;
+            s.reverb_div = div;
+            s.tempo = 120.0;
+            e.start_note(60, 0, None, 1.0, 5.0, 1.0, Origin::Host, 0);
+            // Hold long enough for the smoothed RT60 to settle on the target.
+            let _ = rms(&mut e, &s, 48000);
+            e.stop_note(Some(60), None, None, false, 5.0);
+            let _ = rms(&mut e, &s, 9600);
+            // Energy well after the source is silent reflects the synced RT60.
+            rms(&mut e, &s, 6000)
+        };
+        let short = tail_for(1); // 1/16 = 62.5 ms at 120 BPM
+        let long = tail_for(13); // 2 bars = 4 s at 120 BPM
+        assert!(short > 0.0 && long > 0.0);
+        assert!(long > short * 5.0, "longer synced decay must ring longer: short={short} long={long}");
     }
 
     #[test]

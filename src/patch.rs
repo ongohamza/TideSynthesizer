@@ -63,10 +63,16 @@ pub struct SoundParams {
     pub delay_time: f32,
     pub delay_feedback: f32,
     pub delay_mix: f32,
+    /// Tempo-synced delay time + note-division index (0..13).
+    pub delay_sync: bool,
+    pub delay_div: u8,
     pub reverb_on: bool,
     pub reverb_size: f32,
     pub reverb_damp: f32,
     pub reverb_mix: f32,
+    /// Tempo-synced reverb decay RT60 + note-division index (0..15).
+    pub reverb_sync: bool,
+    pub reverb_div: u8,
     pub macro_motion: f32,
     pub macro_tone: f32,
     pub macro_space: f32,
@@ -94,7 +100,9 @@ impl Default for SoundParams {
             b_on: false, b_position: 0.5, b_oct: 0., b_semi: 0., b_fine: 0., b_warp: 0., b_uni: 1, b_gain: 1.,
             chorus_on: false, chorus_rate: 0.5, chorus_depth: 0.5, chorus_mix: 0.5,
             delay_on: false, delay_time: 375., delay_feedback: 0.4, delay_mix: 0.3,
+            delay_sync: false, delay_div: 4,
             reverb_on: false, reverb_size: 0.5, reverb_damp: 0.5, reverb_mix: 0.3,
+            reverb_sync: false, reverb_div: 10,
             macro_motion: 0., macro_tone: 0., macro_space: 0., macro_texture: 0.,
             macro5: 0., macro6: 0., macro7: 0., macro8: 0.,
             pitch_range: 2, tempo_fallback: 120.,
@@ -160,6 +168,8 @@ impl SoundParams {
         if self.filter_mode > crate::filter::FilterMode::MultiLH12 as u8 { self.filter_mode = 0; fixed = true; }
         if self.lfo_shape > 5 { self.lfo_shape = 0; fixed = true; }
         if self.lfo_div > 6 { self.lfo_div = 3; fixed = true; }
+        if self.delay_div >= crate::modulation::DELAY_DIV_COUNT as u8 { self.delay_div = 4; fixed = true; }
+        if self.reverb_div >= crate::modulation::REVERB_DIV_COUNT as u8 { self.reverb_div = 10; fixed = true; }
         if self.a_uni < 1 || self.a_uni > 16 { self.a_uni = 1; fixed = true; }
         if self.b_uni < 1 || self.b_uni > 16 { self.b_uni = 1; fixed = true; }
         if self.pitch_range < 1 || self.pitch_range > 24 { self.pitch_range = 2; fixed = true; }

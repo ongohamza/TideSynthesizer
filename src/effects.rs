@@ -238,12 +238,26 @@ impl Reverb {
         }
     }
     pub fn process(&mut self, in_l: f32, in_r: f32, size: f32, damp: f32, mix: f32, on: bool, rate: f32) -> (f32, f32) {
+        self.process_synced(in_l, in_r, size, damp, mix, on, rate, None)
+    }
+
+    /// As [`Reverb::process`], but with an optional tempo-synced RT60 target in
+    /// seconds (when `Some`, `size` is ignored and the decay time snaps to the
+    /// note length). The RT60 is smoothed like size so tempo/division changes
+    /// never zipper.
+    #[allow(clippy::too_many_arguments)]
+    pub fn process_synced(&mut self, in_l: f32, in_r: f32, size: f32, damp: f32, mix: f32, on: bool, rate: f32, rt60_override: Option<f32>) -> (f32, f32) {
         let ramp = 1.0 - (-1.0 / (rate * 0.020)).exp();
         self.enable += ((if on { 1.0 } else { 0.0 }) - self.enable) * ramp;
         let sr_tau = 1.0 - (-1.0 / (rate * 0.050)).exp();
         self.smooth_size += (size.clamp(0.0, 1.0) - self.smooth_size) * sr_tau;
         self.smooth_damp += (damp.clamp(0.0, 1.0) - self.smooth_damp) * sr_tau;
-        self.rt60 = 0.25 * 40f32.powf(self.smooth_size);
+        self.rt60 = match rt60_override {
+            // Synced: ramp RT60 toward the note length (smooth division/tempo changes).
+            Some(t) if t.is_finite() => self.rt60 + (t.clamp(0.05, TAIL_CAP_S) - self.rt60) * sr_tau,
+            // Free mode keeps the original law untouched (bit-exact legacy path).
+            _ => 0.25 * 40f32.powf(self.smooth_size),
+        };
         let fc = (18000.0 * (1000.0f32 / 18000.0).powf(self.smooth_damp)).min(0.45 * rate);
         let alpha = 1.0 - (-2.0 * std::f32::consts::PI * fc / rate).exp();
         let inp_l = if in_l.is_finite() { in_l } else { 0.0 } * self.enable;
@@ -399,6 +413,26 @@ mod reverb_tests {
         }
         assert!(tail_energy > 1e-9, "tail must continue after bypass: {}", tail_energy);
         assert!(r.tail_samples() > 0);
+    }
+
+    #[test]
+    fn synced_rt60_override_controls_decay_independent_of_size() {
+        // Same tiny SIZE for both, but a short vs long explicit RT60 target.
+        let mut short = Reverb::new(48000.0);
+        let mut long = Reverb::new(48000.0);
+        let mut es = 0.0f32;
+        let mut el = 0.0f32;
+        for i in 0..(48000 * 2) {
+            let inp = if i == 0 { 1.0 } else { 0.0 };
+            let (sl, sr) = short.process_synced(inp, inp, 0.05, 0.3, 1.0, true, 48000.0, Some(0.25));
+            let (ll, lr) = long.process_synced(inp, inp, 0.05, 0.3, 1.0, true, 48000.0, Some(2.0));
+            if i > 24000 {
+                es += sl * sl + sr * sr;
+                el += ll * ll + lr * lr;
+            }
+        }
+        assert!(es > 0.0 && el > 0.0, "both reverbs must produce a tail");
+        assert!(el > es * 5.0, "synced RT60 override must control decay: short={} long={}", es, el);
     }
 
     #[test]

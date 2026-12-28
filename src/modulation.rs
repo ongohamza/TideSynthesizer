@@ -155,6 +155,63 @@ pub fn synced_frequency(bpm: f32, denominator: u32, rhythm: u8) -> f32 {
     bpm / (60.0 * beats_per_cycle)
 }
 
+/// One tempo-sync note division shared by the built-in delay and reverb.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SyncDivision {
+    /// Short readout label (e.g. "1/8", "1/8D" = dotted, "1/8T" = triplet).
+    pub label: &'static str,
+    /// Length in quarter-note beats (1/4 note = 1 beat, a bar = 4 beats).
+    pub beats: f32,
+}
+
+/// Ordered shortest-to-longest note ladder. Dotted = x1.5, triplet = x2/3.
+pub const SYNC_DIVISIONS: &[SyncDivision] = &[
+    SyncDivision { label: "1/16T", beats: 0.25 * 2.0 / 3.0 },
+    SyncDivision { label: "1/16", beats: 0.25 },
+    SyncDivision { label: "1/16D", beats: 0.25 * 1.5 },
+    SyncDivision { label: "1/8T", beats: 0.5 * 2.0 / 3.0 },
+    SyncDivision { label: "1/8", beats: 0.5 },
+    SyncDivision { label: "1/8D", beats: 0.5 * 1.5 },
+    SyncDivision { label: "1/4T", beats: 2.0 / 3.0 },
+    SyncDivision { label: "1/4", beats: 1.0 },
+    SyncDivision { label: "1/4D", beats: 1.5 },
+    SyncDivision { label: "1/2T", beats: 4.0 / 3.0 },
+    SyncDivision { label: "1/2", beats: 2.0 },
+    SyncDivision { label: "1/2D", beats: 3.0 },
+    SyncDivision { label: "1 BAR", beats: 4.0 },
+    SyncDivision { label: "2 BARS", beats: 8.0 },
+    SyncDivision { label: "4 BARS", beats: 16.0 },
+];
+
+/// Built-in delay options stop at 1 bar so the 2 s buffer can serve them.
+pub const DELAY_DIV_COUNT: i32 = 13;
+/// Built-in reverb options go up to 4 bars.
+pub const REVERB_DIV_COUNT: i32 = 15;
+
+/// Length in seconds of sync division `index` at `bpm`.
+pub fn sync_division_seconds(bpm: f32, index: usize) -> f32 {
+    let d = SYNC_DIVISIONS
+        .get(index)
+        .copied()
+        .unwrap_or(SYNC_DIVISIONS[4]);
+    d.beats * 60.0 / bpm.max(1.0)
+}
+
+/// Readout label for sync division `index`.
+pub fn sync_division_label(index: i32) -> &'static str {
+    let idx = index.clamp(0, SYNC_DIVISIONS.len() as i32 - 1) as usize;
+    SYNC_DIVISIONS[idx].label
+}
+
+/// Parse a sync division label (case-insensitive, e.g. "1/8D") to its index.
+pub fn sync_division_from_label(s: &str) -> Option<i32> {
+    let t = s.trim();
+    SYNC_DIVISIONS
+        .iter()
+        .position(|d| d.label.eq_ignore_ascii_case(t))
+        .map(|i| i as i32)
+}
+
 #[cfg(test)]
 mod prompt10_tests {
     use super::*;
@@ -190,5 +247,29 @@ mod prompt10_tests {
             db = b.tick(1.0, 0.0, 48000.0, 90.0, LfoShape::Sine, true);
         }
         assert!((da - db).abs() > 0.1, "phase offset must shift output");
+    }
+
+    #[test]
+    fn sync_division_ladder_lengths_and_labels() {
+        // 1/8 straight = half a quarter note = 0.25 s at 120 BPM.
+        let eighth = SYNC_DIVISIONS.iter().position(|d| d.label == "1/8").unwrap();
+        assert!((sync_division_seconds(120.0, eighth) - 0.25).abs() < 1e-6);
+        // Dotted 1/8 = 1.5x, triplet 1/8 = 2/3x.
+        let eighth_d = SYNC_DIVISIONS.iter().position(|d| d.label == "1/8D").unwrap();
+        let eighth_t = SYNC_DIVISIONS.iter().position(|d| d.label == "1/8T").unwrap();
+        assert!((sync_division_seconds(120.0, eighth_d) - 0.375).abs() < 1e-6);
+        assert!((sync_division_seconds(120.0, eighth_t) - 0.25 * 2.0 / 3.0).abs() < 1e-6);
+        // 1/4 at 120 = 0.5 s, 1 bar = 2 s; tempo doubling halves every length.
+        let quarter = SYNC_DIVISIONS.iter().position(|d| d.label == "1/4").unwrap();
+        let bar = SYNC_DIVISIONS.iter().position(|d| d.label == "1 BAR").unwrap();
+        assert!((sync_division_seconds(120.0, quarter) - 0.5).abs() < 1e-6);
+        assert!((sync_division_seconds(120.0, bar) - 2.0).abs() < 1e-6);
+        assert!((sync_division_seconds(240.0, bar) - 1.0).abs() < 1e-6);
+        // Labels round-trip through the string parser (case-insensitive).
+        for (i, d) in SYNC_DIVISIONS.iter().enumerate() {
+            assert_eq!(sync_division_from_label(d.label), Some(i as i32));
+            assert_eq!(sync_division_from_label(&d.label.to_lowercase()), Some(i as i32));
+        }
+        assert_eq!(sync_division_from_label("nonsense"), None);
     }
 }
