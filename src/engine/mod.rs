@@ -157,10 +157,11 @@ impl SampleControls {
             routes: [ModRouteSample::default(); 64],
         }
     }
-    /// Neutral legacy gate: Decay=0 and Sustain=1 selects the original
-    /// attack/release helper path (preserved for old saved states).
+    /// Neutral legacy gate: Sustain=1 selects the original attack/release helper
+    /// path (preserved for old saved states). Decay is now the master end-of-chain
+    /// tail, not an oscillator stage, so it no longer selects the legacy path.
     pub fn legacy_envelope(&self) -> bool {
-        self.decay_ms <= 0.0 && self.sustain >= 0.999
+        self.sustain >= 0.999
     }
 }
 
@@ -245,6 +246,9 @@ pub struct Engine {
     rate: f32,
     filtered_l: f32,
     filtered_r: f32,
+    /// Master end-of-chain DECAY tail gate (0..1): open while notes are held,
+    /// ramps to 0 over the decay time after note-off so source + FX stop together.
+    fx_gate: f32,
     lfo: modulation::Lfo,
     filter_l: filter::Filter,
     filter_r: filter::Filter,
@@ -320,6 +324,7 @@ impl Engine {
             rate,
             filtered_l: 0.,
             filtered_r: 0.,
+            fx_gate: 0.,
             lfo: modulation::Lfo::default(),
             filter_l: filter::Filter::default(),
             filter_r: filter::Filter::default(),
@@ -542,7 +547,7 @@ impl Engine {
     /// Release/choke only UI-owned voices (generation cancellation), BEFORE the
     /// cancellation is acknowledged. Host notes are untouched.
     pub fn release_ui(&mut self, release_ms: f32, choke: bool) {
-        let release_eff = (release_ms * 4.0_f32.powf(self.macro_space_latched)).clamp(5.0, 1500.0);
+        let release_eff = (release_ms * 4.0_f32.powf(self.macro_space_latched)).clamp(5.0, 10000.0);
         let release_samples = (self.rate * release_eff / 1000.0).max(1.0) as u32;
         for v in &mut self.voices {
             if matches!(v.origin, Origin::Ui { .. }) && v.active {
@@ -747,8 +752,11 @@ impl Engine {
         };
         let attack = 1000. / (self.rate * env_attack_ms);
         let attack_samples = (self.rate * env_attack_ms / 1000.0).max(1.0) as u32;
-        let decay_samples = (self.rate * env_decay_ms / 1000.0).max(0.0) as u32;
-        let legacy_envelope = env_decay_ms <= 0.0 && env_sustain >= 0.999;
+        // DECAY is no longer an oscillator ADSR stage: it is the master post-FX
+        // tail length (see the end-of-chain gate below), so the source envelope
+        // runs attack -> sustain directly.
+        let decay_samples = 0u32;
+        let legacy_envelope = env_sustain >= 0.999;
         // Arpeggiator: advance sample clock, apply generated note events at this sample.
         let arp_dir = match sc.arp_dir { 1 => arp::ArpDir::Down, 2 => arp::ArpDir::UpDown, 3 => arp::ArpDir::AsPlayed, _ => arp::ArpDir::Up };
         self.arp.set_swing_latch(sc.arp_swing, sc.arp_latch);
@@ -898,7 +906,7 @@ impl Engine {
         let chorus_rate_eff = (sc.chorus_rate * 2.0_f32.powf(ms.chorus_rate_oct)).clamp(0.05, 5.0);
         let chorus_depth_eff = (sc.chorus_depth + ms.chorus_depth).clamp(0.0, 1.0);
         let chorus_mix_eff = (sc.chorus_mix + ms.chorus_mix).clamp(0.0, 1.0);
-        let delay_time_eff = (sc.delay_time + ms.delay_time_ms).clamp(1.0, 2000.0);
+        let delay_time_eff = (sc.delay_time + ms.delay_time_ms).clamp(1.0, 4000.0);
         // Tempo-synced time overrides the free ms time (and its modulation) so
         // the echo always lands on the selected note division of the host tempo.
         // The delay line is 2 s long; clamp the synced length to its capacity.
@@ -916,7 +924,7 @@ impl Engine {
             .then(|| modulation::sync_division_seconds(tempo, sc.reverb_div as usize));
         let reverb_damp_eff = (sc.reverb_damp + ms.reverb_damp).clamp(0.0, 1.0);
         let reverb_mix_eff = (sc.reverb_mix + 0.30 * sc.macro_space + ms.reverb_mix).clamp(0.0, 1.0);
-        let release_eff = (env_release_ms * 4.0_f32.powf(sc.macro_space) * 2.0_f32.powf(ms.release_oct)).clamp(5.0, 1500.0);
+        let release_eff = (env_release_ms * 4.0_f32.powf(sc.macro_space) * 2.0_f32.powf(ms.release_oct)).clamp(5.0, 10000.0);
         let release = 1000. / (self.rate * release_eff);
         let alpha = 1. - (-std::f32::consts::TAU * cutoff / self.rate).exp();
 
@@ -1035,11 +1043,38 @@ impl Engine {
         } else {
             (rl, rr)
         };
+        // Master DECAY tail at the END of the sound chain: the DECAY knob is the
+        // post-note-off tail length (seconds) for the WHOLE sound — source plus
+        // FX — applied after the FX rack so delay/reverb cannot drone past it.
+        // While any note is held the gate is open; on note-off it ramps linearly
+        // to zero over exactly the decay time, then the FX state is flushed so a
+        // stale tail cannot resume on the next note.
+        let held_any = self.voices.iter().any(|v| v.active && (v.held || v.sustained));
+        let tail_ms = if sc.env_on {
+            (env_decay_ms.max(20.0) * 4.0_f32.powf(sc.macro_space)).clamp(20.0, 10000.0)
+        } else {
+            20.0
+        };
+        let down_samples = (self.rate * tail_ms / 1000.0).max(1.0);
+        let up_samples = (self.rate * 0.002).max(1.0);
+        let prev_gate = self.fx_gate;
+        if held_any {
+            self.fx_gate = (self.fx_gate + 1.0 / up_samples).min(1.0);
+        } else {
+            self.fx_gate = (self.fx_gate - 1.0 / down_samples).max(0.0);
+        }
+        if prev_gate > 0.0 && self.fx_gate <= 0.0 {
+            self.chorus.reset();
+            self.delay.reset();
+            self.reverb.reset();
+        }
+        let gated_l = fl * self.fx_gate;
+        let gated_r = fr * self.fx_gate;
         // Master stage: unity gain (the legacy `.125` = -18 dB made presets far
         // quieter than Serum/Pigments) followed by a gentle soft-knee limiter so
         // dense multi-osc / polyphonic patches saturate smoothly instead of
         // hard-clipping. Single-osc patches at typical levels stay linear.
-        [soft_limit(fl * sc.level), soft_limit(fr * sc.level)]
+        [soft_limit(gated_l * sc.level), soft_limit(gated_r * sc.level)]
     }
 }
 
@@ -2220,17 +2255,66 @@ mod adsr_render_tests {
     }
 
     #[test]
-    fn decay_fades_to_sustain() {
+    fn sustain_sets_held_level() {
         let mut e = engine();
         let s = sc();
         e.start_note(69, 0, None, 1.0, s.attack_ms, s.sustain, Origin::Host, 0);
         let _ = block_rms(&mut e, &s, 4800); // attack to 1
-        let d_early = block_rms(&mut e, &s, 1200);
-        let _ = block_rms(&mut e, &s, 2400);
-        let d_late = block_rms(&mut e, &s, 1200);
-        assert!(d_late < d_early * 0.8, "decay must fall: early={} late={}", d_early, d_late);
-        // sustain ~0.5 of peak: late decay rms should be ~half of attack-peak rms
-        assert!(d_late > 0.01, "sustain must remain audible: {}", d_late);
+        let held = block_rms(&mut e, &s, 2400);
+        let mut e2 = engine();
+        let mut s2 = sc();
+        s2.sustain = 1.0;
+        e2.start_note(69, 0, None, 1.0, s2.attack_ms, s2.sustain, Origin::Host, 0);
+        let _ = block_rms(&mut e2, &s2, 4800);
+        let full = block_rms(&mut e2, &s2, 2400);
+        assert!(held < full * 0.7 && held > full * 0.3, "sustain 0.5 ~ half of full: {held} vs {full}");
+    }
+
+    #[test]
+    fn decay_knob_sets_post_note_off_tail_seconds() {
+        // DECAY is the end-of-chain tail: short = silent soon after note-off,
+        // long = still sounding at the same instant.
+        let mut short = engine();
+        let mut s = sc();
+        s.decay_ms = 50.;
+        s.release_ms = 5.;
+        short.start_note(69, 0, None, 1.0, s.attack_ms, s.sustain, Origin::Host, 0);
+        let _ = block_rms(&mut short, &s, 4800);
+        short.stop_note(Some(69), None, None, false, s.release_ms);
+        let _ = block_rms(&mut short, &s, 2400); // 0-50ms
+        let short_tail = block_rms(&mut short, &s, 2400); // 50-100ms
+        let mut long = engine();
+        let mut l = sc();
+        l.decay_ms = 1000.;
+        l.release_ms = 1000.;
+        long.start_note(69, 0, None, 1.0, l.attack_ms, l.sustain, Origin::Host, 0);
+        let _ = block_rms(&mut long, &l, 4800);
+        long.stop_note(Some(69), None, None, false, l.release_ms);
+        let _ = block_rms(&mut long, &l, 2400);
+        let long_tail = block_rms(&mut long, &l, 2400);
+        assert!(short_tail < 0.01, "short decay must be silent by 50ms: {short_tail}");
+        assert!(long_tail > 0.05, "long decay must still sound at 50-100ms: {long_tail}");
+    }
+
+    #[test]
+    fn fx_tail_stops_after_decay() {
+        let mut e = engine();
+        let mut s = sc();
+        s.decay_ms = 200.;
+        s.release_ms = 20.;
+        s.delay_on = true;
+        s.delay_time = 500.;
+        s.delay_feedback = 0.8;
+        s.delay_mix = 0.7;
+        s.reverb_on = true;
+        s.reverb_size = 0.9;
+        s.reverb_mix = 0.7;
+        e.start_note(69, 0, None, 1.0, s.attack_ms, s.sustain, Origin::Host, 0);
+        let _ = block_rms(&mut e, &s, 4800);
+        e.stop_note(Some(69), None, None, false, s.release_ms);
+        let _ = block_rms(&mut e, &s, 48000); // 1s, far past the 200ms decay
+        let after = block_rms(&mut e, &s, 4800);
+        assert!(after < 1e-4, "delay/reverb must not drone past the decay tail: {after}");
     }
 
     #[test]
@@ -2369,6 +2453,7 @@ mod fx_render_tests {
         s.delay_time = 100.0;
         s.delay_feedback = 0.5;
         s.delay_mix = 1.0;
+        s.decay_ms = 2000.0; // keep the master tail open so the echo is audible
         e.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
         let _ = rms(&mut e, &s, 2400);
         e.stop_note(Some(69), None, None, false, 5.0);
@@ -2428,6 +2513,7 @@ mod fx_render_tests {
             s.reverb_sync = true;
             s.reverb_div = div;
             s.tempo = 120.0;
+            s.decay_ms = 10000.0; // master tail open so the synced RT60 governs
             e.start_note(60, 0, None, 1.0, 5.0, 1.0, Origin::Host, 0);
             // Hold long enough for the smoothed RT60 to settle on the target.
             let _ = rms(&mut e, &s, 48000);
@@ -2449,6 +2535,7 @@ mod fx_render_tests {
         s.reverb_on = true;
         s.reverb_size = 0.7;
         s.reverb_mix = 1.0;
+        s.decay_ms = 2000.0; // keep the master tail open so the reverb tail is audible
         e.start_note(69, 0, None, 1.0, 5., 1., Origin::Host, 0);
         let _ = rms(&mut e, &s, 2400);
         e.stop_note(Some(69), None, None, false, 5.0);

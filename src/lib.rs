@@ -521,12 +521,12 @@ impl Default for Controls {
         }
         Self {
             shape: param("Wavetable position", 0.5, 0., 1., ""),
-            attack: param("Attack", 12., 1., 500., " ms"),
-            release: param("Release", 180., 5., 1500., " ms"),
+            attack: param("Attack", 12., 1., 5000., " ms"),
+            release: param("Release", 180., 5., 10000., " ms"),
             tone: param("Low-pass cutoff", 6000., 80., 18000., " Hz"),
             level: param("Master level", 0.6, 0., 1., ""),
             // Envelope (ENV 1)
-            env_decay: param("Decay", 0., 0., 2000., " ms"),
+            env_decay: param("Decay", 0., 0., 10000., " ms"),
             env_sustain: param("Sustain", 1., 0., 1., ""),
             // Filter (FILTER 1)
             filter_mode: EnumParam::new("Filter mode", FilterMode::LegacyLP6),
@@ -546,7 +546,7 @@ impl Default for Controls {
             chorus_depth: param("Chorus depth", 0.5, 0., 1., ""),
             chorus_mix: param("Chorus mix", 0.5, 0., 1., ""),
             delay_on: BoolParam::new("Delay on", false),
-            delay_time: param("Delay time", 375., 1., 2000., " ms"),
+            delay_time: param("Delay time", 375., 1., 4000., " ms"),
             delay_feedback: param("Delay feedback", 0.4, 0., 0.95, ""),
             delay_mix: param("Delay mix", 0.3, 0., 1., ""),
             reverb_on: BoolParam::new("Reverb on", false),
@@ -1929,41 +1929,43 @@ mod adsr_chain_tests {
     }
 
     #[test]
-    fn decay_knob_changes_held_note_decay() {
-        // Same sustain, short vs long decay: measured mid-decay the short one
-        // must already be nearer sustain (quieter).
-        let mut long = Tide::default();
-        set(&long, "env_sustain", 0.3);
-        set(&long, "env_decay", 1.0); // 2000ms
-        warm(&long);
-        note(&mut long);
-        let _ = rms(&mut long, 4800); // 100ms
-        let long_rms = rms(&mut long, 4800);
-
+    fn decay_knob_sets_tail_after_note_off() {
         let mut short = Tide::default();
-        set(&short, "env_sustain", 0.3);
-        set(&short, "env_decay", 0.05); // 100ms
+        set(&short, "env_decay", 0.005); // 50ms
+        set(&short, "release", 0.0); // 5ms
         warm(&short);
         note(&mut short);
         let _ = rms(&mut short, 4800);
-        let short_rms = rms(&mut short, 4800);
-        assert!(short_rms < long_rms * 0.8, "shorter decay must be quieter mid-note: {short_rms} vs {long_rms}");
+        let ms = short.controls.release.value();
+        short.engine.stop_note(Some(69), Some(0), None, false, ms);
+        let _ = rms(&mut short, 2400);
+        let short_tail = rms(&mut short, 2400);
+
+        let mut long = Tide::default();
+        set(&long, "env_decay", 0.1); // 1000ms
+        set(&long, "release", 0.1); // 1000ms
+        warm(&long);
+        note(&mut long);
+        let _ = rms(&mut long, 4800);
+        let ms = long.controls.release.value();
+        long.engine.stop_note(Some(69), Some(0), None, false, ms);
+        let _ = rms(&mut long, 2400);
+        let long_tail = rms(&mut long, 2400);
+        assert!(short_tail < 0.01, "short decay silent soon after note-off: {short_tail}");
+        assert!(long_tail > 0.05, "long decay still sounding: {long_tail}");
     }
 
     #[test]
-    fn sustain_knob_acts_immediately_mid_decay() {
+    fn sustain_knob_acts_immediately_while_held() {
         let mut t = Tide::default();
         set(&t, "env_sustain", 1.0);
-        set(&t, "env_decay", 1.0); // 2000ms decay
         warm(&t);
         note(&mut t);
-        let _ = rms(&mut t, 4800); // 100ms into decay
+        let _ = rms(&mut t, 4800);
         let before = rms(&mut t, 4800);
-        set(&t, "env_sustain", 0.1); // turn down while held, mid-decay
+        set(&t, "env_sustain", 0.1); // turn down while held
         warm(&t); // host re-targets smoothers on the next block
-        // The decay must now head to the NEW sustain instead of finishing at 1.0.
-        let _ = rms(&mut t, 96000); // let the redirected decay complete
         let after = rms(&mut t, 4800);
-        assert!(after < before * 0.5, "sustain turn-down must redirect the decay: {before} -> {after}");
+        assert!(after < before * 0.5, "sustain turn-down must act while held: {before} -> {after}");
     }
 }

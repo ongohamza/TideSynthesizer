@@ -124,11 +124,11 @@ impl SoundParams {
             };
         }
         clamp!(shape, 0., 1., d.shape);
-        clamp!(attack, 1., 500., d.attack);
-        clamp!(release, 5., 1500., d.release);
+        clamp!(attack, 1., 5000., d.attack);
+        clamp!(release, 5., 10000., d.release);
         clamp!(tone, 80., 18000., d.tone);
         clamp!(level, 0., 1., d.level);
-        clamp!(env_decay, 0., 2000., d.env_decay);
+        clamp!(env_decay, 0., 10000., d.env_decay);
         clamp!(env_sustain, 0., 1., d.env_sustain);
         clamp!(filter_resonance, 0., 1., d.filter_resonance);
         clamp!(filter_drive, 0., 24., d.filter_drive);
@@ -150,7 +150,7 @@ impl SoundParams {
         clamp!(chorus_rate, 0.05, 5., d.chorus_rate);
         clamp!(chorus_depth, 0., 1., d.chorus_depth);
         clamp!(chorus_mix, 0., 1., d.chorus_mix);
-        clamp!(delay_time, 1., 2000., d.delay_time);
+        clamp!(delay_time, 1., 4000., d.delay_time);
         clamp!(delay_feedback, 0., 0.95, d.delay_feedback);
         clamp!(delay_mix, 0., 1., d.delay_mix);
         clamp!(reverb_size, 0., 1., d.reverb_size);
