@@ -11,8 +11,9 @@
 //! Deferred (explicit, not silently rewritten): expanded ADSR correctness
 //! (Prompt 08), stereo/biquad filter + drive (Prompt 09), oscillator A/B + warp +
 //! unison (Prompts 06/07), note origin cancellation (Prompt 03). The neutral
-//! legacy A-only seed path, master `.125` scaling and 10 ms smoother mappings
-//! are preserved exactly.
+//! legacy A-only seed path and 10 ms smoother mappings are preserved exactly.
+//! The master stage is unity gain + a soft-knee limiter (replaced the legacy
+//! `.125` attenuation that left presets far quieter than Serum/Pigments).
 
 pub mod arp;
 pub mod assets;
@@ -1034,8 +1035,27 @@ impl Engine {
         } else {
             (rl, rr)
         };
-        [fl * sc.level * 0.125, fr * sc.level * 0.125]
+        // Master stage: unity gain (the legacy `.125` = -18 dB made presets far
+        // quieter than Serum/Pigments) followed by a gentle soft-knee limiter so
+        // dense multi-osc / polyphonic patches saturate smoothly instead of
+        // hard-clipping. Single-osc patches at typical levels stay linear.
+        [soft_limit(fl * sc.level), soft_limit(fr * sc.level)]
     }
+}
+
+/// Soft-knee output limiter: identity below `KNEE`, smooth tanh saturation to
+/// 1.0 above. Continuous with unity slope at the knee, so quiet/typical signals
+/// are untouched and only over-hot sums are gently bounded (no digital clip).
+#[inline]
+fn soft_limit(x: f32) -> f32 {
+    const KNEE: f32 = 0.8;
+    let a = x.abs();
+    if a <= KNEE {
+        return x;
+    }
+    let over = (a - KNEE) / (1.0 - KNEE);
+    let sat = KNEE + (1.0 - KNEE) * over.tanh();
+    x.signum() * sat
 }
 #[cfg(test)]
 mod tests {
@@ -1550,6 +1570,47 @@ mod osc_tests {
         let mut c = sc(); c.a_gain = 0.5;
         let half = render(&mut e2, &c, 4800);
         assert!((rms(&half) - 0.5 * rms(&full)).abs() < 0.02 * rms(&full));
+    }
+
+    #[test]
+    fn master_stage_is_loud_but_bounded() {
+        // Single osc at the default master level must be clearly audible (the
+        // legacy -18 dB master left this at ~0.07 peak, far below Serum).
+        let mut e = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
+        e.start_note(69, 0, None, 1.0, 1., 1., Origin::Host, 0);
+        let out = render(&mut e, &sc(), 4800);
+        let peak = out.iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!(peak > 0.3, "single osc too quiet: {peak}");
+        assert!(peak <= 1.0, "single osc must not clip: {peak}");
+
+        // Dense 4-osc polyphony must stay bounded by the soft limiter.
+        let mut c = sc();
+        c.level = 1.0;
+        c.b_on = true;
+        c.c.on = true;
+        c.d.on = true;
+        let mut e2 = Engine::new(tables(), crate::engine::warp::build(&tables()), 48000.);
+        for k in [60, 64, 67, 72] {
+            e2.start_note(k, 0, None, 1.0, 1., 1., Origin::Host, 0);
+        }
+        let dense = render(&mut e2, &c, 4800);
+        assert!(dense.iter().all(|x| x.abs() <= 1.0), "dense patch must not hard-clip");
+        assert!(rms(&dense) > 0.05, "dense patch must be loud");
+    }
+
+    #[test]
+    fn soft_limit_is_identity_below_knee_and_bounded() {
+        let mut prev = f32::NEG_INFINITY;
+        for i in -200..=200 {
+            let x = i as f32 * 0.05; // -10..10
+            let y = super::soft_limit(x);
+            assert!(y.abs() <= 1.0 + 1e-6, "bounded: {x} -> {y}");
+            if x.abs() <= 0.8 {
+                assert_eq!(y, x, "identity below knee");
+            }
+            assert!(y >= prev, "monotonic");
+            prev = y;
+        }
     }
 
     #[test]
