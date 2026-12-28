@@ -155,6 +155,11 @@ pub fn knob_live(
     hint_tooltip(p, col, format!("{} — drag / wheel / double-click reset", label))
 }
 
+/// Vertical pixels for a full 0..1 knob sweep: normal drag vs Shift-fine drag.
+/// Tuned to feel like FL Studio / Serum knobs (short, responsive travel).
+const DRAG_PX: f32 = 140.0;
+const FINE_DRAG_PX: f32 = 700.0;
+
 struct KnobLive {
     id: String,
     fraction: f32,
@@ -230,8 +235,10 @@ impl canvas::Program<Message> for KnobLive {
                 if let Some((start_y, start_f)) = state.drag_start {
                     let abs_y = cursor.position().map(|p| p.y).unwrap_or(start_y);
                     let dy = start_y - abs_y;
-                    // 500px = full scale; Shift = extra-fine (~2000px).
-                    let denom = if state.shift { 2000.0 } else { 500.0 };
+                    // FL-style responsiveness: ~140px of vertical travel sweeps the
+                    // full range (the old 500px felt like dragging across the screen
+                    // for a tiny change). Shift = fine (~700px) for precision.
+                    let denom = if state.shift { FINE_DRAG_PX } else { DRAG_PX };
                     let nf = (start_f + dy / denom).clamp(0.0, 1.0);
                     return publish(Message::ParamGestureById(self.id.clone(), GestureAction::Set(nf)));
                 }
@@ -634,4 +641,57 @@ pub fn inactive_notice(p: &Palette) -> Element<'static, Message> {
         .padding([2, 8])
         .style(move |_| box_style(p.panel, p.mod_accent, 999.0))
         .into()
+}
+#[cfg(test)]
+mod knob_drag_tests {
+    use super::*;
+    use nice_plug_iced::iced::mouse;
+    use nice_plug_iced::iced::widget::canvas::Program as _;
+
+    fn knob() -> KnobLive {
+        KnobLive { id: "attack".into(), fraction: 0.5, p: Palette::midnight() }
+    }
+    fn rect() -> Rectangle {
+        Rectangle::new(Point::new(0.0, 180.0), Size::new(40.0, 40.0))
+    }
+    fn set_frac(action: canvas::Action<Message>) -> f32 {
+        let (msg, _redraw, _status) = action.into_inner();
+        match msg {
+            Some(Message::ParamGestureById(_, GestureAction::Set(f))) => f,
+            other => panic!("expected Set gesture, got {other:?}"),
+        }
+    }
+    fn press(k: &KnobLive, st: &mut KnobLiveState) {
+        let e = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        k.update(st, &e, rect(), mouse::Cursor::Available(Point::new(20.0, 200.0))).expect("press begins gesture");
+    }
+    fn drag_to(k: &KnobLive, st: &mut KnobLiveState, y: f32) -> f32 {
+        let e = canvas::Event::Mouse(mouse::Event::CursorMoved { position: Point::new(20.0, y) });
+        set_frac(k.update(st, &e, rect(), mouse::Cursor::Available(Point::new(20.0, y))).expect("drag publishes"))
+    }
+
+    #[test]
+    fn short_drag_sweeps_a_useful_range_like_fl() {
+        let k = knob();
+        let mut st = KnobLiveState::default();
+        press(&k, &mut st);
+        // 35px up = a quarter of full scale (the old 500px gave only ~7%).
+        let f = drag_to(&k, &mut st, 165.0);
+        assert!((f - 0.75).abs() < 1e-3, "35px should be ~25% of range: {f}");
+        // Release far outside still ends the gesture.
+        let rel = canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        assert!(k.update(&mut st, &rel, rect(), mouse::Cursor::Available(Point::new(900.0, 900.0))).is_some());
+        assert!(st.drag_start.is_none());
+    }
+
+    #[test]
+    fn shift_drag_is_fine() {
+        let k = knob();
+        let mut st = KnobLiveState::default();
+        st.shift = true;
+        press(&k, &mut st);
+        let f = drag_to(&k, &mut st, 165.0);
+        assert!((f - (0.5 + 35.0 / FINE_DRAG_PX)).abs() < 1e-3, "fine law: {f}");
+        assert!(f < 0.6, "fine drag must move less than a normal drag");
+    }
 }
