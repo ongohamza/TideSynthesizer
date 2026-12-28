@@ -381,6 +381,23 @@ fn fx_stack(p: &Palette, controls: &Controls) -> Element<'static, Message> {
     .into()
 }
 
+/// Quick amp-envelope knobs on the PLAY page (right of the macro row) so a
+/// newcomer can shape the sound without switching to SYNTH / ENV 1. They bind
+/// to the same live host params as the ENV 1 panel.
+fn amp_env_play(p: &Palette, controls: &Controls) -> Element<'static, Message> {
+    let d = (p.macro_diameter * 0.66).min(32.0);
+    row![
+        mono("AMP ENV", 9, p.muted),
+        live_control(p, controls, ControlId::EnvAttack, d),
+        live_control(p, controls, ControlId::EnvDecay, d),
+        live_control(p, controls, ControlId::EnvSustain, d),
+        live_control(p, controls, ControlId::EnvRelease, d),
+    ]
+    .spacing(8)
+    .align_y(nice_plug_iced::iced::Center)
+    .into()
+}
+
 fn macro_row(p: &Palette, controls: &Controls) -> Element<'static, Message> {
     // Eight assignable macros in one compact row (reduced diameter keeps the
     // panel height bounded so the visualizer area is not squeezed).
@@ -619,7 +636,7 @@ pub fn synth(p: &Palette, controls: &Controls, arrangement: SynthArrangement, wa
 pub fn play(
     p: &Palette,
     ui: &UiState,
-    _controls: &Controls,
+    controls: &Controls,
     snapshots: &std::sync::Arc<super::visual::analysis::SnapshotQueue>,
     shader_ok: bool,
 ) -> Element<'static, Message> {
@@ -677,7 +694,13 @@ pub fn play(
         ]
         .spacing(8),
         visual,
-        row![macro_row(&p, _controls), Space::new().width(Fill)].spacing(10),
+        row![
+            macro_row(&p, controls),
+            Space::new().width(Fill),
+            amp_env_play(&p, controls),
+        ]
+        .spacing(10)
+        .align_y(nice_plug_iced::iced::Center),
     ]
     .spacing(p.panel_gap)
     .padding(p.panel_padding as u16)
@@ -1018,5 +1041,25 @@ mod joystick_tests {
         let hover_pos = Point::new(200.0, 100.0);
         let action = j.update(&mut state, &moved, rect, mouse::Cursor::Available(hover_pos));
         assert!(action.is_none(), "mouse must not stay bound after release");
+    }
+}
+
+#[cfg(test)]
+mod amp_env_tests {
+    use super::*;
+
+    #[test]
+    fn play_page_adsr_controls_bind_to_live_host_params() {
+        let controls = Controls::default();
+        let ids: Vec<String> = controls.param_map().into_iter().map(|(id, _, _)| id).collect();
+        for (control, pid) in [
+            (ControlId::EnvAttack, "attack"),
+            (ControlId::EnvDecay, "env_decay"),
+            (ControlId::EnvSustain, "env_sustain"),
+            (ControlId::EnvRelease, "release"),
+        ] {
+            assert_eq!(control.param_id(), Some(pid));
+            assert!(ids.iter().any(|i| i == pid), "missing live host param {pid}");
+        }
     }
 }
